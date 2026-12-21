@@ -71,7 +71,7 @@ class Tools {
   /** Siteler sık değiştiği için yt-dlp ayarlardan tek tıkla güncellenebilir. */
   async updateYtdlp() {
     const file = YT_FILE[this.key().yt];
-    const { res } = await request(YT_BASE + 'SHA2-256SUMS', { proxy: this.proxy() });
+    const { res } = await request(YT_BASE + 'SHA2-256SUMS', { proxy: this.proxy });
     if (res.statusCode !== 200) { res.destroy(); throw new LuError('tools', `HTTP ${res.statusCode}`); }
     let sums = ''; for await (const c of res) sums += c;
     const line = sums.split('\n').map((l) => l.trim().split(/\s+/)).find((l) => l[1] === file);
@@ -80,7 +80,7 @@ class Tools {
   }
 
   async fetch(url, dest, sha, label, gz) {
-    const { res } = await request(url, { proxy: this.proxy() });
+    const { res } = await request(url, { proxy: this.proxy });
     if (res.statusCode !== 200) { res.destroy(); throw new LuError('tools', `HTTP ${res.statusCode}`); }
     const total = Number(res.headers['content-length']) || 0;
     const hash = crypto.createHash('sha256');

@@ -10,10 +10,12 @@ if (out) fs.mkdirSync(out, { recursive: true });
   if (part === 'eklenti') {
   const { Tools } = require('../src/core/tools'); const tools = new Tools({ dir: path.join(data, 'araclar') }); await tools.ensure(); // sabit özetlerle indirme de burada sınanır
   execFileSync(tools.ffmpeg, ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=s=640x360:d=6', '-f', 'lavfi', '-i', 'sine=d=6', '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-g', '25', '-hls_time', '2', path.join(vid, 'film.m3u8')]); globalThis.probeBin = tools.ffprobe;
+  fs.writeFileSync(path.join(vid, 'ana.m3u8'), '#EXTM3U\n' + [[1400000, '1280x720', 'film.m3u8?hd'], [500000, '640x360', 'film.m3u8']].map(([b, r, f]) => `#EXT-X-STREAM-INF:BANDWIDTH=${b},RESOLUTION=${r}\n${f}\n`).join(''));
   }
   const s = await server({ delay: 500, chunk: 40000, route: (q, r) => {
     const u = q.url.split('?')[0];
     if (u === '/sayfa') { r.setHeader('Content-Type', 'text/html'); r.end('<title>Test</title><a id=z href="/tarayici.zip" download>zip</a> <a href="/b.pdf">b</a><script>fetch("/v/film.m3u8")</script>'); return true; }
+    if (u === '/izle') { r.setHeader('Content-Type', 'text/html'); r.end('<title>Film</title><body style="margin:40px;background:#345"><video width=640 height=360 style="background:#000"></video><script>fetch("/v/ana.m3u8")</script>'); return true; }
     if (u.startsWith('/v/')) { const f = path.join(vid, path.basename(u)); if (!fs.existsSync(f)) { r.writeHead(404); r.end(); return true; } r.setHeader('Content-Type', u.endsWith('m3u8') ? 'application/vnd.apple.mpegurl' : 'video/mp2t'); r.end(fs.readFileSync(f)); return true; }
     if (u === '/yok.zip') { r.writeHead(404); r.end(); return true; } } });
   fs.mkdirSync(data, { recursive: true }); fs.writeFileSync(path.join(data, 'state.json'), JSON.stringify({ settings: { bridgePort: port, language: 'tr' } }));
@@ -46,8 +48,12 @@ if (out) fs.mkdirSync(out, { recursive: true });
   await wait(async () => (await named('tarayici'))?.status === 'completed'); assert.ok(s.headers.some((h) => h.cookie === 'oturum=42' && h['if-range'] === undefined && !h['sec-fetch-mode'])); step('eklenti tarayıcı indirmesini çerezle devraldı');
   const media = await swk.evaluate(async () => Object.values(await chrome.storage.session.get()).flat()); assert.ok(media.some((m) => m.stream && m.url.endsWith('film.m3u8'))); step('eklenti sayfadaki akışı buldu');
 
-  await w.evaluate((u) => lu.call('drop', u), s.url + '/v/film.m3u8'); await w.waitForSelector('.modal [name=q]', { timeout: 120000 }); await pic('6-video'); await w.click('.modal .go');
-  const v = await wait(async () => { const i = await named('film'); return i && ['completed', 'error'].includes(i.status) && i; }, 90000); assert.equal(v.status, 'completed', JSON.stringify(v.error));
+  // Videonun üstündeki düğme ve kalite menüsü (gölge DOM kapalı: gerçek fare ve klavye ile)
+  await p.goto(s.url + '/izle'); await p.waitForTimeout(600); await p.mouse.move(400, 200); await p.mouse.move(410, 210); await p.waitForTimeout(300); if (out) await p.screenshot({ path: path.join(out, '12-video-dugmesi.png') });
+  const box = await p.evaluate(() => { const b = document.querySelector('video').getBoundingClientRect(); return [b.right - 60, b.top + 28]; }); await p.mouse.click(...box); await p.waitForTimeout(6000); if (out) await p.screenshot({ path: path.join(out, '13-video-menusu.png') });
+  await p.keyboard.press('Enter'); const mv = await wait(async () => { const i = (await items()).find((x) => x.kind === 'media'); return i && ['completed', 'error'].includes(i.status) && i; }); assert.equal(mv.status, 'completed', JSON.stringify(mv.error)); assert.equal(mv.media.quality, '720'); step('videonun üstündeki menüden kalite seçip indirme');
+  await w.evaluate((u) => lu.call('drop', u), s.url + '/v/film.m3u8?2'); await w.waitForSelector('.modal [name=q]', { timeout: 120000 }); await pic('6-video'); await w.click('.modal .go');
+  const v = await wait(async () => { const i = (await items()).filter((x) => x.kind === 'media' && x.id !== mv.id)[0]; return i && ['completed', 'error'].includes(i.status) && i; }, 90000); assert.equal(v.status, 'completed', JSON.stringify(v.error));
   assert.match(execFileSync(probeBin, ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', v.path]).toString(), /video[\s\S]*audio/); step('HLS video birleştirildi: ' + path.basename(v.path)); await b.close();
   }
   if (part === 'arayuz') {

@@ -3,10 +3,10 @@ let cfg = null;
 async function config() { if (!cfg) cfg = await (await fetch(chrome.runtime.getURL('config.json'))).json(); return cfg; }
 
 /** Uygulamayla konuşur. Uygulama kapalıysa null döner ve tarayıcı kendi bildiği gibi indirir. */
-async function app(path, body = {}) {
+async function app(path, body = {}, ms = 4000) {
   try {
     const c = await config();
-    const r = await fetch(`http://127.0.0.1:${c.port}${path}`, { method: 'POST', headers: { 'X-Lu-Token': c.token, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(4000) });
+    const r = await fetch(`http://127.0.0.1:${c.port}${path}`, { method: 'POST', headers: { 'X-Lu-Token': c.token, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) });
     return r.ok ? await r.json() : null;
   } catch { return null; }
 }
@@ -66,12 +66,20 @@ chrome.tabs.onRemoved.addListener((id) => chrome.storage.session.remove(key(id))
 const sendMedia = async (m, page) => (m.stream ? app('/media', { url: m.url, referer: page, userAgent: navigator.userAgent }) : sendUrl(m.url, page));
 
 /** Video düğmesi: doğrudan dosya > yakalanan akış > sayfanın kendisi. */
-async function grabVideo(tab, src) {
+async function target(tab, src) {
   const k = key(tab.id), list = (await chrome.storage.session.get(k))[k] || [];
   const known = /(^|\.)(youtube\.com|vimeo\.com|dailymotion\.com|twitch\.tv|tiktok\.com|instagram\.com|facebook\.com|twitter\.com|x\.com|reddit\.com|bilibili\.com)$/.test(new URL(tab.url).hostname);
-  if (!known && /^https?:/.test(src || '')) return sendMedia({ url: src, stream: /\.(m3u8|mpd)(\?|$)/i.test(src) }, tab.url);
+  if (!known && /^https?:/.test(src || '')) return { url: src, stream: /\.(m3u8|mpd)(\?|$)/i.test(src), size: (list.find((x) => x.url === src) || {}).size || 0 };
   const s = !known && list.find((x) => x.stream);
-  return s ? sendMedia(s, tab.url) : app('/media', { url: tab.url, userAgent: navigator.userAgent });
+  return s || { url: tab.url, stream: true, page: true };
+}
+async function grabVideo(tab, src) { const m = await target(tab, src); return sendMedia(m, m.page ? '' : tab.url); }
+/** Videonun üstündeki menü: önce seçenekler sorulur, sonra seçilen kalite pencere açılmadan indirilir. */
+async function videoMenu(tab, m) {
+  const x = await target(tab, m.src), req = { url: x.url, referer: x.page ? '' : tab.url, userAgent: navigator.userAgent };
+  if (m.t === 'options') return x.stream ? app('/inspect', req, 27000) : ((await app('/ping')) ? { ok: true, file: true, size: x.size } : null);
+  if (!x.stream) return sendUrl(x.url, tab.url);
+  return m.quality === 'more' ? app('/media', req) : app('/pick', { ...req, quality: m.quality, title: m.title });
 }
 
 // ── Sağ tık menüsü ───────────────────────────────────────
@@ -107,8 +115,8 @@ chrome.contextMenus.onClicked.addListener(async (i, tab) => {
 });
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
   (async () => {
-    // Sayfa içi betikten yalnızca "bu videoyu indir" isteği kabul edilir.
-    if (sender.tab) return m.t === 'video' ? fail(sender.tab, await grabVideo(sender.tab, m.src)) : null;
+    // Sayfa içi betikten yalnızca video menüsünün istekleri kabul edilir.
+    if (sender.tab) return ['options', 'pick'].includes(m.t) ? videoMenu(sender.tab, m) : null;
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (m.t === 'state') return { app: !!(await app('/ping')), on: await enabled(), media: (await chrome.storage.session.get(key(tab.id)))[key(tab.id)] || [] };
     if (m.t === 'toggle') { await chrome.storage.local.set({ on: m.on }); return true; }

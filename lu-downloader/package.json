@@ -47,7 +47,8 @@
     "win": {
       "icon": "build/icon.ico",
       "target": [
-        "nsis"
+        "nsis",
+        "portable"
       ]
     },
     "nsis": {
@@ -86,6 +87,9 @@
         "name": "Torrent",
         "role": "Viewer"
       }
-    ]
+    ],
+    "portable": {
+      "artifactName": "Lu-Downloader-Tasinabilir-${version}.${ext}"
+    }
   }
 }

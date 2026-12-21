@@ -4,12 +4,14 @@ const fs = require('fs');
 const path = require('path');
 const { LuError } = require('./util');
 
-function baseArgs(ctx, item) {
+async function baseArgs(ctx, item, url) {
+  const proxy = await ctx.proxy(url);
   const a = ['--ignore-config', '--no-warnings', '--no-update', '--ffmpeg-location', ctx.tools.ffdir, '--socket-timeout', '30',
     // YouTube imza çözümü bir JS çalıştırıcısı ister; uygulamanın kendi Node'u kullanılır.
     '--js-runtimes', `node:${process.execPath}`];
   const s = ctx.settings();
-  if (ctx.proxy()) a.push('--proxy', ctx.proxy());
+  // Boş değer yt-dlp'ye "doğrudan bağlan" demektir; ortam değişkenine düşmesin.
+  a.push('--proxy', proxy || '');
   if (s.cookiesBrowser) a.push('--cookies-from-browser', s.cookiesBrowser);
   const ref = item.headers && item.headers.Referer;
   if (ref) a.push('--referer', ref);
@@ -36,7 +38,7 @@ function explain(stderr) {
 /** Sayfadaki videoyu ya da oynatma listesini inceler; seçilebilir kaliteleri döndürür. */
 async function inspect(ctx, { url, headers }) {
   await ctx.tools.ensure();
-  const args = [...baseArgs(ctx, { headers }), '-J', '--flat-playlist', '--playlist-end', '500', '--', url];
+  const args = [...(await baseArgs(ctx, { headers }, url)), '-J', '--flat-playlist', '--playlist-end', '500', '--', url];
   const out = await new Promise((resolve, reject) => {
     const c = spawn(ctx.tools.ytdlp, args, { env: env(), windowsHide: true, detached: process.platform !== 'win32' });
     let o = '', e = '';
@@ -88,7 +90,7 @@ class MediaTask {
     if (this.stopped) throw new LuError('aborted');
     await fs.promises.mkdir(it.dir, { recursive: true });
     const m = it.media || {};
-    const args = [...baseArgs(ctx, it), ...formatArgs(m.quality), '--no-playlist', '--continue', '--windows-filenames', '--newline', '--progress',
+    const args = [...(await baseArgs(ctx, it, it.url)), ...formatArgs(m.quality), '--no-playlist', '--continue', '--windows-filenames', '--newline', '--progress',
       '--no-simulate', '-N', String(Math.min(16, ctx.connections(it))),
       '--progress-template', 'download:LU|%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes,progress.total_bytes_estimate)s|%(info.format_id)s',
       '--print', 'before_dl:LUNAME|%(title)s', '--print', 'after_move:LUFILE|%(filepath)s',

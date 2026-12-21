@@ -8,7 +8,8 @@ const { FtpTask } = require('./ftp-task');
 const { MediaTask, inspect } = require('./media');
 const { TorrentTask, shutdownTorrents } = require('./torrent');
 const { Tools } = require('./tools');
-const { probe } = require('./http');
+const { probe, parsePac } = require('./http');
+const { listZip } = require('./zipview');
 const { unzip } = require('./archive');
 const { grab } = require('./grabber');
 const { extractLinks, expandPattern, kindOf, cleanUrl } = require('./links');
@@ -19,7 +20,8 @@ const DEFAULT_SETTINGS = {
   language: 'auto', baseDir: '', maxConcurrent: 4, connections: 16, retries: 10,
   limitOn: false, limitKB: 1024,
   speedSchedule: { on: false, from: '09:00', to: '18:00', limitKB: 512 },
-  proxy: '', userAgent: '', conflict: 'rename', subfolder: 'none',
+  quota: { on: false, mb: 1000, hours: 1 },
+  proxyMode: 'system', proxy: '', userAgent: '', conflict: 'rename', subfolder: 'none',
   clipboardWatch: true, confirmAdd: true, extractZip: false,
   notifications: true, sound: true, startWithSystem: false, closeToTray: true, miniWindow: false,
   cookiesBrowser: '', browserMinKB: 100, browserSkip: '', bridgePort: 17845,
@@ -34,9 +36,11 @@ function inWindow(now, from, to) { return from <= to ? now >= from && now < to :
  * 'change' (id), 'removed' (id), 'done' (item), 'failed' (item), 'idle', 'meta'
  */
 class Manager extends EventEmitter {
-  constructor({ dataDir, downloadsDir, crypt }) {
+  constructor({ dataDir, downloadsDir, crypt, systemProxy }) {
     super();
     this.dataDir = dataDir;
+    this.systemProxy = systemProxy || null; // async (url) -> PAC yanıtı
+    this.proxyCache = new Map();
     this.crypt = crypt || null; // { encrypt(str) -> str, decrypt(str) -> str }
     this.file = path.join(dataDir, 'state.json');
     const st = readJson(this.file, {});
@@ -45,6 +49,9 @@ class Manager extends EventEmitter {
     this.queues = st.queues && st.queues.length ? st.queues : [{ id: 'main', name: 'Ana kuyruk', max: 0, active: true, schedule: { on: false, from: '02:00', to: '08:00', days: [0, 1, 2, 3, 4, 5, 6] } }];
     this.stats = st.stats || { days: {}, cats: {}, total: 0, count: 0 };
     this.logins = (st.logins || []).map((l) => ({ ...l, pass: this.open(l.pass) }));
+    this.quotaUse = st.quotaUse || { start: 0, bytes: 0 };
+    this.projects = st.projects || [];
+    if (st.settings && st.settings.proxy && !st.settings.proxyMode) this.settings.proxyMode = 'manual';
     this.items = new Map();
     for (const it of st.items || []) {
       if (ACTIVE.has(it.status)) it.status = 'queued';
@@ -59,7 +66,7 @@ class Manager extends EventEmitter {
     this.history = new Array(120).fill(0);
     this.speed = 0;
     this.windows = new Map();
-    this.tools = new Tools({ dir: path.join(dataDir, 'araclar'), proxy: () => this.settings.proxy, onProgress: (p) => this.emit('tools', p) });
+    this.tools = new Tools({ dir: path.join(dataDir, 'araclar'), proxy: (u) => this.proxyFor(u), onProgress: (p) => this.emit('tools', p) });
     this.applyLimit();
     this.timers = [setInterval(() => this.sample(), 500), setInterval(() => this.clock(), 5000)];
     this.clock();
@@ -81,7 +88,7 @@ class Manager extends EventEmitter {
     });
     try {
       writeJsonAtomic(this.file, {
-        v: 1, settings: this.settings, categories: this.categories, queues: this.queues, stats: this.stats, items,
+        v: 1, settings: this.settings, categories: this.categories, queues: this.queues, stats: this.stats, items, quotaUse: this.quotaUse, projects: this.projects,
         logins: this.logins.map((l) => ({ ...l, pass: this.seal(l.pass) })),
       });
     } catch (e) { this.emit('saveError', e.message); }
@@ -101,6 +108,9 @@ class Manager extends EventEmitter {
     s.bridgePort = int(s.bridgePort, 1024, 65535, 17845);
     s.baseDir = path.isAbsolute(s.baseDir || '') ? s.baseDir : this.settings.baseDir;
     if (s.proxy) { let ok = false; try { ok = /^(https?|socks[45]?h?):$/.test(new URL(s.proxy).protocol); } catch {} if (!ok) throw new LuError('proxy'); }
+    if (!['system', 'none', 'manual'].includes(s.proxyMode)) s.proxyMode = 'system';
+    s.quota = { on: !!s.quota.on, mb: int(s.quota.mb, 1, 1e8, 1000), hours: int(s.quota.hours, 1, 720, 1) };
+    this.proxyCache.clear();
     s.speedSchedule = { ...DEFAULT_SETTINGS.speedSchedule, ...s.speedSchedule };
     s.speedSchedule.limitKB = int(s.speedSchedule.limitKB, 1, 10485760, 512);
     this.settings = s;
@@ -197,9 +207,25 @@ class Manager extends EventEmitter {
     return { added: ids.length, duplicates, failed, ids };
   }
 
+  /** Sistem ayarı PAC dosyası ve VPN proxy'lerini de kapsar; adres başına sorulur. */
+  async proxyFor(url) {
+    const { proxyMode, proxy } = this.settings;
+    if (proxyMode === 'manual') return proxy;
+    if (proxyMode === 'none' || !this.systemProxy) return '';
+    const key = new URL(url).origin, hit = this.proxyCache.get(key);
+    if (hit && Date.now() - hit.at < 30000) return hit.v;
+    const v = parsePac(await this.systemProxy(url).catch(() => ''));
+    this.proxyCache.set(key, { v, at: Date.now() });
+    return v;
+  }
+  async zipList(url, headers = {}) {
+    const o = this.httpOptions({ headers });
+    try { const p = await probe(url, o); if (!p.resumable) throw new LuError('ziplist'); return await listZip(url, p.size, o); } catch (e) { throw normalize(e); }
+  }
+
   httpOptions(it = {}) {
     const h = it.headers || {};
-    return { headers: h, proxy: this.settings.proxy, userAgent: h['User-Agent'] || this.settings.userAgent, authFor: (x) => this.authFor(x) };
+    return { headers: h, proxy: (u) => this.proxyFor(u), userAgent: h['User-Agent'] || this.settings.userAgent, authFor: (x) => this.authFor(x) };
   }
 
   async probe(url, headers = {}) {
@@ -228,10 +254,10 @@ class Manager extends EventEmitter {
     return {
       connections: (i) => i.connections || this.settings.connections,
       limiters: [this.global, own], retries: this.settings.retries, tools: this.tools,
-      settings: () => this.settings, proxy: () => this.settings.proxy,
+      settings: () => this.settings, proxy: (u) => this.proxyFor(u),
       httpOptions: (i) => this.httpOptions(i),
       onMeta: (i, head) => this.onMeta(i, head),
-      onBytes: (i, n) => this.counters.set(i.id, (this.counters.get(i.id) || 0) + n),
+      onBytes: (i, n) => { this.counters.set(i.id, (this.counters.get(i.id) || 0) + n); if (n) this.countQuota(n); },
       applyTorrentLimits: (c) => this.torrentLimits(c),
     };
   }
@@ -256,6 +282,7 @@ class Manager extends EventEmitter {
   start(id) {
     const it = this.items.get(id);
     if (!it) return;
+    if (this.quotaUntil) return this.resume(id);
     if (this.tasks.has(id)) { if (it.status === 'paused') { it.status = 'queued'; this.changed(it); } return; }
     if (it.status === 'completed') return this.redownload(id);
     this.run(it);
@@ -315,6 +342,7 @@ class Manager extends EventEmitter {
       const l = this.itemLimiters.get(id); if (l) l.setRate(it.limitKB * 1024);
       if (it.kind === 'media') this.restart(id);
     }
+    if (p.syncHours !== undefined) { it.syncHours = int(p.syncHours, 0, 720, 0); it.syncAt = Date.now(); }
     if (p.queue && this.queues.some((q) => q.id === p.queue)) it.queue = p.queue;
     if (p.category && this.categories.some((c) => c.id === p.category)) { it.category = p.category; it.categoryFixed = true; if (!it.dirFixed && !it.partPath && !it.path) it.dir = this.dirFor(it.category, it.url); }
     if (p.mirrors) it.mirrors = p.mirrors.map(cleanUrl).filter((m) => m && /^https?:/.test(m)).slice(0, 8);
@@ -382,7 +410,8 @@ class Manager extends EventEmitter {
 
   /** Zamanlama yalnızca pencere sınırında devreye girer; arada elle yapılan değişikliği bozmaz. */
   clock(d = new Date()) {
-    this.applyLimit();
+    this.applyLimit(); this.checkSync();
+    if (this.settings.quota.on && this.quotaUse.bytes && !this.quotaUntil) this.pump();
     const now = d.getHours() * 60 + d.getMinutes();
     for (const q of this.queues) {
       if (!q.schedule.on) continue;
@@ -394,8 +423,58 @@ class Manager extends EventEmitter {
     }
   }
 
+  // ── Kota: belirli sürede en fazla bu kadar veri ─────────
+  get quotaUntil() {
+    const { on, mb, hours } = this.settings.quota, end = this.quotaUse.start + hours * 36e5;
+    return on && this.quotaUse.bytes >= mb * 1048576 && Date.now() < end ? end : 0;
+  }
+  countQuota(n) {
+    const { on, hours } = this.settings.quota; if (!on) return;
+    if (Date.now() >= this.quotaUse.start + hours * 36e5) this.quotaUse = { start: Date.now(), bytes: 0 };
+    this.quotaUse.bytes += n;
+    if (!this.quotaUntil) return;
+    for (const id of [...this.tasks.keys()]) this.pause(id, 'queued');
+    this.emit('meta'); this.touch();
+  }
+
+  // ── Eşitleme: sunucuda değişen dosyayı yeniden indir ────
+  async checkSync(now = Date.now()) {
+    if (this.syncing || this.closing) return;
+    this.syncing = true;
+    try {
+      for (const it of [...this.items.values()]) {
+        if (!it.syncHours || it.kind !== 'http' || it.status !== 'completed' || now - (it.syncAt || 0) < it.syncHours * 36e5) continue;
+        it.syncAt = now; this.touch();
+        const h = await probe(it.url, this.httpOptions(it)).catch(() => null);
+        if (!h || !this.items.has(it.id) || it.status !== 'completed') continue;
+        const changed = it.etag && h.etag ? it.etag !== h.etag : it.lastModified && h.lastModified ? it.lastModified !== h.lastModified : h.size >= 0 && h.size !== it.size;
+        if (changed) { it.replacePath = it.path; this.redownload(it.id); }
+      }
+      for (const p of [...this.projects]) if (p.every && now - (p.last || 0) >= p.every * 36e5) await this.runProject(p.id, now).catch(() => {});
+    } finally { this.syncing = false; }
+  }
+
+  // ── Kayıtlı site taramaları ─────────────────────────────
+  saveProject(o) {
+    const u = cleanUrl(String(o.url || '')); if (!u || !/^https?:/.test(u)) throw new LuError('url');
+    const p = { id: crypto.randomUUID(), url: u, depth: int(o.depth, 0, 3, 0), filter: String(o.filter || '').slice(0, 200), every: int(o.every, 1, 720, 24), last: 0, seen: [], found: 0 };
+    this.projects.push(p); this.touch(); this.emit('meta');
+    return p.id;
+  }
+  removeProject(id) { this.projects = this.projects.filter((p) => p.id !== id); this.touch(); this.emit('meta'); }
+  async runProject(id, now = Date.now()) {
+    const p = this.projects.find((x) => x.id === id); if (!p) return null;
+    p.last = now; this.touch();
+    let r; try { r = await grab(p, this.httpOptions()); p.error = null; } catch (e) { p.error = normalize(e).code; this.emit('meta'); throw normalize(e); }
+    const w = p.filter.toLowerCase().split(/[\s,]+/).filter(Boolean), seen = new Set(p.seen);
+    const fresh = r.files.filter((u) => !seen.has(u) && kindOf(u) !== 'media' && (!w.length || w.some((x) => u.toLowerCase().includes(x))));
+    const res = this.addMany(fresh.map((url) => ({ url, headers: { Referer: p.url } })));
+    p.seen = [...p.seen, ...fresh].slice(-20000); p.found += res.added; this.touch(); this.emit('meta');
+    return res;
+  }
+
   pump() {
-    if (this.closing) return;
+    if (this.closing || this.quotaUntil) return;
     let running = this.tasks.size;
     const per = new Map();
     for (const id of this.tasks.keys()) { const i = this.items.get(id); if (i) per.set(i.queue, (per.get(i.queue) || 0) + 1); }
@@ -458,7 +537,8 @@ class Manager extends EventEmitter {
     }
     if (it.partPath) {
       const want = path.join(it.dir, it.name);
-      const to = this.settings.conflict === 'overwrite' ? want : await uniquePath(it.dir, it.name);
+      const to = it.replacePath || (this.settings.conflict === 'overwrite' ? want : await uniquePath(it.dir, it.name));
+      it.replacePath = null; it.syncAt = Date.now();
       await fs.promises.rename(it.partPath, to);
       it.path = to; it.name = path.basename(to); it.partPath = null;
       // İnternetten geldiğini Windows'a bildir (SmartScreen uyarısı çalışsın).

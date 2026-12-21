@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, Tray, Menu, Notification, clipboard, dialog, ipcMain, nativeImage, powerSaveBlocker, safeStorage, shell, screen } = require('electron');
+const { app, BrowserWindow, Tray, Menu, Notification, clipboard, dialog, ipcMain, nativeImage, session, powerSaveBlocker, safeStorage, shell, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -12,6 +12,7 @@ const { extOf } = require('../core/categories');
 const { readJson, writeJsonAtomic } = require('../core/util');
 
 app.setName('Lu Downloader');
+if (process.env.PORTABLE_EXECUTABLE_DIR) app.setPath('userData', path.join(process.env.PORTABLE_EXECUTABLE_DIR, 'Lu Downloader Veri')); // taşınabilir sürüm
 if (process.env.LU_DATA) app.setPath('userData', process.env.LU_DATA); // testler için
 if (process.platform === 'win32') app.setAppUserModelId('com.lu.downloader');
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -45,7 +46,7 @@ function view(it) {
 function meta() {
   return {
     settings: m.settings, categories: m.categories, queues: m.queues, stats: m.stats, logins: m.logins.map(({ pass, ...l }) => ({ ...l, hasPass: !!pass })),
-    toolsReady: m.tools.ready, whenDone, bridge: { error: bridge.error, connected: Date.now() - bridge.lastSeen < 90000 }, version: app.getVersion(), locale: tr() ? 'tr' : 'en', scheduledLimit: m.scheduledLimit,
+    toolsReady: m.tools.ready, whenDone, bridge: { error: bridge.error, connected: Date.now() - bridge.lastSeen < 90000 }, version: app.getVersion(), locale: tr() ? 'tr' : 'en', scheduledLimit: m.scheduledLimit, quotaUntil: m.quotaUntil, projects: m.projects.map(({ seen, ...p }) => p),
   };
 }
 const send = (type, data) => { if (win && !win.isDestroyed()) win.webContents.send('lu', type, data); };
@@ -172,6 +173,18 @@ function writeExtension() {
   fs.writeFileSync(path.join(to, 'config.json'), JSON.stringify({ port: m.settings.bridgePort, token: bridge.token }), { mode: 0o600 });
   return to;
 }
+/** Kalite listesi uzun sürebilir: 20 sn'de yetişmezse eklenti aynı soruyu yeniden sorar. */
+const inspected = new Map();
+async function inspectFor(b) {
+  if (!/^https?:/i.test(b.url)) throw Object.assign(new Error(), { code: 'url' });
+  for (const [k, v] of inspected) if (Date.now() - v.at > 3e5) inspected.delete(k);
+  let e = inspected.get(b.url);
+  if (!e) {
+    e = { at: Date.now() }; inspected.set(b.url, e);
+    e.p = m.inspectMedia({ url: b.url, headers: headersOf(b) }).then((v) => ({ ok: true, title: v.title, playlist: v.playlist, count: v.entries ? v.entries.length : 0, heights: v.heights || [], audioSize: v.audioSize || 0 }), (x) => { inspected.delete(b.url); return { ok: true, error: x.code || 'media' }; });
+  }
+  return Promise.race([e.p, new Promise((r) => setTimeout(() => r({ ok: true, pending: true, setup: !m.tools.ready }), 20000))]);
+}
 const headersOf = (b) => ({ Referer: b.referer, Cookie: b.cookie, 'User-Agent': b.userAgent });
 function fromBrowser(url, b) {
   const s = m.settings;
@@ -181,6 +194,13 @@ function fromBrowser(url, b) {
     if (!kind || !/^(https?|ftps?|magnet):/i.test(b.url)) throw Object.assign(new Error(), { code: 'url' });
     if (s.confirmAdd || kind === 'media') ui('add', { links: [b.url], kind: url === '/media' ? 'media' : undefined, headers: headersOf(b), name: b.name || '' });
     else { try { m.add({ url: b.url, headers: headersOf(b), name: b.name, keepName: !!b.name }); } catch (e) { if (e.code !== 'duplicate') throw e; ui('add', { links: [b.url], headers: headersOf(b), name: b.name || '' }); } }
+    return { ok: true };
+  }
+  if (url === '/inspect') return inspectFor(b);
+  if (url === '/pick') {
+    if (!/^https?:/i.test(b.url)) throw Object.assign(new Error(), { code: 'url' });
+    try { m.add({ url: b.url, kind: 'media', name: String(b.title || ''), headers: headersOf(b), media: { quality: String(b.quality || 'best') } }); }
+    catch (e) { if (e.code !== 'duplicate') throw e; return { ok: true, duplicate: true }; }
     return { ok: true };
   }
   if (url === '/batch') { ui('add', { links: (b.links || []).filter((u) => typeof u === 'string' && kindOf(u)).slice(0, 5000), headers: { Referer: b.referer, 'User-Agent': b.userAgent } }); return { ok: true }; }
@@ -219,6 +239,8 @@ const api = {
   setWhenDone: (v) => { whenDone = ['none', 'quit', 'sleep', 'shutdown'].includes(v) ? v : 'none'; if (whenDone === 'none') cancelCountdown(); metaDirty = true; },
   cancelCountdown: () => { cancelCountdown(); whenDone = 'none'; metaDirty = true; },
   grab: (o) => m.grab(o), stopGrab: () => m.stopGrab(),
+  zipList: (u, h) => m.zipList(u, h), saveProject: (o) => { const id = m.saveProject(o); m.runProject(id).catch(() => {}); return id; }, removeProject: (id) => m.removeProject(id), runProject: (id) => m.runProject(id),
+  drag: (ids) => { const files = ids.map((i) => m.items.get(i)).filter((i) => i && i.path && fs.existsSync(i.path)).map((i) => i.path); if (files.length && win) win.webContents.startDrag({ file: files[0], files, icon: nativeImage.createFromPath(path.join(__dirname, 'icon.png')).resize({ width: 48 }) }); },
   updateTools: async () => { await m.tools.ensure(); await m.tools.updateYtdlp(); metaDirty = true; },
   open: async (id) => { const p = item(id).path; if (!p || !fs.existsSync(p)) throw Object.assign(new Error(), { code: 'missing' }); const e = await shell.openPath(p); if (e) throw new Error(e); },
   reveal: (id) => { const it = item(id); if (it.path && fs.existsSync(it.path)) shell.showItemInFolder(it.path); else if (fs.existsSync(it.dir)) shell.openPath(it.dir); else throw Object.assign(new Error(), { code: 'missing' }); },
@@ -253,7 +275,7 @@ app.on('before-quit', (e) => {
 
 app.whenReady().then(async () => {
   const crypt = safeStorage.isEncryptionAvailable() ? { encrypt: (s) => safeStorage.encryptString(s).toString('base64'), decrypt: (s) => safeStorage.decryptString(Buffer.from(s, 'base64')) } : null;
-  m = new Manager({ dataDir: app.getPath('userData'), downloadsDir: process.env.LU_DOWNLOADS || app.getPath('downloads'), crypt });
+  m = new Manager({ dataDir: app.getPath('userData'), downloadsDir: process.env.LU_DOWNLOADS || app.getPath('downloads'), crypt, systemProxy: (u) => session.defaultSession.resolveProxy(u) });
   m.on('change', (id) => dirty.add(id)); m.on('removed', (id) => { dirty.delete(id); removed.add(id); });
   m.on('meta', () => { metaDirty = true; buildTray(); });
   m.on('trash', (p) => shell.trashItem(p).catch(() => {}));

@@ -3,6 +3,7 @@ const test = require('node:test'); const assert = require('node:assert'); const 
 const { extractLinks, expandPattern, kindOf } = require('../src/core/links'); const { sanitizeName } = require('../src/core/util');
 const { categorize, DEFAULT_CATEGORIES } = require('../src/core/categories'); const { parsePage } = require('../src/core/grabber'); const { Bridge } = require('../src/core/bridge');
 const { manager, server, until, sha, settle, DATA } = require('./helpers');
+const crypto = require('crypto');
 
 test('panodan bağlantı çıkarma', () => {
   assert.deepEqual(extractLinks('bak (https://a.com/x_(1).zip), https://a.com/x_(1).zip ve ftp://b.com/c.iso. son magnet:?xt=urn:btih:abc&dn=x', '<a href="https://c.com/d.pdf?a=1&amp;b=2">d</a>'),
@@ -36,4 +37,40 @@ test('torrent iki istemci arasında iner', { timeout: 40000 }, async () => {
   const id = m.add({ url: s.url + '/v.torrent' }); assert.equal(m.items.get(id).category, 'torrents');
   await until(() => m.torrentClient && m.torrentClient.torrents[0] && m.torrentClient.torrents[0].infoHash); m.torrentClient.torrents[0].addPeer('127.0.0.1:' + seed.torrentPort);
   const it = await settle(m, id); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(sha(fs.readFileSync(it.path)), sha(DATA)); await m.close(); s.close(); seed.destroy();
+});
+test('digest ve basic giriş; parola istenmeden gönderilmez', async () => {
+  const md = (x) => crypto.createHash('md5').update(x).digest('hex'); const seen = [];
+  const mk = (type) => server({ route: (q, r) => {
+    const a = q.headers.authorization || ''; seen.push([type, a.split(' ')[0]]);
+    const g = (k) => new RegExp('\\b' + k + '="?([^",]+)').exec(a)?.[1];
+    if (type === 'basic' ? a === 'Basic ' + Buffer.from('ali:şifre').toString('base64') : a.startsWith('Digest') && g('response') === md(`${md('ali:oda:şifre')}:n1:${g('nc')}:${g('cnonce')}:auth:${md('GET:' + q.url)}`)) return false;
+    r.writeHead(401, { 'WWW-Authenticate': type === 'basic' ? 'Basic realm="x"' : 'Digest realm="oda", nonce="n1", qop="auth", opaque="o"' }); r.end(); return true; } });
+  for (const type of ['basic', 'digest']) {
+    const s = await mk(type), m = manager(); m.setLogins([{ host: '127.0.0.1', user: 'ali', pass: 'şifre' }]);
+    const it = await settle(m, m.add({ url: s.url + '/a.zip?x=1' })); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(sha(fs.readFileSync(it.path)), sha(DATA));
+    assert.equal(seen.find((x) => x[0] === type)[1], ''); await m.close(); s.close();
+  }
+});
+test('kota dolunca durur, artırılınca sürer', async () => {
+  const s = await server({ delay: 5 }), m = manager({ quota: { on: true, mb: 4, hours: 1 }, connections: 4 }); const id = m.add({ url: s.url + '/a.zip' }), it = m.items.get(id);
+  await until(() => m.quotaUntil && !m.tasks.size); assert.equal(it.status, 'queued'); assert.ok(it.downloaded < DATA.length); m.resume(id); m.start(id); assert.equal(m.tasks.size, 0);
+  m.setSettings({ quota: { on: true, mb: 100, hours: 1 } }); assert.equal((await settle(m, id)).status, 'completed'); assert.equal(sha(fs.readFileSync(it.path)), sha(DATA)); await m.close(); s.close();
+});
+test('eşitleme: değişen dosya aynı yere yeniden iner, değişmeyen inmez', async () => {
+  const s = await server(), m = manager(); const id = m.add({ url: s.url + '/liste.zip' }), it = await settle(m, id), p = it.path; m.update(id, { syncHours: 1 });
+  const h = s.hits; await m.checkSync(); assert.equal(s.hits, h); await m.checkSync(Date.now() + 37e5); assert.equal(s.hits, h + 1); assert.equal(it.status, 'completed');
+  s.data = Buffer.from('yeni içerik'); s.etag = '"v2"'; await m.checkSync(Date.now() + 75e5); await until(() => it.status === 'completed' && it.size === s.data.length); assert.equal(it.path, p); assert.equal(fs.readFileSync(p, 'utf8'), 'yeni içerik'); assert.equal(fs.readdirSync(path.dirname(p)).length, 1); await m.close(); s.close();
+});
+test('kayıtlı tarama yalnızca yeni dosyaları indirir', async () => {
+  let html = '<a href="/1.pdf"><a href="/x.zip">'; const s = await server({ route: (q, r) => { if (q.url !== '/') return false; r.setHeader('Content-Type', 'text/html'); r.end(html); return true; } }), m = manager();
+  const id = m.saveProject({ url: s.url + '/', filter: 'pdf', every: 1 }); assert.equal((await m.runProject(id)).added, 1); assert.equal((await m.runProject(id)).added, 0); html += '<a href="/2.pdf">'; assert.equal((await m.runProject(id)).added, 1); assert.equal(m.items.size, 2); await m.close(); s.close();
+});
+test('ZIP içeriği indirmeden okunur', async () => {
+  const z = require('./helpers').zipOf('klasör/dosya.txt', 'merhaba'), s = await server({ data: z }), m = manager(); assert.deepEqual((await m.zipList(s.url + '/a.zip')).files, [{ name: 'klasör/dosya.txt', size: 7, locked: false }]);
+  s.data = DATA; await assert.rejects(m.zipList(s.url + '/b.zip'), { code: 'ziplist' }); await m.close(); s.close();
+});
+test('sistem proxy ayarı uygulanır', async () => {
+  const { parsePac } = require('../src/core/http'); assert.equal(parsePac('SOCKS5 a:1; DIRECT'), 'socks5://a:1'); assert.equal(parsePac('DIRECT'), '');
+  const px = await server({ route: (q, r) => { assert.equal(q.url, 'http://ornek.test/a.txt'); r.end('proxyden'); return true; } }), m = manager(); m.systemProxy = async () => 'PROXY ' + px.url.slice(7); m.proxyCache.clear();
+  const it = await settle(m, m.add({ url: 'http://ornek.test/a.txt' })); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(fs.readFileSync(it.path, 'utf8'), 'proxyden'); await m.close(); px.close();
 });

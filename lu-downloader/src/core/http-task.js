@@ -5,7 +5,8 @@ const zlib = require('zlib');
 const { request, parseHead, httpError } = require('./http');
 const { LuError, sleep } = require('./util');
 
-const MIN_SPLIT = 512 * 1024;
+const MIN_SPLIT = 128 * 1024; // bundan küçük parça bölünmez
+const MIN_GAIN = 0.35; // sn: bitmesine bundan az kalan parçayı bölmek zaman kazandırmaz
 const STALL_MS = 30000;
 
 /**
@@ -185,29 +186,43 @@ class HttpTask {
   }
 
   /** Bağlantı sayısı çalışırken değiştirilebilir. */
-  fill() {
+  fill(rate) {
     if (!this.finish || this.error || this.abort.signal.aborted) return;
     this.maxWorkers = Math.min(this.cap || Infinity, Math.max(1, this.ctx.connections(this.item)));
     while (this.running < this.maxWorkers) {
-      const seg = this.nextSegment();
+      const seg = this.nextSegment(rate);
+      rate = 0; // yalnızca boşa çıkan bağlantı için geçerli
       if (!seg) break;
       this.launch(seg, null);
     }
     if (this.running === 0) this.finish();
   }
 
-  nextSegment() {
+  /**
+   * Sıradaki parça: önce sahipsiz olan, yoksa bitmesi en uzun sürecek olan bölünür.
+   * Bölme noktası iki bağlantının ölçülen hızına göre seçilir ki ikisi birlikte bitsin;
+   * böylece sonda tek bir yavaş bağlantı beklenmez. rate: işi alacak bağlantının hızı.
+   */
+  nextSegment(rate) {
     const it = this.item;
-    const busy = new Set([...this.workers].map((w) => w.seg));
-    let best = null;
+    const busy = new Map([...this.workers].map((w) => [w.seg, w]));
+    const known = [...this.workers].map(rateOf).filter(Boolean);
+    const avg = known.length ? known.reduce((a, b) => a + b, 0) / known.length : 0;
+    let best = null, bestTime = 0, bestRate = 1;
     for (const g of it.segments) {
       const left = g.e - g.p + 1;
       if (left <= 0) continue;
-      if (!busy.has(g)) return g;
-      if (left >= MIN_SPLIT * 2 && (!best || left > best.e - best.p + 1)) best = g;
+      const w = busy.get(g);
+      if (!w) return g;
+      if (left < MIN_SPLIT * 2) continue;
+      const v = rateOf(w) || avg || 1, time = left / v;
+      if (time > bestTime && (!avg || time > MIN_GAIN)) { best = g; bestTime = time; bestRate = v; }
     }
     if (!best) return null;
-    const mid = best.p + Math.ceil((best.e - best.p + 1) / 2);
+    const left = best.e - best.p + 1, mine = rate || avg || bestRate;
+    const share = Math.min(0.95, Math.max(0.05, mine / (mine + bestRate)));
+    const give = Math.min(left - MIN_SPLIT, Math.max(MIN_SPLIT, Math.floor(left * share)));
+    const mid = best.e - give + 1;
     const fresh = { s: mid, e: best.e, p: mid };
     best.e = mid - 1;
     it.segments.splice(it.segments.indexOf(best) + 1, 0, fresh);
@@ -241,7 +256,7 @@ class HttpTask {
       this.workers.delete(w);
       this.running--;
       if (this.abort.signal.aborted || this.error) { if (this.running === 0) this.finish(); }
-      else this.fill();
+      else this.fill(rateOf(w));
     });
   }
 
@@ -305,6 +320,7 @@ class HttpTask {
           const n = Math.min(chunk.length, seg.e - seg.p + 1);
           seg.p += n;
           it.downloaded += n;
+          measure(w, n);
           this.ctx.onBytes(it, chunk.length);
           // Yanıt tam bu parçada bitiyorsa akışı sonuna kadar oku: bağlantı yeniden kullanılabilsin.
           if (seg.p > seg.e && w.end !== seg.e) break;
@@ -331,6 +347,15 @@ class HttpTask {
     }
   }
 }
+
+/** Bağlantının son birkaç saniyedeki hızı (bayt/sn). */
+function measure(w, n) {
+  const now = Date.now();
+  if (!w.t0) { w.t0 = now; w.n = 0; return; }
+  w.n += n;
+  if (now - w.t0 > 4000) { w.t0 += (now - w.t0) / 2; w.n /= 2; }
+}
+function rateOf(w) { const ms = w.t0 ? Date.now() - w.t0 : 0; return ms > 150 ? (w.n / ms) * 1000 : 0; }
 
 async function writeAll(fh, buf, pos) {
   let off = 0;

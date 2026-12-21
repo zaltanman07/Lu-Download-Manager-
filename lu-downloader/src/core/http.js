@@ -2,6 +2,7 @@
 const http = require('http');
 const https = require('https');
 const path = require('path');
+const crypto = require('crypto');
 const { HttpProxyAgent } = require('http-proxy-agent');
 const { HttpsProxyAgent } = require('https-proxy-agent');
 const { SocksProxyAgent } = require('socks-proxy-agent');
@@ -42,6 +43,33 @@ function once(url, { method = 'GET', headers, proxy, signal, timeout = 30000 }) 
   });
 }
 
+/** Chromium'un "PROXY a:1; DIRECT" biçimindeki yanıtını adrese çevirir. */
+function parsePac(s) {
+  const m = /^\s*(PROXY|HTTPS|SOCKS5?|SOCKS4)\s+([^;\s]+)/i.exec(s || '');
+  if (!m) return '';
+  return { PROXY: 'http', HTTPS: 'https', SOCKS: 'socks4', SOCKS4: 'socks4', SOCKS5: 'socks5' }[m[1].toUpperCase()] + '://' + m[2];
+}
+
+// Sunucunun istediği kimlik doğrulama türü (kaynak başına). Parola, sunucu istemeden gönderilmez.
+const challenges = new Map();
+function parseChallenge(list) {
+  const all = [].concat(list || []).join(', '), d = /\bdigest\s+(.*)/i.exec(all);
+  if (d) {
+    const p = {}; for (const m of d[1].matchAll(/(\w+)\s*=\s*(?:"([^"]*)"|([^\s,]+))/g)) { const k = m[1].toLowerCase(); if (!(k in p)) p[k] = m[2] ?? m[3]; }
+    if (p.nonce && /^(md5|sha-256)(-sess)?$/i.test(p.algorithm || 'MD5') && (!p.qop || /\bauth\b/.test(p.qop))) return { type: 'digest', ...p, nc: 0 };
+  }
+  return /\bbasic\b/i.test(all) ? { type: 'basic' } : null;
+}
+function authorize(ch, cred, method, uri) {
+  if (ch.type === 'basic') return 'Basic ' + Buffer.from(`${cred.user}:${cred.pass}`).toString('base64');
+  const algo = ch.algorithm || 'MD5', H = (s) => crypto.createHash(/sha/i.test(algo) ? 'sha256' : 'md5').update(s).digest('hex');
+  const nc = (++ch.nc).toString(16).padStart(8, '0'), cn = crypto.randomBytes(8).toString('hex');
+  let a1 = H(`${cred.user}:${ch.realm || ''}:${cred.pass}`); if (/-sess$/i.test(algo)) a1 = H(`${a1}:${ch.nonce}:${cn}`);
+  const a2 = H(`${method}:${uri}`), response = ch.qop ? H(`${a1}:${ch.nonce}:${nc}:${cn}:auth:${a2}`) : H(`${a1}:${ch.nonce}:${a2}`);
+  const q = (s) => String(s).replace(/["\\\r\n]/g, '\\$&');
+  return `Digest username="${q(cred.user)}", realm="${q(ch.realm || '')}", nonce="${q(ch.nonce)}", uri="${uri}", response="${response}", algorithm=${algo}` + (ch.qop ? `, qop=auth, nc=${nc}, cnonce="${cn}"` : '') + (ch.opaque ? `, opaque="${q(ch.opaque)}"` : '');
+}
+
 /**
  * Yönlendirmeleri izleyen GET. Çerez ve kimlik bilgisi yalnızca ait olduğu
  * kaynağa gönderilir; başka siteye yönlendirilince düşürülür.
@@ -69,9 +97,14 @@ async function request(url, opts = {}) {
       u.username = ''; u.password = '';
     }
     if (!cred && authFor) cred = authFor(u.host);
-    if (cred && !h.Authorization) h.Authorization = 'Basic ' + Buffer.from(`${cred.user}:${cred.pass}`).toString('base64');
-
-    const res = await once(u.href, { ...opts, headers: h });
+    const proxy = typeof opts.proxy === 'function' ? await opts.proxy(u.href) : opts.proxy;
+    const ask = (ch) => once(u.href, { ...opts, proxy, headers: ch ? { ...h, Authorization: authorize(ch, cred, opts.method || 'GET', u.pathname + u.search) } : h });
+    const login = cred && !h.Authorization;
+    let res = await ask(login ? challenges.get(u.origin) : null);
+    if (res.statusCode === 401 && login) {
+      const ch = parseChallenge(res.headers['www-authenticate']);
+      if (ch) { challenges.set(u.origin, ch); res.destroy(); res = await ask(ch); }
+    }
     if (REDIRECTS.has(res.statusCode) && res.headers.location) {
       for (const c of res.headers['set-cookie'] || []) {
         const m = /^\s*([^=;\s]+)=([^;]*)/.exec(c);
@@ -189,4 +222,4 @@ async function probe(url, opts = {}) {
   } finally { res.destroy(); }
 }
 
-module.exports = { request, probe, parseHead, parseDisposition, httpError, pickName, DEFAULT_UA };
+module.exports = { parsePac, request, probe, parseHead, parseDisposition, httpError, pickName, DEFAULT_UA };
