@@ -1,0 +1,34 @@
+name: Lu Downloader
+on:
+  push:
+    paths: ['lu-downloader/**', '.github/workflows/lu-downloader.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: lu-downloader
+    shell: bash
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
+      - run: npm ci
+      - run: node node_modules/electron/install.js
+      - run: npm i --no-save --no-package-lock playwright@1.63.0 && npx playwright install chromium
+      - run: npm test
+      - run: npx electron-builder --win --publish never
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
+      # Paketlenmiş uygulamanın kendisi sınanır
+      - run: LU_EXE="$PWD/dist/win-unpacked/Lu Downloader.exe" node test/e2e.js arayuz ekran
+      - run: LU_EXE="$PWD/dist/win-unpacked/Lu Downloader.exe" node test/e2e.js eklenti ekran
+      - run: node test/gorsel.js tr ekran && node test/gorsel.js en ekran
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: ekran-goruntuleri, path: lu-downloader/ekran, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        with: { name: Lu-Downloader-Windows, path: lu-downloader/dist/*.exe }

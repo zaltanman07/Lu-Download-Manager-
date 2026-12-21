@@ -1,0 +1,522 @@
+'use strict';
+const { EventEmitter } = require('events');
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const { HttpTask, normalize } = require('./http-task');
+const { FtpTask } = require('./ftp-task');
+const { MediaTask, inspect } = require('./media');
+const { TorrentTask, shutdownTorrents } = require('./torrent');
+const { Tools } = require('./tools');
+const { probe } = require('./http');
+const { unzip } = require('./archive');
+const { grab } = require('./grabber');
+const { extractLinks, expandPattern, kindOf, cleanUrl } = require('./links');
+const { DEFAULT_CATEGORIES, categorize, extOf } = require('./categories');
+const { LuError, Limiter, sanitizeName, uniquePath, writeJsonAtomic, readJson } = require('./util');
+
+const DEFAULT_SETTINGS = {
+  language: 'auto', baseDir: '', maxConcurrent: 4, connections: 16, retries: 10,
+  limitOn: false, limitKB: 1024,
+  speedSchedule: { on: false, from: '09:00', to: '18:00', limitKB: 512 },
+  proxy: '', userAgent: '', conflict: 'rename', subfolder: 'none',
+  clipboardWatch: true, confirmAdd: true, extractZip: false,
+  notifications: true, sound: true, startWithSystem: false, closeToTray: true, miniWindow: false,
+  cookiesBrowser: '', browserMinKB: 100, browserSkip: '', bridgePort: 17845,
+};
+const ACTIVE = new Set(['downloading', 'verifying']);
+const int = (v, lo, hi, d) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+const hhmm = (s) => { const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(s || ''); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+function inWindow(now, from, to) { return from <= to ? now >= from && now < to : now >= from || now < to; }
+
+/**
+ * Bütün indirmelerin sahibi. Arayüzden habersizdir; olay yayar:
+ * 'change' (id), 'removed' (id), 'done' (item), 'failed' (item), 'idle', 'meta'
+ */
+class Manager extends EventEmitter {
+  constructor({ dataDir, downloadsDir, crypt }) {
+    super();
+    this.dataDir = dataDir;
+    this.crypt = crypt || null; // { encrypt(str) -> str, decrypt(str) -> str }
+    this.file = path.join(dataDir, 'state.json');
+    const st = readJson(this.file, {});
+    this.settings = { ...DEFAULT_SETTINGS, baseDir: path.join(downloadsDir, 'Lu Downloader'), ...(st.settings || {}) };
+    this.categories = st.categories && st.categories.length ? st.categories : structuredClone(DEFAULT_CATEGORIES);
+    this.queues = st.queues && st.queues.length ? st.queues : [{ id: 'main', name: 'Ana kuyruk', max: 0, active: true, schedule: { on: false, from: '02:00', to: '08:00', days: [0, 1, 2, 3, 4, 5, 6] } }];
+    this.stats = st.stats || { days: {}, cats: {}, total: 0, count: 0 };
+    this.logins = (st.logins || []).map((l) => ({ ...l, pass: this.open(l.pass) }));
+    this.items = new Map();
+    for (const it of st.items || []) {
+      if (ACTIVE.has(it.status)) it.status = 'queued';
+      if (it.secret) { try { Object.assign(it.headers, JSON.parse(this.open(it.secret) || '{}')); } catch {} delete it.secret; }
+      it.speed = 0; it.phase = null;
+      this.items.set(it.id, it);
+    }
+    this.tasks = new Map();
+    this.global = new Limiter();
+    this.itemLimiters = new Map();
+    this.counters = new Map();
+    this.history = new Array(120).fill(0);
+    this.speed = 0;
+    this.windows = new Map();
+    this.tools = new Tools({ dir: path.join(dataDir, 'araclar'), proxy: () => this.settings.proxy, onProgress: (p) => this.emit('tools', p) });
+    this.applyLimit();
+    this.timers = [setInterval(() => this.sample(), 500), setInterval(() => this.clock(), 5000)];
+    this.clock();
+    this.pump();
+  }
+
+  // ── Kayıt ──────────────────────────────────────────────
+  seal(s) { return s && this.crypt ? this.crypt.encrypt(s) : ''; }
+  open(s) { try { return s && this.crypt ? this.crypt.decrypt(s) : ''; } catch { return ''; } }
+
+  save() {
+    clearTimeout(this.saveTimer); this.saveTimer = null; this.lastSave = Date.now();
+    const items = [...this.items.values()].map((it) => {
+      const { speed, phase, peers, headers = {}, ...rest } = it;
+      // Çerez ve kimlik bilgisi diske yalnızca işletim sisteminin anahtarıyla şifreli yazılır.
+      const { Cookie, Authorization, ...open } = headers;
+      const secret = Cookie || Authorization ? this.seal(JSON.stringify({ Cookie, Authorization })) : '';
+      return { ...rest, headers: open, ...(secret ? { secret } : {}) };
+    });
+    try {
+      writeJsonAtomic(this.file, {
+        v: 1, settings: this.settings, categories: this.categories, queues: this.queues, stats: this.stats, items,
+        logins: this.logins.map((l) => ({ ...l, pass: this.seal(l.pass) })),
+      });
+    } catch (e) { this.emit('saveError', e.message); }
+  }
+  touch() { if (!this.saveTimer) this.saveTimer = setTimeout(() => this.save(), 1000); }
+  changed(it) { this.emit('change', it.id); this.touch(); }
+
+  // ── Ayarlar ────────────────────────────────────────────
+  setSettings(patch) {
+    const s = { ...this.settings };
+    for (const k of Object.keys(patch)) if (k in DEFAULT_SETTINGS) s[k] = patch[k];
+    s.maxConcurrent = int(s.maxConcurrent, 1, 20, 4);
+    s.connections = int(s.connections, 1, 32, 16);
+    s.retries = int(s.retries, 0, 100, 10);
+    s.limitKB = int(s.limitKB, 1, 10485760, 1024);
+    s.browserMinKB = int(s.browserMinKB, 0, 10485760, 100);
+    s.bridgePort = int(s.bridgePort, 1024, 65535, 17845);
+    s.baseDir = path.isAbsolute(s.baseDir || '') ? s.baseDir : this.settings.baseDir;
+    if (s.proxy) { let ok = false; try { ok = /^(https?|socks[45]?h?):$/.test(new URL(s.proxy).protocol); } catch {} if (!ok) throw new LuError('proxy'); }
+    s.speedSchedule = { ...DEFAULT_SETTINGS.speedSchedule, ...s.speedSchedule };
+    s.speedSchedule.limitKB = int(s.speedSchedule.limitKB, 1, 10485760, 512);
+    this.settings = s;
+    this.applyLimit(); this.refill(); this.pump(); this.touch(); this.emit('meta');
+    return s;
+  }
+
+  applyLimit() {
+    const s = this.settings, d = new Date(), now = d.getHours() * 60 + d.getMinutes();
+    const a = hhmm(s.speedSchedule.from), b = hhmm(s.speedSchedule.to);
+    let kb = s.limitOn ? s.limitKB : 0;
+    this.scheduledLimit = !!(s.speedSchedule.on && a !== null && b !== null && inWindow(now, a, b));
+    if (this.scheduledLimit) kb = kb ? Math.min(kb, s.speedSchedule.limitKB) : s.speedSchedule.limitKB;
+    if (kb * 1024 === this.global.rate) return;
+    this.global.setRate(kb * 1024);
+    // yt-dlp sınırı yalnızca başlangıçta alır: yeniden başlatınca kaldığı yerden sürer.
+    for (const [id, t] of this.tasks) if (t instanceof MediaTask) this.restart(id);
+    if (this.torrentClient) this.torrentLimits(this.torrentClient);
+  }
+  torrentLimits(c) { this.torrentClient = c; c.throttleDownload(this.global.rate || -1); c.throttleUpload(this.global.rate ? Math.max(10240, this.global.rate / 4) : -1); }
+
+  setCategories(list) {
+    const seen = new Set();
+    const out = list.map((c) => ({
+      id: String(c.id || crypto.randomUUID()), name: String(c.name || '').trim().slice(0, 40), dir: String(c.dir || '').trim(),
+      exts: [...new Set((c.exts || []).map((e) => String(e).toLowerCase().replace(/^\./, '').trim()).filter(Boolean))],
+      hosts: (c.hosts || []).map((h) => String(h).trim()).filter(Boolean),
+    })).filter((c) => c.name && !seen.has(c.id) && seen.add(c.id));
+    if (!out.some((c) => c.id === 'other')) out.push(structuredClone(DEFAULT_CATEGORIES.at(-1)));
+    this.categories = out;
+    for (const it of this.items.values()) if (!out.some((c) => c.id === it.category)) { it.category = 'other'; this.changed(it); }
+    this.touch(); this.emit('meta');
+  }
+  setLogins(list) {
+    this.logins = list.filter((l) => l.host && l.user).map((l) => {
+      const old = this.logins.find((o) => o.id === l.id);
+      return { id: l.id || crypto.randomUUID(), host: l.host.trim().toLowerCase(), user: l.user, pass: l.pass || (old && old.pass) || '' };
+    });
+    this.touch(); this.emit('meta');
+  }
+  authFor(host) {
+    const l = this.logins.find((x) => x.host === host.toLowerCase() || x.host === host.toLowerCase().split(':')[0]);
+    return l ? { user: l.user, pass: l.pass } : null;
+  }
+
+  dirFor(catId, url) {
+    const c = this.categories.find((x) => x.id === catId) || { dir: '' };
+    let dir = path.isAbsolute(c.dir) ? c.dir : path.join(this.settings.baseDir, ...c.dir.split(/[\\/]+/).filter((p) => p && p !== '..').map(sanitizeName));
+    if (this.settings.subfolder === 'host') { try { dir = path.join(dir, sanitizeName(new URL(url).hostname.replace(/^www\./, '') || 'diğer')); } catch {} }
+    if (this.settings.subfolder === 'date') { const d = new Date(); dir = path.join(dir, `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`); }
+    return dir;
+  }
+
+  // ── Ekleme ─────────────────────────────────────────────
+  add(o) {
+    const url = /^file:/i.test(o.url) && o.localTorrent ? o.url : cleanUrl(String(o.url || '').trim());
+    const kind = url && (o.kind === 'media' && /^https?:/i.test(url) ? 'media' : o.localTorrent ? 'torrent' : kindOf(url));
+    if (!kind) throw new LuError('url');
+    const dup = [...this.items.values()].find((i) => i.url === url && i.kind === kind && (kind !== 'media' || (i.media || {}).quality === (o.media || {}).quality));
+    if (dup && !o.allowDuplicate) {
+      if (dup.status !== 'completed' || o.skipDuplicate) { const e = new LuError('duplicate'); e.id = dup.id; throw e; }
+    }
+    const headers = {};
+    for (const k of ['Referer', 'Cookie', 'User-Agent', 'Authorization']) {
+      const v = o.headers && o.headers[k];
+      if (typeof v === 'string' && v && !/[\r\n\0]/.test(v)) headers[k] = v;
+    }
+    let name = o.name ? sanitizeName(o.name) : '';
+    if (!name && kind === 'http') { try { name = sanitizeName(decodeURIComponent(new URL(url).pathname.split('/').pop()) || new URL(url).hostname); } catch { name = 'indirme'; } }
+    if (!name && kind === 'torrent') { const m = /[?&]dn=([^&]+)/.exec(url); try { name = m ? sanitizeName(decodeURIComponent(m[1].replace(/\+/g, ' '))) : ''; } catch {} }
+    const auto = kind === 'torrent' ? 'torrents' : kind === 'media' ? (['mp3', 'm4a'].includes((o.media || {}).quality) ? 'music' : 'video') : categorize(this.categories, { name, url });
+    const category = this.categories.some((c) => c.id === o.category) ? o.category : this.categories.some((c) => c.id === auto) ? auto : 'other';
+    const it = {
+      id: crypto.randomUUID(), kind, url, name: name || url, nameFixed: !!o.name && !!o.keepName, category, categoryFixed: !!o.category,
+      dir: o.dir && path.isAbsolute(o.dir) ? o.dir : this.dirFor(category, url), dirFixed: !!o.dir,
+      queue: this.queues.some((q) => q.id === o.queue) ? o.queue : 'main', status: o.paused ? 'paused' : 'queued',
+      size: -1, downloaded: 0, segments: [], headers, mirrors: (o.mirrors || []).map((m) => cleanUrl(m)).filter((m) => m && /^https?:/.test(m)).slice(0, 8),
+      connections: o.connections ? int(o.connections, 1, 32, 16) : 0, limitKB: o.limitKB ? int(o.limitKB, 1, 10485760, 0) : 0,
+      checksum: normalizeSum(o.checksum), media: o.media || null, error: null, added: Date.now(), finished: 0, speed: 0,
+      order: Math.max(0, ...[...this.items.values()].map((i) => i.order || 0)) + 1,
+    };
+    this.items.set(it.id, it);
+    this.changed(it);
+    if (o.now) this.start(it.id); else this.pump();
+    return it.id;
+  }
+
+  addMany(list, common = {}) {
+    const ids = []; let duplicates = 0, failed = 0;
+    for (const o of list) {
+      try { ids.push(this.add({ ...common, ...o, skipDuplicate: true })); }
+      catch (e) { if (e.code === 'duplicate') duplicates++; else failed++; }
+    }
+    return { added: ids.length, duplicates, failed, ids };
+  }
+
+  httpOptions(it = {}) {
+    const h = it.headers || {};
+    return { headers: h, proxy: this.settings.proxy, userAgent: h['User-Agent'] || this.settings.userAgent, authFor: (x) => this.authFor(x) };
+  }
+
+  async probe(url, headers = {}) {
+    const kind = kindOf(url);
+    if (kind !== 'http') return { kind, name: '', size: -1 };
+    try {
+      const p = await probe(url, this.httpOptions({ headers }));
+      return { kind, name: p.name, size: p.size, resumable: p.resumable, type: p.type, category: categorize(this.categories, { name: p.name, url, type: p.type }) };
+    } catch (e) { const n = normalize(e); return { kind, error: n.code, message: n.message }; }
+  }
+  inspectMedia(o) { return inspect(this.ctx({}), o); }
+  extract(text, html) { return extractLinks(text, html).map((url) => ({ url, kind: kindOf(url) })); }
+  expand(p) { return expandPattern(p).map(cleanUrl).filter(Boolean); }
+  grab(o) {
+    if (this.grabbing) this.grabbing.abort();
+    const ac = (this.grabbing = new AbortController());
+    return grab(o, this.httpOptions(), (p) => this.emit('grab', p), ac.signal).then((r) => ({ ...r, files: r.files.map((url) => ({ url, kind: kindOf(url) })) }), (e) => { throw normalize(e); });
+  }
+  stopGrab() { if (this.grabbing) this.grabbing.abort(); }
+
+  // ── Çalıştırma ─────────────────────────────────────────
+  ctx(it) {
+    if (it.id && !this.itemLimiters.has(it.id)) this.itemLimiters.set(it.id, new Limiter());
+    const own = it.id ? this.itemLimiters.get(it.id) : new Limiter();
+    own.setRate((it.limitKB || 0) * 1024);
+    return {
+      connections: (i) => i.connections || this.settings.connections,
+      limiters: [this.global, own], retries: this.settings.retries, tools: this.tools,
+      settings: () => this.settings, proxy: () => this.settings.proxy,
+      httpOptions: (i) => this.httpOptions(i),
+      onMeta: (i, head) => this.onMeta(i, head),
+      onBytes: (i, n) => this.counters.set(i.id, (this.counters.get(i.id) || 0) + n),
+      applyTorrentLimits: (c) => this.torrentLimits(c),
+    };
+  }
+
+  /** Sunucu yanıtı gelince gerçek ad, kategori ve klasör kesinleşir. */
+  async onMeta(it, head) {
+    if (!it.nameFixed) it.name = head.name;
+    else if (!path.extname(it.name) && path.extname(head.name)) it.name += path.extname(head.name);
+    if (!it.categoryFixed) it.category = categorize(this.categories, { name: it.name, url: it.url, type: head.type });
+    if (!it.dirFixed) it.dir = this.dirFor(it.category, it.url);
+    await fs.promises.mkdir(it.dir, { recursive: true });
+    if (it.partPath) await fs.promises.rm(it.partPath, { force: true }).catch(() => {});
+    if (it.size > 0 && fs.promises.statfs) {
+      const st = await fs.promises.statfs(it.dir).catch(() => null);
+      if (st && st.bavail * st.bsize < it.size) throw new LuError('space', null, { fatal: true });
+    }
+    const taken = new Set([...this.items.values()].filter((o) => o !== it && o.partPath).map((o) => o.partPath));
+    it.partPath = await uniquePath(it.dir, it.name + '.lupart', (p) => taken.has(p));
+    this.changed(it);
+  }
+
+  start(id) {
+    const it = this.items.get(id);
+    if (!it) return;
+    if (this.tasks.has(id)) { if (it.status === 'paused') { it.status = 'queued'; this.changed(it); } return; }
+    if (it.status === 'completed') return this.redownload(id);
+    this.run(it);
+  }
+  resume(id) {
+    const it = this.items.get(id);
+    // Durdurulmakta olan görev bitince sıradaki olarak kendiliğinden yeniden başlar.
+    if (!it || !['paused', 'error', 'queued'].includes(it.status)) return;
+    it.status = 'queued'; it.error = null; it.autoRetry = 0; it.retryAt = 0;
+    const q = this.queue(it.queue);
+    if (!q.active && !q.schedule.on) q.active = true;
+    this.changed(it); this.emit('meta'); this.pump();
+  }
+  pause(id, to = 'paused') {
+    const it = this.items.get(id);
+    if (!it || !['queued', 'downloading'].includes(it.status)) return;
+    it.status = to; it.speed = 0;
+    const t = this.tasks.get(id);
+    if (t) t.stop();
+    this.changed(it);
+    if (!t) this.pump();
+  }
+  restart(id) { const it = this.items.get(id), t = this.tasks.get(id); if (it && t && it.status === 'downloading') { it.rerun = true; t.stop(); } }
+  pauseAll() { for (const i of [...this.items.keys()]) this.pause(i); }
+  resumeAll() { for (const i of this.items.values()) if (['paused', 'error'].includes(i.status)) this.resume(i.id); }
+
+  redownload(id) {
+    const it = this.items.get(id);
+    if (!it || this.tasks.has(id)) return;
+    if (it.partPath) fs.rmSync(it.partPath, { force: true });
+    Object.assign(it, { status: 'queued', downloaded: 0, segments: [], size: -1, resumable: null, partPath: null, path: null, error: null, finished: 0, autoRetry: 0, extracted: null, checksumOk: null });
+    this.changed(it); this.pump();
+  }
+
+  async remove(ids, deleteFiles = false) {
+    for (const id of ids) {
+      const it = this.items.get(id);
+      if (!it) continue;
+      const t = this.tasks.get(id);
+      this.items.delete(id);
+      if (t) { t.stop(); await t.finished; }
+      if (it.partPath && it.status !== 'completed') await fs.promises.rm(it.partPath, { force: true }).catch(() => {});
+      this.itemLimiters.delete(id); this.counters.delete(id);
+      this.emit('removed', id);
+      if (deleteFiles && it.path) this.emit('trash', it.path);
+    }
+    this.touch(); this.pump();
+  }
+  clearCompleted() { return this.remove([...this.items.values()].filter((i) => i.status === 'completed').map((i) => i.id)); }
+
+  update(id, p) {
+    const it = this.items.get(id);
+    if (!it) return;
+    if (p.connections !== undefined) it.connections = p.connections ? int(p.connections, 1, 32, 0) : 0;
+    if (p.limitKB !== undefined) {
+      it.limitKB = p.limitKB ? int(p.limitKB, 1, 10485760, 0) : 0;
+      const l = this.itemLimiters.get(id); if (l) l.setRate(it.limitKB * 1024);
+      if (it.kind === 'media') this.restart(id);
+    }
+    if (p.queue && this.queues.some((q) => q.id === p.queue)) it.queue = p.queue;
+    if (p.category && this.categories.some((c) => c.id === p.category)) { it.category = p.category; it.categoryFixed = true; if (!it.dirFixed && !it.partPath && !it.path) it.dir = this.dirFor(it.category, it.url); }
+    if (p.mirrors) it.mirrors = p.mirrors.map(cleanUrl).filter((m) => m && /^https?:/.test(m)).slice(0, 8);
+    if (p.checksum !== undefined) it.checksum = normalizeSum(p.checksum);
+    if (p.url && p.url !== it.url) {
+      // Süresi dolan bağlantıyı yenile: parçalar korunur, boyut tutmazsa motor baştan başlar.
+      const u = cleanUrl(p.url);
+      if (!u || kindOf(u) !== it.kind) throw new LuError('url');
+      it.url = u; it.finalUrl = null; it.etag = null; it.lastModified = null;
+      if (this.tasks.has(id)) this.restart(id);
+    }
+    const t = this.tasks.get(id); if (t && t.fill) t.fill();
+    this.changed(it); this.pump();
+  }
+  async rename(id, name) {
+    const it = this.items.get(id); const n = sanitizeName(name);
+    if (!it || !n) return;
+    if (it.path) {
+      const to = path.join(path.dirname(it.path), n);
+      if (to !== it.path) { if (fs.existsSync(to)) throw new LuError('exists'); await fs.promises.rename(it.path, to).catch((e) => { throw normalize(e); }); it.path = to; }
+    }
+    it.name = n; it.nameFixed = true; this.changed(it);
+  }
+  move(ids, dir) {
+    const list = [...this.items.values()].sort((a, b) => a.order - b.order), set = new Set(ids);
+    const sel = list.filter((i) => set.has(i.id)), rest = list.filter((i) => !set.has(i.id));
+    let out;
+    if (dir === 'top') out = [...sel, ...rest];
+    else if (dir === 'bottom') out = [...rest, ...sel];
+    else {
+      out = list.slice();
+      const idx = dir === 'up' ? out.map((_, i) => i) : out.map((_, i) => out.length - 1 - i);
+      const s = dir === 'up' ? -1 : 1;
+      for (const i of idx) if (set.has(out[i].id) && out[i + s] && !set.has(out[i + s].id)) [out[i], out[i + s]] = [out[i + s], out[i]];
+    }
+    out.forEach((i, n) => { if (i.order !== n + 1) { i.order = n + 1; this.emit('change', i.id); } });
+    this.touch();
+  }
+
+  // ── Kuyruklar ──────────────────────────────────────────
+  queue(id) { return this.queues.find((q) => q.id === id) || this.queues[0]; }
+  setQueue(q) {
+    const from = hhmm(q.schedule && q.schedule.from), to = hhmm(q.schedule && q.schedule.to);
+    const clean = {
+      id: q.id || crypto.randomUUID(), name: String(q.name || '').trim().slice(0, 40) || 'Kuyruk', max: int(q.max, 0, 20, 0), active: q.active !== false,
+      schedule: { on: !!(q.schedule && q.schedule.on && from !== null && to !== null), from: q.schedule?.from || '02:00', to: q.schedule?.to || '08:00', days: (q.schedule?.days || []).filter((d) => d >= 0 && d <= 6) },
+    };
+    const i = this.queues.findIndex((x) => x.id === clean.id);
+    if (i >= 0) this.queues[i] = clean; else this.queues.push(clean);
+    this.windows.delete(clean.id);
+    this.clock(); this.pump(); this.touch(); this.emit('meta');
+    return clean.id;
+  }
+  setQueueActive(id, on) {
+    const q = this.queue(id); q.active = on;
+    if (!on) for (const i of this.items.values()) if (i.queue === q.id && i.status === 'downloading') this.pause(i.id, 'queued');
+    this.pump(); this.touch(); this.emit('meta');
+  }
+  removeQueue(id) {
+    if (id === 'main') return;
+    this.queues = this.queues.filter((q) => q.id !== id);
+    for (const i of this.items.values()) if (i.queue === id) { i.queue = 'main'; this.changed(i); }
+    this.touch(); this.emit('meta'); this.pump();
+  }
+
+  /** Zamanlama yalnızca pencere sınırında devreye girer; arada elle yapılan değişikliği bozmaz. */
+  clock(d = new Date()) {
+    this.applyLimit();
+    const now = d.getHours() * 60 + d.getMinutes();
+    for (const q of this.queues) {
+      if (!q.schedule.on) continue;
+      const a = hhmm(q.schedule.from), b = hhmm(q.schedule.to);
+      // Gece yarısını aşan pencere, başladığı güne aittir.
+      const day = a > b && now < b ? (d.getDay() + 6) % 7 : d.getDay();
+      const inside = inWindow(now, a, b) && q.schedule.days.includes(day);
+      if (this.windows.get(q.id) !== inside) { this.windows.set(q.id, inside); if (q.active !== inside) this.setQueueActive(q.id, inside); }
+    }
+  }
+
+  pump() {
+    if (this.closing) return;
+    let running = this.tasks.size;
+    const per = new Map();
+    for (const id of this.tasks.keys()) { const i = this.items.get(id); if (i) per.set(i.queue, (per.get(i.queue) || 0) + 1); }
+    const waiting = [...this.items.values()].filter((i) => i.status === 'queued' && !this.tasks.has(i.id) && !(i.retryAt > Date.now())).sort((a, b) => a.order - b.order);
+    for (const it of waiting) {
+      if (running >= this.settings.maxConcurrent) break;
+      const q = this.queue(it.queue);
+      if (!q.active || (q.max && (per.get(q.id) || 0) >= q.max)) continue;
+      per.set(q.id, (per.get(q.id) || 0) + 1); running++;
+      this.run(it);
+    }
+  }
+  refill() { for (const t of this.tasks.values()) if (t.fill) t.fill(); }
+
+  run(it) {
+    const Task = { http: HttpTask, ftp: FtpTask, media: MediaTask, torrent: TorrentTask }[it.kind];
+    it.status = 'downloading'; it.error = null; it.retryAt = 0;
+    const task = new Task(it, this.ctx(it));
+    this.tasks.set(it.id, task);
+    this.changed(it);
+    task.finished = task.run().then(() => this.complete(it)).then(() => null, (e) => e).then((e) => {
+      this.tasks.delete(it.id);
+      it.speed = 0; it.phase = null;
+      if (!this.items.has(it.id)) return;
+      if (e) this.failed(it, normalize(e));
+      this.changed(it);
+      if (this.closing) return;
+      this.pump();
+      if (!this.tasks.size && ![...this.items.values()].some((i) => i.status === 'queued' && this.queue(i.queue).active)) this.emit('idle', { ok: !e });
+    });
+  }
+
+  failed(it, err) {
+    if (err.code === 'aborted') {
+      if (it.rerun) { it.rerun = false; it.status = 'queued'; }
+      return; // durum zaten duraklatıldı ya da sıraya alındı
+    }
+    // İnternet kesintisi: aralıklarla kendiliğinden yeniden dene.
+    if (['network', 'dns', 'timeout', 'incomplete'].includes(err.code) && (it.autoRetry || 0) < 5) {
+      it.autoRetry = (it.autoRetry || 0) + 1;
+      it.status = 'queued'; it.retryAt = Date.now() + 15000 * it.autoRetry;
+      setTimeout(() => this.pump(), 15000 * it.autoRetry + 50).unref();
+      return;
+    }
+    it.status = 'error'; it.error = { code: err.code, message: err.message, status: err.status };
+    this.emit('failed', it);
+  }
+
+  async complete(it) {
+    if (it.checksum && it.kind !== 'media' && it.kind !== 'torrent') {
+      it.status = 'verifying'; this.changed(it);
+      const h = crypto.createHash(it.checksum.algo);
+      for await (const c of fs.createReadStream(it.partPath, { highWaterMark: 1 << 20 })) h.update(c);
+      it.checksumOk = h.digest('hex') === it.checksum.value;
+      if (!it.checksumOk) {
+        await fs.promises.rm(it.partPath, { force: true });
+        Object.assign(it, { segments: [], downloaded: 0, partPath: null, resumable: null });
+        throw new LuError('checksum', null, { fatal: true });
+      }
+    }
+    if (it.partPath) {
+      const want = path.join(it.dir, it.name);
+      const to = this.settings.conflict === 'overwrite' ? want : await uniquePath(it.dir, it.name);
+      await fs.promises.rename(it.partPath, to);
+      it.path = to; it.name = path.basename(to); it.partPath = null;
+      // İnternetten geldiğini Windows'a bildir (SmartScreen uyarısı çalışsın).
+      if (process.platform === 'win32') await fs.promises.writeFile(to + ':Zone.Identifier', '[ZoneTransfer]\r\nZoneId=3\r\n').catch(() => {});
+    }
+    if (this.settings.extractZip && it.path && extOf(it.path) === 'zip') {
+      const dest = await uniquePath(it.dir, path.basename(it.path, path.extname(it.path)));
+      try { await unzip(it.path, dest); it.extracted = dest; } catch { it.extracted = false; }
+    }
+    it.status = 'completed'; it.finished = Date.now(); it.segments = []; it.finalUrl = null;
+    for (const k of ['Cookie', 'Authorization']) delete it.headers[k];
+    this.stats.count++; const c = (this.stats.cats[it.category] ||= { n: 0, b: 0 }); c.n++; c.b += Math.max(0, it.size);
+    this.emit('done', it);
+  }
+
+  // ── Ölçüm ──────────────────────────────────────────────
+  sample() {
+    const now = Date.now(), dt = Math.max(0.1, (now - (this.lastSample || now - 500)) / 1000);
+    this.lastSample = now;
+    let sum = 0;
+    for (const [id] of this.tasks) {
+      const it = this.items.get(id); if (!it) continue;
+      const n = this.counters.get(id) || 0; this.counters.set(id, 0); sum += n;
+      const inst = n / dt;
+      it.speed = it.speed ? it.speed * 0.7 + inst * 0.3 : inst;
+      if (it.speed < 1) it.speed = 0;
+      this.emit('change', id);
+    }
+    if (sum) {
+      const d = new Date(), k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      this.stats.days[k] = (this.stats.days[k] || 0) + sum; this.stats.total += sum;
+      const keys = Object.keys(this.stats.days); if (keys.length > 400) delete this.stats.days[keys.sort()[0]];
+    }
+    this.speed = this.tasks.size ? this.speed * 0.6 + (sum / dt) * 0.4 : 0;
+    this.history.push(sum / dt); this.history.shift();
+    if (this.tasks.size && now - (this.lastSave || 0) > 5000) this.save();
+  }
+
+  exportList() { return [...this.items.values()].sort((a, b) => a.order - b.order).map((i) => i.url).join('\r\n'); }
+
+  async close() {
+    this.closing = true;
+    this.timers.forEach(clearInterval);
+    const waits = [];
+    for (const [id, t] of this.tasks) { const it = this.items.get(id); if (it) it.status = 'queued'; t.stop(); waits.push(t.finished); }
+    await Promise.race([Promise.all(waits), new Promise((r) => setTimeout(r, 4000))]);
+    this.save();
+    await Promise.race([shutdownTorrents(), new Promise((r) => setTimeout(r, 1500))]);
+  }
+}
+
+function normalizeSum(s) {
+  if (!s) return null;
+  if (typeof s === 'object') return s.algo ? s : null;
+  const v = String(s).trim().toLowerCase().replace(/^(md5|sha-?1|sha-?256|sha-?512)[:\s]+/, '');
+  const algo = { 32: 'md5', 40: 'sha1', 64: 'sha256', 128: 'sha512' }[v.length];
+  if (!algo || !/^[0-9a-f]+$/.test(v)) throw new LuError('checksumFormat');
+  return { algo, value: v };
+}
+
+module.exports = { Manager, DEFAULT_SETTINGS };

@@ -1,0 +1,37 @@
+# Lu Downloader
+
+Siyah-kırmızı, sade ve hızlı indirme yöneticisi. Windows öncelikli; Linux ve macOS'ta da çalışır.
+
+## Özellikler
+
+- **Hızlı indirme:** Dosya başına 32'ye kadar bağlantı. Biten bağlantı kalan en büyük parçayı böler, boşta beklemez. Ayna sunucular birlikte kullanılabilir.
+- **Kaldığı yerden devam:** Kopma, kapanma ve süresi dolan bağlantı sonrası sürer. Sunucudaki dosya değiştiyse parçalar karıştırılmaz.
+- **Toplu indirme:** Panodaki metin ve biçimli içerikteki bütün bağlantılar, `foto[01-20].jpg` kalıpları, liste içe aktarma (TXT, IDM EF2, HTML), sürükle-bırak.
+- **Video ve ses:** yt-dlp + FFmpeg ile kalite seçimi, MP3/M4A, altyazı, oynatma listesi, kesit indirme, HLS/DASH. DRM korumalı içerik indirilemez.
+- **Diğer türler:** HTTP(S), FTP(S), torrent, magnet.
+- **Düzen:** Uzantıya, siteye ve türe göre kategori klasörleri; site ya da aya göre alt klasör; kuyruklar ve zamanlama.
+- **Denetim:** Genel, indirme başına ve saate göre hız sınırı; SHA/MD5 doğrulama; ZIP açma; bitince kapat/uyut; istatistik; mini pencere; komut paleti (Ctrl+K).
+- **Tarayıcı eklentisi:** İndirmeleri devralır, videoların üzerine indirme düğmesi koyar, sayfadaki tüm bağlantıları gönderir.
+
+## Eklentiyi kurma
+
+Uygulamada **Ayarlar > Tarayıcı > Eklenti klasörünü aç**. Chrome/Edge/Brave/Opera'da `chrome://extensions` sayfasında Geliştirici modunu açıp **Paketlenmemiş öğe yükle** ile o klasörü seç. Eşleşme anahtarı klasörde hazır gelir; klasörü kimseyle paylaşma.
+
+## Geliştirme
+
+```
+npm install
+npm start
+npm run dist:win     # Windows kurulum dosyası (dist/)
+```
+
+| Test | Ne sınar |
+| --- | --- |
+| `npm test` | İndirme motoru, kuyruk, güvenlik (Electron gerekmez) |
+| `npm run test:arayuz` | Gerçek uygulamada ekleme, toplu indirme, dosya doğruluğu |
+| `npm run test:eklenti` | Gerçek Chromium + eklenti + HLS video |
+| `npm run test:gorsel` | 3 pencere boyutu, 2 dil, 120 ekranda taşma/örtüşme/kontrast |
+
+Son üçü Playwright ister (`npm i --no-save playwright && npx playwright install chromium`).
+
+`src/core` motor (Electron'dan bağımsız), `src/main` ana süreç, `src/renderer` arayüz, `extension` tarayıcı eklentisi.

@@ -1,0 +1,73 @@
+'use strict';
+// Görsel denetim: her ekranı üç pencere boyutunda ve iki dilde açar; taşma, kesik yazı,
+// üst üste binen düğme, pencere dışına çıkan öğe ve düşük kontrast arar.
+// Çalıştır: xvfb-run -a node test/gorsel.js tr|en [ekran görüntüsü klasörü]
+const { _electron } = require('playwright'); const fs = require('fs'); const os = require('os'); const path = require('path');
+const lang = process.argv[2] || 'tr', out = process.argv[3];
+
+function audit() {
+  const bad = [], vis = (e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && e.getClientRects().length;
+  const lum = ([r, g, b]) => { const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+  const rgb = (s) => { const m = s.match(/[\d.]+/g).map(Number); return m.length < 4 ? [...m, 1] : m; };
+  const bgOf = (e) => { for (let n = e; n; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c[3] > 0.95) return c; } return [13, 11, 11, 1]; };
+  const top = document.querySelector('.menu') || document.querySelector('#layer')?.lastElementChild || document.querySelector('#app');
+  const id = (e) => `${e.tagName.toLowerCase()}.${String(e.className?.baseVal ?? e.className)} "${(e.innerText || e.value || e.getAttribute('aria-label') || '').slice(0, 40).replace(/\n/g, ' ')}"`;
+  for (const e of top.querySelectorAll('*')) {
+    if (!vis(e) || e.closest('svg') || e.tagName === 'OPTION') continue;
+    const s = getComputedStyle(e), r = e.getBoundingClientRect(), text = [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+    const scroller = (() => { for (let n = e.parentElement; n; n = n.parentElement) if (/auto|scroll/.test(getComputedStyle(n).overflowY)) return n; return null; })();
+    if (r.width && (r.right > innerWidth + 1 || r.left < -1) ) bad.push('pencere dışında: ' + id(e));
+    if (r.height && !scroller && (r.bottom > innerHeight + 1 || r.top < -1)) bad.push('pencere dışında (dikey): ' + id(e));
+    if (e.scrollWidth > e.clientWidth + 1 && e.clientWidth && !['INPUT', 'TEXTAREA', 'SELECT', 'CANVAS'].includes(e.tagName) && s.display !== 'inline' && s.textOverflow !== 'ellipsis' && !(e.matches('.sw input'))) bad.push('yatay taşma: ' + id(e));
+    if (text) {
+      const op = (() => { let o = 1; for (let n = e; n; n = n.parentElement) o *= Number(getComputedStyle(n).opacity); return o; })();
+      const bg = bgOf(e), fg = rgb(s.color), a = fg[3] * op, mix = [0, 1, 2].map((i) => fg[i] * a + bg[i] * (1 - a)), l1 = lum(mix), l2 = lum(bg), c = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      if (c < 4.4 && !e.closest(':disabled,.off')) bad.push(`kontrast ${c.toFixed(2)}: ` + id(e));
+    }
+    if (e.matches('button,input,select,textarea') && !e.disabled && !e.closest('.sw,.days')) {
+      const x = r.left + r.width / 2, y = r.top + r.height / 2; let gizli = false; // kaydırma alanlarının dışında kalan öğeler atlanır
+      for (let n = e.parentElement; n; n = n.parentElement) if (/auto|scroll|hidden/.test(getComputedStyle(n).overflowY)) { const q = n.getBoundingClientRect(); if (y > q.bottom || y < q.top) gizli = true; }
+      if (gizli) continue;
+      const h = document.elementFromPoint(x, y); if (h && h !== e && !e.contains(h) && !h.contains(e)) bad.push(`örtülü: ${id(e)} ← ${id(h)}`);
+      if (e.tagName === 'BUTTON' && !e.innerText.trim() && !e.getAttribute('aria-label')) bad.push('adsız düğme: ' + e.outerHTML.slice(0, 80));
+    }
+  }
+  return [...new Set(bad)];
+}
+
+if (out) fs.mkdirSync(out, { recursive: true });
+(async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lu-gorsel-')), data = path.join(root, 'veri'); fs.mkdirSync(data);
+  const now = Date.now(), cats = ['video', 'music', 'documents', 'archives', 'programs', 'images', 'other'], items = [];
+  const base = (n, o) => ({ id: 'i' + n, kind: 'http', url: `https://ornek.com/dosyalar/${n}`, name: `dosya-${n}.zip`, category: cats[n % 7], dir: '/tmp', queue: 'main', status: 'completed', size: 5e6 * (n + 1), downloaded: 5e6 * (n + 1), segments: [], headers: {}, mirrors: [], error: null, added: now, finished: now - n * 6e5, order: n, ...o });
+  for (let n = 1; n <= 3000; n++) items.push(base(n));
+  const G = 1073741824;
+  items.push(base(3001, { name: 'Çok uzun adlı bir belgesel dizisinin birinci sezon yedinci bölümü – yönetmenin kurgusu, Türkçe altyazılı, 2160p HDR10+ Dolby Atmos sürümü (gözden geçirilmiş ikinci baskı).mkv', category: 'video', status: 'paused', size: 48.2 * G, downloaded: 21 * G, segments: [[0, 9, 6], [9, 20, 13], [20, 33, 25], [33, 48.2, 40]].map(([s, e, p]) => ({ s: s * G, e: e * G - 1, p: p * G })) }));
+  items.push(base(3002, { name: 'supercalifragilistic_'.repeat(9) + '.iso', status: 'error', downloaded: 1e6, error: { code: 'http', status: 403, message: 'HTTP 403' } }));
+  items.push(base(3003, { name: '日本語ファイル名 🎬 видео.mp4', status: 'error', error: { code: 'login', message: 'x' } }), base(3004, { name: '<img src=x onerror=alert(1)>.pdf', status: 'paused', size: -1, downloaded: 0 }));
+  const days = {}; for (let i = 0; i < 14; i++) { const d = new Date(now - i * 864e5); days[`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`] = i % 5 === 3 ? 0 : (i * 7 % 11 + 1) * G; }
+  fs.writeFileSync(path.join(data, 'state.json'), JSON.stringify({ settings: { language: lang, bridgePort: lang === 'tr' ? 17948 : 17949, clipboardWatch: false }, items, stats: { days, total: 1.2e12, count: 3000, cats: { video: { n: 9, b: 8e11 }, archives: { n: 5, b: 3e11 }, other: { n: 1, b: 2e6 } } },
+    queues: [{ id: 'main', name: 'Ana kuyruk', max: 0, active: true, schedule: { on: false, from: '02:00', to: '08:00', days: [1] } }, { id: 'g', name: 'Gece indirmeleri için çok uzun adlı kuyruk', max: 1, active: false, schedule: { on: true, from: '03:00', to: '03:01', days: [1] } }], logins: [{ id: 'l', host: 'ornek.com', user: 'ali', pass: '' }] }));
+  const app = await _electron.launch({ executablePath: require('electron'), args: [path.join(__dirname, '..'), '--no-sandbox'], env: { ...process.env, LU_DATA: data, LU_DOWNLOADS: root } });
+  const w = await app.firstWindow(); const errs = []; w.on('pageerror', (e) => errs.push('JS: ' + e.message)); w.on('console', (m) => m.type() === 'error' && errs.push('konsol: ' + m.text())); w.on('dialog', () => errs.push('XSS!'));
+  await w.waitForSelector('.row'); let bad = 0, n = 0;
+  const S1 = { 'liste': async () => {}, 'secili': () => w.locator('.row').nth(3).click(), 'hatali': async () => { await w.click('[data-v=failed]'); await w.locator('.row').first().click(); }, 'bos-gorunum': () => w.click('[data-v=active]'),
+    'ekle': async () => { await w.click('.bar [data-a=add]'); await w.fill('[name=links]', 'http://127.0.0.1:9/a.zip'); await w.waitForSelector('.st.bad'); await w.click('summary'); }, 'toplu': async () => { await w.click('.bar [data-a=add]'); await w.fill('[name=links]', 'http://127.0.0.1:9/uzun-dosya-adi-ornegi-[01-40].jpg'); await w.waitForSelector('.tbl label:nth-child(40)'); },
+    'tarayici-araci': () => w.click('[data-a=grab]'), 'istatistik': () => w.click('[data-a=stats]'), 'kuyruk': () => w.click('[data-a=newq]'), 'palet': () => w.keyboard.press('Control+k'), 'menu': () => w.locator('.row').nth(1).click({ button: 'right' }), 'ozellik': async () => { await w.click('[data-v=waiting]'); await w.locator('.row').first().dblclick(); }, 'sil': async () => { await w.click('[data-v=waiting]'); await w.locator('.row').last().click(); await w.keyboard.press('Delete'); }, 'digermenu': () => w.click('[data-a=more]'), 'bitince': () => w.click('.stat [data-a=done]') };
+  for (const p of ['Genel', 'İndirme', 'Kategoriler', 'Tarayıcı', 'Ağ']) S1['ayar-' + p] = async () => { await w.click('.rail [data-a=settings]'); await w.click(`[data-p="${p}"]`); };
+  for (const [W, H] of [[860, 540], [1180, 760], [1720, 1000]]) {
+    await app.evaluate(({ BrowserWindow }, s) => BrowserWindow.getAllWindows()[0].setContentSize(...s), [W, H]); await w.waitForFunction((x) => Math.abs(innerWidth - x) < 3, W);
+    for (const [name, open] of Object.entries(S1)) {
+      await w.click('[data-v=all]'); await open(); await w.waitForTimeout(120); const r = await w.evaluate(audit); n++;
+      if (r.length) { bad += r.length; console.log(`✗ ${lang} ${W}x${H} ${name}\n   ` + r.slice(0, 8).join('\n   ')); }
+      if (out) await w.screenshot({ path: path.join(out, `${lang}-${W}-${name}.png`) });
+      for (let k = 0; k < 4 && await w.evaluate(() => !!document.querySelector('.menu,#layer>*')); k++) await w.keyboard.press('Escape');
+      await w.keyboard.press('Escape');
+    }
+  }
+  // Akıcılık: 3000 satırda hızlı kaydırma
+  await w.click('[data-v=all]'); const ms = await w.evaluate(async () => { const l = document.querySelector('.list'); let worst = 0; for (let i = 0; i < 60; i++) { const t = performance.now(); l.scrollTop = Math.random() * l.scrollHeight; drawRows(); worst = Math.max(worst, performance.now() - t); await new Promise(requestAnimationFrame); } return worst; });
+  console.log(`3000 satırda en yavaş kare: ${ms.toFixed(1)} ms, çizilen satır: ${await w.locator('.row').count()}`); if (ms > 60) { bad++; console.log('✗ kaydırma yavaş'); }
+  for (const e of errs) { if (/127\.0\.0\.1:9/.test(e)) continue; bad++; console.log('✗ ' + e); }
+  console.log(`${lang}: ${n} ekran denetlendi, ${bad} sorun`); await app.evaluate(({ app }) => app.quit()).catch(() => {}); process.exit(bad ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

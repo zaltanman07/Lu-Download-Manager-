@@ -1,0 +1,202 @@
+'use strict';
+const catOpts = (v, auto) => opts([...(auto ? [['', T('Otomatik')]] : []), ...S.meta.categories.map((c) => [c.id, T(c.name)])], v);
+const queueOpts = (v) => opts(S.meta.queues.map((q) => [q.id, T(q.name)]), v);
+const val = (r, n) => $(`[name=${n}]`, r)?.value.trim() ?? '';
+let addOpen = null;
+
+/** Tek pencere her şeyi karşılar: bir dosya, bir video ya da yüzlerce bağlantı. */
+function addDialog({ links = [], headers = {}, name = '', kind } = {}) {
+  if (addOpen) { if (links.length) addOpen.append(links); return; }
+  const d = modal({
+    title: T('Yeni indirme'), wide: true, cls: 'add',
+    body: `${field('Bağlantılar', `<textarea name="links" rows="${links.length > 1 ? 4 : 3}" spellcheck="false">${esc(links.join('\n'))}</textarea>`, 'Her satıra bir bağlantı. Kalıp da yazabilirsin: site.com/foto[01-20].jpg')}<div class="res body" style="padding:0;overflow:visible"></div>`,
+    foot: `<span class="sub"></span><button class="btn later" disabled>${T('Sonra indir')}</button><button class="btn red go" disabled>${T('İndir')}</button>`,
+    onClose: () => { addOpen = null; seq++; },
+  });
+  const el = d.el, ta = $('textarea', el), res = $('.res', el), go = $('.go', el), later = $('.later', el), note = $('footer .sub', el);
+  let seq = 0, mode = null, rows = [], timer, forced = kind, info = {};
+  const setGo = (on, t) => { go.disabled = later.disabled = !on; go.textContent = T(t || 'İndir'); };
+
+  const common = (multi) => `<div class="g2">${field('Kategori', `<select name="cat">${catOpts('', true)}</select>`)}${field('Kuyruk', `<select name="queue">${queueOpts('main')}</select>`)}</div>
+    ${field('Klasör', `<div class="inl"><input name="dir" placeholder="${T('Otomatik')}" readonly><button type="button" class="btn dir">${T('Seç')}</button></div>`)}
+    <details><summary>${T('Gelişmiş')}</summary><div class="g2">${field('Bağlantı sayısı', `<input name="conn" type="number" min="1" max="32" placeholder="${S.meta.settings.connections}">`)}${field('Hız sınırı (KB/sn)', `<input name="limit" type="number" min="1" placeholder="${T('Sınırsız')}">`)}</div>
+    ${field('Referans sayfa', `<input name="ref" value="${esc(headers.Referer || '')}">`)}${multi ? '' : field('Doğrulama özeti (MD5 / SHA)', '<input name="sum" spellcheck="false">') + field('Ayna adresler (her satıra bir tane)', '<textarea name="mirrors" rows="2" spellcheck="false"></textarea>')}</details>`;
+  const wire = () => { const b = $('.dir', res); if (b) b.onclick = async () => { const p = await call('pickDir'); if (p) $('[name=dir]', res).value = p; }; };
+
+  async function parse() {
+    const my = ++seq, list = (await call('parse', ta.value)) || [];
+    if (my !== seq) return;
+    note.textContent = ''; setGo(false);
+    if (!list.length) { res.innerHTML = ''; mode = null; return; }
+    if (list.length > 1) return many(list);
+    const one = { ...list[0], kind: forced || list[0].kind };
+    if (one.kind === 'media') return video(one.url, my);
+    single(one, my);
+  }
+
+  async function single(one, my) {
+    mode = 'single'; info = one;
+    res.innerHTML = `<div class="info"><div><b>${esc(name || one.url)}</b><span class="sub st">${T('Bilgi alınıyor')}…</span></div></div>${one.kind === 'torrent' ? '' : field('Dosya adı', `<input name="name" value="${esc(name)}">`)}${common()}`;
+    wire(); setGo(true);
+    if (one.kind !== 'http') { $('.st', res).textContent = one.kind.toUpperCase(); return; }
+    const p = await call('probe', one.url, headers);
+    if (my !== seq || !p) return;
+    const st = $('.st', res);
+    if (p.error) { st.textContent = errText({ code: p.error, message: p.message }); st.classList.add('bad'); return; }
+    $('.info b', res).textContent = name || p.name; const ni = $('[name=name]', res); if (!ni.value) { ni.value = p.name; info.auto = p.name; }
+    st.textContent = [p.size >= 0 ? fmtSize(p.size) : T('Boyut bilinmiyor'), T(p.resumable ? 'parçalı indirme' : 'tek bağlantı')].join(' · ');
+    const cat = S.meta.categories.find((c) => c.id === p.category); if (cat) $('[name=cat]', res).options[0].textContent = `${T('Otomatik')} (${T(cat.name)})`;
+    if (/html/.test(p.type || '')) { const b = document.createElement('button'); b.className = 'btn'; b.textContent = T('Sayfadaki videoyu indir'); b.onclick = () => { forced = 'media'; parse(); }; $('.info', res).append(b); }
+  }
+
+  async function video(url, my) {
+    mode = null; res.innerHTML = `<div class="info"><span class="sub st" data-tools>${T(S.meta.toolsReady ? 'Video inceleniyor' : 'Video araçları hazırlanıyor')}…</span></div>`;
+    let v; try { v = await lu.call('inspect', { url, headers }); }
+    catch (e) {
+      if (my !== seq) return;
+      res.innerHTML = `<div class="info"><div><span class="sub bad">${esc(errText(e))}</span>${e.message && e.code === 'media' ? `<small>${esc(e.message)}</small>` : ''}</div></div>`; return;
+    }
+    if (my !== seq) return;
+    const q = (h) => field('Kalite', `<select name="q">${opts([['best', T('En iyi')], ...h, ['mp3', T('Yalnızca ses') + ' (MP3)'], ['m4a', T('Yalnızca ses') + ' (M4A)']], 'best')}</select>`);
+    if (v.playlist) { many(v.entries.map((e) => ({ url: e.url, kind: 'media', name: e.title, size: e.duration ? fmtTime(e.duration) : '' })), v.title, q([2160, 1440, 1080, 720, 480].map((h) => [h, h + 'p']))); return; }
+    mode = 'video'; info = { url, kind: 'media', title: v.title };
+    res.innerHTML = `<div class="info">${v.thumbnail ? `<img src="${esc(v.thumbnail)}" alt="">` : ''}<div><b>${esc(v.title || url)}</b><span class="sub">${esc([v.uploader, v.duration ? fmtTime(v.duration) : ''].filter(Boolean).join(' · '))}</span></div></div>
+      <div class="g2">${q(v.heights.map((h) => [h.height, `${h.height}p${h.size ? ` (${fmtSize(h.size)})` : ''}`]))}${field('Altyazı', `<select name="subs">${opts([['', T('Yok')], ...v.subtitles.map((s) => [s, s])], '')}</select>`)}</div>${common(true)}`;
+    $('details', res).insertAdjacentHTML('beforeend', `${sw('chapters', 'Bölümleri ekle', false)}${sw('thumb', 'Kapak görselini ekle', false)}<h4>${T('Yalnızca bir kesit indir')}</h4><div class="g2">${field('Başlangıç', '<input name="from" placeholder="0:00">')}${field('Bitiş', '<input name="to" placeholder="1:30">')}</div>`);
+    wire(); setGo(true);
+  }
+
+  function many(list, title = '', extra = '') {
+    mode = 'many'; rows = list.map((r) => ({ ...r, on: true }));
+    res.innerHTML = `<div class="inl"><input name="filter" placeholder="${T('Filtre: uzantı ya da kelime')}" aria-label="${T('Filtre: uzantı ya da kelime')}"><button class="btn tog">${T('Tümü')}</button></div><div class="tbl"></div>${extra}${common(true)}`;
+    wire(); const f = $('[name=filter]', res), tbl = $('.tbl', res);
+    const shown = () => { const w = f.value.toLowerCase().split(/[\s,]+/).filter(Boolean); return rows.map((r, i) => [r, i]).filter(([r]) => !w.length || w.some((x) => (r.name + ' ' + r.url).toLowerCase().includes(x))); };
+    const count = () => { const n = rows.filter((r) => r.on).length; note.textContent = `${title ? title + ' · ' : ''}${n} / ${rows.length} ${T('seçili')}`; setGo(n > 0, 'Seçilenleri indir'); };
+    const draw = () => { tbl.innerHTML = shown().map(([r, i]) => `<label title="${esc(r.url)}"><input type="checkbox" data-i="${i}" ${r.on ? 'checked' : ''}><span>${esc(r.name || decodeURIComponent2(r.url))}</span><span class="sub">${esc(r.type || r.kind)}</span><span class="sub" data-s="${i}">${esc(r.size || '')}</span></label>`).join('') || `<div class="body sub">${T('Dosya bulunamadı')}</div>`; count(); };
+    f.oninput = () => { const s = new Set(shown().map(([, i]) => i)); rows.forEach((r, i) => { r.on = s.has(i); }); draw(); };
+    tbl.onchange = (e) => { rows[e.target.dataset.i].on = e.target.checked; count(); };
+    $('.tog', res).onclick = () => { const s = shown(), all = s.every(([r]) => r.on); s.forEach(([r]) => { r.on = !all; }); draw(); };
+    draw();
+    // Ad ve boyutları arka planda, altışar altışar öğren.
+    const my = seq, todo = rows.map((r, i) => [r, i]).filter(([r]) => r.kind === 'http').slice(0, 300); let k = 0;
+    const work = async () => { while (k < todo.length && my === seq && el.isConnected) { const [r, i] = todo[k++]; const p = await lu.call('probe', r.url, headers).catch(() => null); if (!p || my !== seq) continue; if (p.error) r.size = '!'; else { r.name = p.name; r.size = p.size >= 0 ? fmtSize(p.size) : '—'; } const c = $(`[data-s="${i}"]`, tbl); if (c) { c.textContent = r.size; if (p.error) c.title = errText({ code: p.error, message: p.message }); if (r.name) c.parentElement.children[1].textContent = r.name; } } };
+    for (let n = 0; n < 6; n++) work();
+  }
+
+  async function submit(paused) {
+    const c = { category: val(res, 'cat') || undefined, queue: val(res, 'queue'), dir: val(res, 'dir') || undefined, connections: val(res, 'conn'), limitKB: val(res, 'limit'), headers: { ...headers, Referer: val(res, 'ref') }, paused };
+    const m = { quality: val(res, 'q') || 'best', subs: val(res, 'subs'), from: val(res, 'from'), to: val(res, 'to'), chapters: $('[data-k=chapters]', res)?.checked, thumbnail: $('[data-k=thumb]', res)?.checked };
+    if (mode === 'many') {
+      const r = await call('addMany', rows.filter((x) => x.on).map((x) => ({ url: x.url, kind: x.kind, ...(x.kind === 'media' ? { name: x.name, media: m } : {}) })), c);
+      if (!r) return; toast([`${r.added} ${T('eklendi')}`, r.duplicates && `${r.duplicates} ${T('zaten listede')}`, r.failed && `${r.failed} ${T('eklenemedi')}`].filter(Boolean).join(', ')); return d.close();
+    }
+    const nm = val(res, 'name');
+    const o = mode === 'video' ? { ...c, url: info.url, kind: 'media', name: info.title, media: m } : { ...c, url: info.url, name: nm, keepName: !!nm && nm !== info.auto, checksum: val(res, 'sum'), mirrors: val(res, 'mirrors').split('\n').filter(Boolean) };
+    try { await lu.call('add', o); d.close(); }
+    catch (e) { if (e.code === 'duplicate') { toast(T('Bu bağlantı zaten listende.'), { action: T('Yine de indir'), run: () => call('add', { ...o, allowDuplicate: true }).then((x) => x && d.close()) }); } else toast(errText(e), { bad: true }); }
+  }
+  go.onclick = () => submit(false); later.onclick = () => submit(true);
+  ta.oninput = () => { clearTimeout(timer); timer = setTimeout(() => { forced = kind; name = ''; parse(); }, 350); };
+  el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey || e.target.tagName === 'INPUT') && !go.disabled) { e.preventDefault(); submit(false); } });
+  addOpen = { append: (l) => { ta.value = [...new Set([...ta.value.split('\n').filter(Boolean), ...l])].join('\n'); forced = null; name = ''; parse(); } };
+  if (links.length) { parse(); go.focus(); }
+}
+function decodeURIComponent2(u) { try { return decodeURIComponent(u); } catch { return u; } }
+
+function grabDialog() {
+  const d = modal({ title: T('Site tarayıcı'), body: `<p class="steps">${T('Sitedeki dosyaları bulup toplu indirir.')}</p>${field('Sayfa adresi', '<input name="url" placeholder="https://">')}${field('Derinlik', `<select name="depth">${opts([[0, T('Yalnızca bu sayfa')], [1, T('1 alt sayfa düzeyi')], [2, T('2 alt sayfa düzeyi')]], 0)}</select>`)}`, foot: `<span class="sub" data-grab></span><button class="btn red go">${T('Tara')}</button>`, onClose: () => lu.call('stopGrab') });
+  const b = $('.go', d.el), n = $('.sub', d.el); let busy = false;
+  const run = async () => {
+    if (busy) return lu.call('stopGrab');
+    let u = val(d.el, 'url'); if (!u) return; if (!/^https?:/i.test(u)) u = 'https://' + u;
+    busy = true; b.textContent = T('Durdur'); n.textContent = T('Taranıyor') + '…';
+    const r = await call('grab', { url: u, depth: Number(val(d.el, 'depth')) }); busy = false; b.textContent = T('Tara');
+    if (!d.el.isConnected) return;
+    if (!r || !r.files.length) { n.textContent = r ? T('Dosya bulunamadı') : ''; return; }
+    d.close(); addDialog({ links: r.files.map((f) => f.url), headers: { Referer: u } });
+  };
+  b.onclick = run; $('input', d.el).onkeydown = (e) => { if (e.key === 'Enter') run(); };
+}
+
+function queueDialog(q) {
+  const s = q ? q.schedule : { on: false, from: '02:00', to: '08:00', days: [0, 1, 2, 3, 4, 5, 6] }, order = [1, 2, 3, 4, 5, 6, 0];
+  const day = (n) => new Date(2024, 0, 7 + n).toLocaleDateString(LANG, { weekday: 'short' });
+  const d = modal({ title: T(q ? 'Kuyruğu düzenle' : 'Yeni kuyruk'), body: `<div class="g2">${field('Ad', `<input name="name" value="${esc(q ? T(q.name) : '')}">`)}${field('Aynı anda (0 = genel ayar)', `<input name="max" type="number" min="0" max="20" value="${q ? q.max : 1}">`)}</div>${sw('on', 'Zamanla', s.on)}<div class="g2">${field('Başlangıç', `<input name="from" type="time" value="${s.from}">`)}${field('Durma', `<input name="to" type="time" value="${s.to}">`)}</div><div class="f"><span>${T('Günler')}</span><div class="days">${order.map((n) => `<label><input type="checkbox" value="${n}" ${s.days.includes(n) ? 'checked' : ''}><span>${day(n)}</span></label>`).join('')}</div></div>`, foot: `${q && q.id !== 'main' ? `<button class="btn del" style="margin-right:auto">${T('Kuyruğu sil')}</button>` : ''}<button class="btn" data-close>${T('İptal')}</button><button class="btn red go">${T('Kaydet')}</button>` });
+  $('.go', d.el).onclick = async () => { await call('setQueue', { id: q && q.id, active: q ? q.active : true, name: q && val(d.el, 'name') === T(q.name) ? q.name : val(d.el, 'name'), max: val(d.el, 'max'), schedule: { on: $('[data-k=on]', d.el).checked, from: val(d.el, 'from'), to: val(d.el, 'to'), days: $$('.days input:checked', d.el).map((x) => Number(x.value)) } }); d.close(); };
+  const del = $('.del', d.el); if (del) del.onclick = () => { call('removeQueue', q.id); if (S.view === 'q:' + q.id) setView('all'); d.close(); };
+}
+
+function propsDialog(it) {
+  const http = it.kind === 'http';
+  const d = modal({ title: T('Özellikler'), body: `${field('Ad', `<input name="name" value="${esc(it.name)}" ${['downloading', 'verifying'].includes(it.status) ? 'disabled' : ''}>`)}${field('Bağlantı', `<textarea name="url" rows="2" spellcheck="false" ${it.status === 'completed' || it.kind === 'torrent' ? 'readonly' : ''}>${esc(it.url)}</textarea>`)}<div class="g2">${field('Kategori', `<select name="cat">${catOpts(it.category)}</select>`)}${field('Kuyruk', `<select name="queue">${queueOpts(it.queue)}</select>`)}${field('Bağlantı sayısı', `<input name="conn" type="number" min="1" max="32" value="${it.connections || ''}" placeholder="${S.meta.settings.connections}">`)}${field('Hız sınırı (KB/sn)', `<input name="limit" type="number" min="1" value="${it.limitKB || ''}" placeholder="${T('Sınırsız')}">`)}</div>${http && it.status !== 'completed' ? field('Doğrulama özeti (MD5 / SHA)', `<input name="sum" value="${esc(it.checksum ? it.checksum.value : '')}">`) + field('Ayna adresler (her satıra bir tane)', `<textarea name="mirrors" rows="2">${esc((it.mirrors || []).join('\n'))}</textarea>`) : ''}`, foot: `<button class="btn" data-close>${T('İptal')}</button><button class="btn red go">${T('Kaydet')}</button>` });
+  $('.go', d.el).onclick = async () => {
+    try {
+      const n = val(d.el, 'name'); if (n && n !== it.name) await lu.call('rename', it.id, n);
+      const p = { category: val(d.el, 'cat') !== it.category ? val(d.el, 'cat') : undefined, queue: val(d.el, 'queue'), connections: val(d.el, 'conn'), limitKB: val(d.el, 'limit') };
+      if (http && it.status !== 'completed') Object.assign(p, { checksum: val(d.el, 'sum'), mirrors: val(d.el, 'mirrors').split('\n').filter(Boolean) });
+      if (val(d.el, 'url') !== it.url) p.url = val(d.el, 'url');
+      await lu.call('update', [it.id], p); d.close();
+    } catch (e) { toast(errText(e), { bad: true }); }
+  };
+}
+
+function statsDialog() {
+  const s = S.meta.stats, days = Array.from({ length: 14 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() - 13 + i); const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; return { d, v: s.days[k] || 0 }; });
+  const max = Math.max(1, ...days.map((x) => x.v)), cats = Object.entries(s.cats).sort((a, b) => b[1].b - a[1].b), cm = Math.max(1, ...cats.map((c) => c[1].b));
+  modal({ title: T('İstatistik'), body: `<div class="kpi"><div><b>${fmtSize(s.total)}</b><span>${T('Toplam indirilen')}</span></div><div><b>${s.count}</b><span>${T('Tamamlanan dosya')}</span></div><div><b>${fmtSize(days[13].v)}</b><span>${T('Bugün')}</span></div></div><h4>${T('Son 14 gün')}</h4><div class="bars">${days.map((x) => `<div title="${x.d.toLocaleDateString(LANG)}: ${fmtSize(x.v)}"><i class="${x.v ? '' : 'z'}" style="height:${(x.v / max) * 100}%"></i>${x.d.getDate()}</div>`).join('')}</div>${cats.length ? `<h4>${T('Kategoriye göre')}</h4>${cats.map(([id, c]) => `<div class="hb"><span>${esc(T((S.meta.categories.find((x) => x.id === id) || { name: 'Diğer' }).name))}</span><i style="width:${Math.max(1, (c.b / cm) * 100)}%"></i><span>${fmtSize(c.b)}</span></div>`).join('')}` : ''}` });
+}
+
+function removeDialog(ids) {
+  const withFile = ids.some((i) => S.items.get(i)?.path);
+  const go = (f) => { call('remove', ids, f); S.sel.clear(); };
+  if (!withFile && ids.every((i) => !S.items.get(i)?.downloaded)) return go(false);
+  const d = modal({ title: ids.length === 1 ? S.items.get(ids[0]).name : `${ids.length} ${T('indirme silinsin mi?')}`, body: withFile ? `<p class="steps">${T('Dosyalar çöp kutusuna taşınır.').replace(/^/, T('Dosyayla birlikte sil') + ': ')}</p>` : '', foot: `<button class="btn" data-close>${T('İptal')}</button>${withFile ? `<button class="btn df">${T('Dosyayla birlikte sil')}</button>` : ''}<button class="btn red go">${T('Listeden kaldır')}</button>`, focus: '.go' });
+  $('.go', d.el).onclick = () => { go(false); d.close(); }; const f = $('.df', d.el); if (f) f.onclick = () => { go(true); d.close(); };
+}
+
+let settingsTab = 'Genel';
+function settingsDialog(tab = settingsTab) {
+  const s = () => S.meta.settings, num = (k, min, max, v = s()[k]) => `<input type="number" data-k="${k}" min="${min}" max="${max}" value="${v}">`;
+  const sel = (k, list) => `<select data-k="${k}">${opts(list, s()[k])}</select>`, txt = (k, ph = '') => `<input data-k="${k}" value="${esc(s()[k])}" placeholder="${esc(ph)}" spellcheck="false">`;
+  const pages = {
+    'Genel': () => `${field('Dil', sel('language', [['auto', T('Sistem dili')], ['tr', 'Türkçe'], ['en', 'English']]))}${field('İndirme klasörü', `<div class="inl"><input value="${esc(s().baseDir)}" readonly><button class="btn base">${T('Seç')}</button></div>`)}${sw('clipboardWatch', 'Panoyu izle', s().clipboardWatch, 'Kopyalanan bağlantıları yakalar')}${sw('notifications', 'Bildirimler', s().notifications)}${sw('sound', 'Bildirim sesi', s().sound)}${sw('startWithSystem', 'Bilgisayarla birlikte başlat', s().startWithSystem)}${sw('closeToTray', 'Kapatınca arka planda çalış', s().closeToTray)}${sw('miniWindow', 'Mini pencere', s().miniWindow, 'Hızı gösterir, bağlantı bırakılabilir')}`,
+    'İndirme': () => `<div class="g3">${field('Aynı anda indirme', num('maxConcurrent', 1, 20))}${field('İndirme başına bağlantı', num('connections', 1, 32))}${field('Hata olunca deneme', num('retries', 0, 100))}</div>${sw('limitOn', 'Hız sınırı', s().limitOn)}${field('Hız sınırı (KB/sn)', num('limitKB', 1, 10485760))}${sw('speedSchedule.on', 'Saate göre hız sınırı', s().speedSchedule.on)}<div class="g3">${field('Başlangıç', `<input type="time" data-k="speedSchedule.from" value="${s().speedSchedule.from}">`)}${field('Bitiş', `<input type="time" data-k="speedSchedule.to" value="${s().speedSchedule.to}">`)}${field('Hız sınırı (KB/sn)', num('speedSchedule.limitKB', 1, 10485760, s().speedSchedule.limitKB))}</div><div class="g2">${field('Aynı adlı dosya varsa', sel('conflict', [['rename', T('Yeni ad ver')], ['overwrite', T('Üzerine yaz')]]))}${field('Alt klasör', sel('subfolder', [['none', T('Yok')], ['host', T('Siteye göre')], ['date', T('Aya göre')]]))}</div>${sw('extractZip', 'ZIP dosyalarını otomatik aç', s().extractZip)}`,
+    'Kategoriler': () => `<div class="cat sub"><span>${T('Ad')}</span><span>${T('Uzantılar (boşlukla ayır)')}</span><span>${T('Siteler (boşlukla ayır)')}</span></div>${S.meta.categories.map((c) => `<div class="cat" data-c="${esc(c.id)}"><input data-f="name" aria-label="${T('Ad')}" value="${esc(T(c.name))}"><input data-f="exts" aria-label="${T('Uzantılar (boşlukla ayır)')}" value="${esc(c.exts.join(' '))}"><input data-f="hosts" aria-label="${T('Siteler (boşlukla ayır)')}" value="${esc((c.hosts || []).join(' '))}">${c.id === 'other' ? '<span></span>' : `<button class="ib" data-del aria-label="${T('Sil')}">${icon('x', 15)}</button>`}</div>`).join('')}<div><button class="btn addc">${icon('plus', 15)}${T('Kategori ekle')}</button></div>`,
+    'Tarayıcı': () => `<h4>${T('Tarayıcı eklentisi')}: ${T(S.meta.bridge.connected ? 'Bağlı' : 'Bağlı değil')}</h4><p class="steps">${T('Chrome, Edge, Brave ya da Opera’da uzantılar sayfasını aç (chrome://extensions), Geliştirici modunu aç, “Paketlenmemiş öğe yükle” de ve açılan klasörü seç.')}</p><div><button class="btn ext">${T('Eklenti klasörünü aç')}</button></div>${sw('confirmAdd', 'Eklemeden önce sor', s().confirmAdd, 'Tarayıcıdan gelen indirmelerde pencere açılır')}<div class="g2">${field('Bundan küçükleri yakalama (KB)', num('browserMinKB', 0, 10485760))}${field('Yerel bağlantı noktası', num('bridgePort', 1024, 65535), S.meta.bridge.error ? 'Bağlantı noktası kullanımda, başka bir numara dene.' : '')}</div>${field('Yakalanmayacak uzantılar', txt('browserSkip', 'jpg png'))}<h4>${T('Video')}</h4>${field('Video girişi için tarayıcı', sel('cookiesBrowser', [['', T('Yok')], ['chrome', 'Chrome'], ['edge', 'Edge'], ['firefox', 'Firefox'], ['brave', 'Brave'], ['opera', 'Opera'], ['vivaldi', 'Vivaldi']]), 'Üyelik isteyen videolarda bu tarayıcıdaki oturumun kullanılır')}<div><button class="btn upd">${T('Video araçlarını güncelle')}</button></div>`,
+    'Ağ': () => `${field('Proxy adresi', txt('proxy', 'http://127.0.0.1:8080  ·  socks5://127.0.0.1:1080'))}${field('Tarayıcı kimliği (User-Agent)', txt('userAgent', T('Varsayılan')))}<h4>${T('Site girişleri')}</h4><small>${T('Parolalar bu bilgisayarda şifreli saklanır.')}</small>${S.meta.logins.map((l) => `<div class="cat" data-l="${esc(l.id)}"><input data-f="host" aria-label="${T('Site')}" value="${esc(l.host)}"><input data-f="user" aria-label="${T('Kullanıcı adı')}" value="${esc(l.user)}"><input data-f="pass" type="password" aria-label="${T('Parola')}" placeholder="••••••"><button class="ib" data-del aria-label="${T('Sil')}">${icon('x', 15)}</button></div>`).join('')}<div class="cat" data-l=""><input data-f="host" aria-label="${T('Site')}" placeholder="site.com"><input data-f="user" aria-label="${T('Kullanıcı adı')}" placeholder="${T('Kullanıcı adı')}"><input data-f="pass" type="password" aria-label="${T('Parola')}" placeholder="${T('Parola')}"><button class="ib addl" aria-label="${T('Giriş ekle')}">${icon('plus', 15)}</button></div>`,
+  };
+  const d = modal({ title: T('Ayarlar'), wide: true, body: '' }), b = $('.body', d.el); b.classList.add('set');
+  const draw = () => { b.innerHTML = `<nav>${Object.keys(pages).map((p) => `<button class="nav ${p === tab ? 'on' : ''}" data-p="${p}"><span>${T(p)}</span></button>`).join('')}</nav><section>${pages[tab]()}</section>`; };
+  const fresh = async () => { S.meta = (await lu.call('snapshot')).meta; LANG = S.meta.locale; renderShell(); draw(); };
+  const words = (x) => x.split(/[\s,;]+/).filter(Boolean);
+  const cats = () => $$('[data-c]', b).map((r) => { const o = S.meta.categories.find((c) => c.id === r.dataset.c), n = $('[data-f=name]', r).value; return { ...o, name: n === T(o.name) ? o.name : n, exts: words($('[data-f=exts]', r).value), hosts: words($('[data-f=hosts]', r).value) }; });
+  const logins = () => $$('[data-l]', b).map((r) => ({ id: r.dataset.l || undefined, host: $('[data-f=host]', r).value, user: $('[data-f=user]', r).value, pass: $('[data-f=pass]', r).value })).filter((l) => l.host && l.user);
+  b.addEventListener('change', async (e) => {
+    const t = e.target, k = t.dataset.k;
+    if (k) { const v = t.type === 'checkbox' ? t.checked : t.type === 'number' ? Number(t.value) : t.value; const [a, c] = k.split('.'); await call('setSettings', c ? { [a]: { ...s()[a], [c]: v } } : { [a]: v }); if (k === 'language') { d.close(); await fresh(); settingsDialog(tab); } else S.meta = (await lu.call('snapshot')).meta; }
+    else if (t.closest('[data-c]')) await call('setCategories', cats());
+    else if (t.closest('[data-l]')?.dataset.l) await call('setLogins', logins());
+  });
+  b.addEventListener('click', async (e) => {
+    const q = (x) => e.target.closest(x);
+    if (q('[data-p]')) { tab = settingsTab = q('[data-p]').dataset.p; await fresh(); }
+    else if (q('.base')) { const p = await call('pickDir'); if (p) { await call('setSettings', { baseDir: p }); fresh(); } }
+    else if (q('.addc')) { await call('setCategories', [...cats(), { name: T('Yeni kategori'), dir: T('Yeni kategori') + ' ' + (S.meta.categories.length + 1), exts: [], hosts: [] }]); fresh(); }
+    else if (q('[data-del]')) { const c = q('[data-c]'), l = q('[data-l]'); if (c) { const list = cats().filter((x) => x.id !== c.dataset.c); await call('setCategories', list); } else await call('setLogins', logins().filter((x) => x.id !== l.dataset.l)); fresh(); }
+    else if (q('.addl')) { await call('setLogins', logins()); fresh(); }
+    else if (q('.ext')) call('extension');
+    else if (q('.upd')) { q('.upd').disabled = true; try { await lu.call('updateTools'); toast(T('Güncellendi')); } catch (x) { toast(errText(x), { bad: true }); } draw(); }
+  });
+  draw();
+}
+
+function palette() {
+  const cmds = [
+    ['plus', 'Yeni indirme', () => addDialog()], ['clip', 'Panodan indir', fromClip], ['globe', 'Site tarayıcı', grabDialog], ['play', 'Tümünü sürdür', () => call('resumeAll')], ['pause', 'Tümünü duraklat', () => call('pauseAll')], ['gauge', 'Hız sınırı', () => call('setSettings', { limitOn: !S.meta.settings.limitOn })], ['folder', 'İndirme klasörünü aç', () => call('openBase')], ['check', 'Tamamlananları temizle', () => call('clearCompleted')], ['list', 'Listeyi içe aktar', importList], ['list', 'Listeyi dışa aktar', () => call('exportList')], ['chart', 'İstatistik', statsDialog], ['gear', 'Ayarlar', () => settingsDialog()], ['wait', 'Yeni kuyruk', () => queueDialog()],
+  ].map(([i, t, run]) => ({ i, t: T(t), run }));
+  const d = modal({ title: T('Komut ara'), cls: 'pal', body: `<input placeholder="${T('Komut ara')}" aria-label="${T('Komut ara')}"><div class="l"></div>` }), inp = $('input', d.el), l = $('.l', d.el); let hit = [], n = 0;
+  const draw = () => { const w = inp.value.toLocaleLowerCase(LANG); hit = [...cmds, ...(w.length > 1 ? [...S.items.values()].slice(0, 5000).map((x) => ({ i: x.category in P ? x.category : 'other', t: x.name, run: () => { setView('all'); S.sel = new Set([x.id]); draw2(); } })) : [])].filter((c) => c.t.toLocaleLowerCase(LANG).includes(w)).slice(0, 12); n = Math.min(n, Math.max(0, hit.length - 1)); l.innerHTML = hit.map((c, i) => `<button tabindex="-1" class="nav ${i === n ? 'on' : ''}" data-i="${i}">${icon(c.i)}<span>${esc(c.t)}</span></button>`).join(''); };
+  const run = (i) => { const c = hit[i]; if (c) { d.close(); c.run(); } };
+  inp.oninput = () => { n = 0; draw(); }; inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); run(n); } const s = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (s && hit.length) { e.preventDefault(); n = (n + s + hit.length) % hit.length; draw(); } };
+  l.onclick = (e) => { const b = e.target.closest('button'); if (b) run(b.dataset.i); }; draw();
+}

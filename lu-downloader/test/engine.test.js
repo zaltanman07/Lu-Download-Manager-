@@ -1,0 +1,85 @@
+'use strict';
+const test = require('node:test'); const assert = require('node:assert'); const fs = require('fs'); const path = require('path'); const zlib = require('zlib');
+const { DATA, sha, server, manager, until, settle, zipOf } = require('./helpers');
+
+function t(name, cfg, settings, fn) {
+  test(name, async () => { const s = await server(cfg), m = manager(settings); try { await fn(s, m); } finally { await m.close(); s.close(); } });
+}
+const good = (it, data = DATA) => { assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(sha(fs.readFileSync(it.path)), sha(data)); assert.equal(it.size, data.length); };
+
+t('çok bağlantılı indirme bozulmadan birleşir', { delay: 2 }, { connections: 8 }, async (s, m) => {
+  const it = await settle(m, m.add({ url: s.url + '/a.zip' })); good(it);
+  assert.ok(s.peak >= 6, `eşzamanlı bağlantı: ${s.peak}`); assert.equal(it.category, 'archives'); assert.match(it.path, /Arşivler/);
+});
+t('parça desteklemeyen sunucu', { noRange: true }, {}, async (s, m) => good(await settle(m, m.add({ url: s.url + '/a.zip' }))));
+t('boyutu bilinmeyen (chunked) akış', { noRange: true, chunked: true }, {}, async (s, m) => good(await settle(m, m.add({ url: s.url + '/a.zip' }))));
+t('kopan bağlantılar kaldığı yerden sürer', { dropEvery: 2 }, { connections: 6 }, async (s, m) => good(await settle(m, m.add({ url: s.url + '/a.zip' }))));
+t('bağlantı sınırı koyan sunucuya uyar', { maxConn: 2, delay: 2 }, { connections: 16 }, async (s, m) => good(await settle(m, m.add({ url: s.url + '/a.zip' }))));
+t('duraklat / devam et indirilen kısmı korur', { delay: 10 }, { connections: 4 }, async (s, m) => {
+  const id = m.add({ url: s.url + '/a.zip' }), it = m.items.get(id);
+  await until(() => it.downloaded > 3e6); m.pause(id); await until(() => !m.tasks.size);
+  const at = it.downloaded; assert.ok(at < DATA.length); assert.equal(it.status, 'paused');
+  s.delay = 0; s.ranges.length = 0; m.resume(id); good(await settle(m, id)); assert.ok(!s.ranges.includes('bytes=0-'));
+});
+t('duraklatıp hemen sürdürmek kaybolmaz', { delay: 5 }, { connections: 4 }, async (s, m) => {
+  const id = m.add({ url: s.url + '/a.zip' }); await until(() => m.items.get(id).downloaded > 1e6);
+  for (let i = 0; i < 6; i++) { m.pause(id); m.resume(id); await new Promise((r) => setTimeout(r, i * 7)); }
+  s.delay = 0; good(await settle(m, id));
+});
+t('çalışırken bağlantı sayısı ve hız sınırı değişir', { delay: 8 }, { connections: 2 }, async (s, m) => {
+  const id = m.add({ url: s.url + '/a.zip' }); await until(() => m.items.get(id).downloaded > 1e6); m.update(id, { connections: 10 }); await until(() => s.open >= 9);
+  m.update(id, { limitKB: 50000 }); s.delay = 0; good(await settle(m, id));
+});
+t('süresi dolan bağlantı yenilenince kaldığı yerden sürer', { delay: 8 }, { connections: 4, retries: 1 }, async (s, m) => {
+  const id = m.add({ url: s.url + '/a.zip?t=eski' }), it = m.items.get(id); await until(() => it.downloaded > 3e6); m.pause(id); await until(() => !m.tasks.size);
+  s.route = (q, r) => { if (!q.url.includes('eski')) return false; r.writeHead(403); r.end(); return true; }; m.resume(id); await until(() => it.status === 'error'); assert.equal(it.error.status, 403);
+  s.delay = 0; s.ranges.length = 0; m.update(id, { url: s.url + '/a.zip?t=yeni' }); m.resume(id); good(await settle(m, id)); assert.ok(!s.ranges.includes('bytes=0-'));
+});
+t('uygulama kapanıp açılınca devam eder', { delay: 10 }, { connections: 4 }, async (s, m) => {
+  const id = m.add({ url: s.url + '/a.zip', headers: { Cookie: 'gizli=1' } }); await until(() => m.items.get(id).downloaded > 3e6); await m.close();
+  assert.ok(!fs.readFileSync(m.file, 'utf8').includes('gizli=1'));
+  s.delay = 0; s.ranges.length = 0; const m2 = manager({}, m.root);
+  try { assert.equal(m2.items.get(id).headers.Cookie, 'gizli=1'); good(await settle(m2, id)); assert.ok(!s.ranges.includes('bytes=0-')); } finally { await m2.close(); }
+});
+t('sunucudaki dosya değişirse parçalar karışmaz', { delay: 10 }, { connections: 4 }, async (s, m) => {
+  const id = m.add({ url: s.url + '/a.zip' }); await until(() => m.items.get(id).downloaded > 2e6); m.pause(id); await until(() => !m.tasks.size);
+  s.data = Buffer.from(DATA).reverse(); s.etag = '"v2"'; s.delay = 0; m.resume(id); good(await settle(m, id), s.data);
+});
+t('hız sınırı', {}, { limitOn: true, limitKB: 4096 }, async (s, m) => {
+  const t0 = Date.now(); good(await settle(m, m.add({ url: s.url + '/a.zip' }))); const sec = (Date.now() - t0) / 1000; assert.ok(sec > 2.5 && sec < 4.5, `${sec}s`);
+});
+t('yönlendirmede çerez başka siteye sızmaz', {}, {}, async (s, m) => {
+  const r = await server({ route: (q, res) => { res.writeHead(302, { Location: s.url + '/son.zip' }); res.end(); return true; } });
+  const it = await settle(m, m.add({ url: r.url.replace('127.0.0.1', 'localhost') + '/x', headers: { Cookie: 'a=1' } })); r.close(); good(it);
+  assert.equal(it.name, 'son.zip'); assert.equal(r.headers[0].cookie, 'a=1'); assert.ok(s.headers.every((h) => !h.cookie));
+});
+t('dosya adı, gzip ve çakışma', { route: (q, r) => { r.writeHead(200, { 'Content-Encoding': 'gzip', 'Content-Disposition': "attachment; filename*=UTF-8''T%C3%BCrk%C3%A7e%20%2F%20belge.pdf" }); r.end(zlib.gzipSync('merhaba')); return true; } }, {}, async (s, m) => {
+  const a = await settle(m, m.add({ url: s.url + '/1' })), b = await settle(m, m.add({ url: s.url + '/2' }));
+  assert.equal(a.name, 'Türkçe _ belge.pdf'); assert.equal(fs.readFileSync(a.path, 'utf8'), 'merhaba'); assert.equal(b.name, 'Türkçe _ belge (2).pdf'); assert.equal(a.category, 'documents');
+});
+t('doğrulama özeti', {}, {}, async (s, m) => {
+  good(await settle(m, m.add({ url: s.url + '/a.zip', checksum: sha(DATA) })));
+  const bad = await settle(m, m.add({ url: s.url + '/b.zip', checksum: 'a'.repeat(64) })); assert.equal(bad.error.code, 'checksum'); assert.deepEqual(fs.readdirSync(bad.dir), ['a.zip']);
+});
+t('ayna sunucu birlikte kullanılır, bozuk ayna elenir', { delay: 3 }, { connections: 6 }, async (s, m) => {
+  const a = await server({ delay: 3, etag: '"baska"' }), b = await server({ data: DATA.subarray(5) });
+  good(await settle(m, m.add({ url: s.url + '/a.zip', mirrors: [a.url + '/a.zip', b.url + '/a.zip'] }))); a.close(); b.close(); assert.ok(a.hits > 0); assert.ok(b.hits <= 6);
+});
+t('404 hemen hata verir', { route: (q, r) => { r.writeHead(404); r.end(); return true; } }, {}, async (s, m) => { const it = await settle(m, m.add({ url: s.url + '/a.zip' })); assert.equal(it.error.status, 404); });
+t('boş dosya', { route: (q, r) => { if (q.headers.range) { r.writeHead(416); } else r.writeHead(200, { 'Content-Length': 0 }); r.end(); return true; } }, {}, async (s, m) => { const it = await settle(m, m.add({ url: s.url + '/bos.txt' })); assert.equal(it.status, 'completed'); assert.equal(it.size, 0); });
+t('eşzamanlı indirme sınırı ve silme', { delay: 10 }, { maxConcurrent: 2 }, async (s, m) => {
+  const ids = [1, 2, 3, 4].map((n) => m.add({ url: `${s.url}/${n}.zip` })); await until(() => m.items.get(ids[0]).downloaded > 1e5); assert.equal(m.tasks.size, 2);
+  await m.remove([ids[0]]); assert.equal(m.tasks.size, 2); assert.ok(!fs.readdirSync(m.items.get(ids[1]).dir).includes('1.zip.lupart'));
+  assert.throws(() => m.add({ url: s.url + '/2.zip' }), { code: 'duplicate' });
+});
+t('zip kendiliğinden açılır, klasör dışına yazan arşiv reddedilir', {}, { extractZip: true }, async (s, m) => {
+  const make = (n) => { s.data = zipOf(n, 'ok'); };
+  make('a/b.txt'); let it = await settle(m, m.add({ url: s.url + '/paket.zip' })); assert.equal(fs.readFileSync(path.join(it.extracted, 'a/b.txt'), 'utf8'), 'ok');
+  make('../../kotu.txt'); it = await settle(m, m.add({ url: s.url + '/kotu.zip' })); assert.equal(it.status, 'completed'); assert.equal(it.extracted, false);
+  assert.ok(!fs.readdirSync(m.root, { recursive: true }).some((f) => f.endsWith('kotu.txt')));
+});
+t('kuyruk zamanlaması', {}, {}, async (s, m) => {
+  const id = m.setQueue({ name: 'Gece', schedule: { on: true, from: '23:00', to: '06:00', days: [1] } }); const q = () => m.queue(id).active;
+  m.clock(new Date(2026, 0, 5, 22, 0)); assert.equal(q(), false); m.clock(new Date(2026, 0, 5, 23, 1)); assert.equal(q(), true);
+  m.clock(new Date(2026, 0, 6, 5, 0)); assert.equal(q(), true); m.clock(new Date(2026, 0, 6, 6, 0)); assert.equal(q(), false); m.clock(new Date(2026, 0, 6, 23, 30)); assert.equal(q(), false);
+});

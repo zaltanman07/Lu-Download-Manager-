@@ -1,0 +1,57 @@
+'use strict';
+const http = require('http'); const crypto = require('crypto'); const fs = require('fs'); const os = require('os'); const path = require('path');
+const { Manager } = require('../src/core/manager');
+
+const DATA = crypto.randomBytes(12 * 1024 * 1024 + 137);
+const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
+
+/** Davranışı değiştirilebilen test sunucusu. */
+async function server(cfg = {}) {
+  const st = { hits: 0, open: 0, peak: 0, ranges: [], headers: [], data: DATA, etag: '"v1"', ...cfg };
+  const srv = http.createServer((q, r) => {
+    st.hits++; st.headers.push(q.headers);
+    if (st.route && st.route(q, r, st)) return;
+    const m = /bytes=(\d+)-(\d*)/.exec(q.headers.range || '');
+    if (m && st.ranges.push(m[0]) && st.maxConn && st.open >= st.maxConn) { r.writeHead(503); return r.end(); }
+    st.open++; st.peak = Math.max(st.peak, st.open); r.on('close', () => st.open--);
+    let a = 0, b = st.data.length - 1, code = 200; const h = { ETag: st.etag, 'Content-Type': 'application/zip' };
+    const stale = q.headers['if-range'] && q.headers['if-range'] !== st.etag;
+    if (m && !st.noRange && !stale) { a = Number(m[1]); if (m[2]) b = Math.min(b, Number(m[2])); code = 206; h['Content-Range'] = `bytes ${a}-${b}/${st.data.length}`; }
+    if (!st.chunked) h['Content-Length'] = b - a + 1;
+    r.writeHead(code, { ...h, ...st.extra });
+    const size = st.chunk || 65536; let p = a;
+    const drop = st.dropEvery && st.hits % st.dropEvery === 0 ? a + 300000 : Infinity;
+    const pump = () => {
+      if (r.destroyed) return;
+      if (p >= drop) return r.destroy();
+      if (p > b) return r.end();
+      const e = Math.min(p + size, b + 1); const c = st.data.subarray(p, e); p = e;
+      if (st.delay) { r.write(c); setTimeout(pump, st.delay); } else if (r.write(c)) setImmediate(pump); else r.once('drain', pump);
+    };
+    pump();
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  st.url = `http://127.0.0.1:${srv.address().port}`;
+  st.close = () => { srv.closeAllConnections(); srv.close(); };
+  return st;
+}
+
+function manager(settings = {}, dir) {
+  const root = dir || fs.mkdtempSync(path.join(os.tmpdir(), 'lu-'));
+  const m = new Manager({ dataDir: path.join(root, 'data'), downloadsDir: root, crypt: { encrypt: (s) => Buffer.from(s).toString('base64'), decrypt: (s) => Buffer.from(s, 'base64').toString() } });
+  m.root = root; m.setSettings(settings);
+  return m;
+}
+function until(fn, ms = 20000) {
+  return new Promise((ok, no) => { const t0 = Date.now(); const t = setInterval(() => { let v; try { v = fn(); } catch (e) { clearInterval(t); return no(e); } if (v) { clearInterval(t); ok(v); } else if (Date.now() - t0 > ms) { clearInterval(t); no(new Error('zaman aşımı: ' + fn)); } }, 10); });
+}
+/** Tek dosyalık, sıkıştırmasız küçük bir ZIP üretir. */
+function zipOf(name, text) {
+  const n = Buffer.from(name), d = Buffer.from(text), crc = require('zlib').crc32(d), l = Buffer.alloc(30), c = Buffer.alloc(46), e = Buffer.alloc(22);
+  l.writeUInt32LE(0x04034b50, 0); l.writeUInt16LE(20, 4); l.writeUInt32LE(crc, 14); l.writeUInt32LE(d.length, 18); l.writeUInt32LE(d.length, 22); l.writeUInt16LE(n.length, 26);
+  c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 6); c.writeUInt32LE(crc, 16); c.writeUInt32LE(d.length, 20); c.writeUInt32LE(d.length, 24); c.writeUInt16LE(n.length, 28);
+  e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(1, 8); e.writeUInt16LE(1, 10); e.writeUInt32LE(46 + n.length, 12); e.writeUInt32LE(30 + n.length + d.length, 16);
+  return Buffer.concat([l, n, d, c, n, e]);
+}
+const settle = (m, id) => until(() => ['completed', 'error'].includes(m.items.get(id).status)).then(() => m.items.get(id));
+module.exports = { DATA, sha, server, manager, until, settle, zipOf };

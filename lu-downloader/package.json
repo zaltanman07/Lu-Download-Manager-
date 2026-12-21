@@ -1,0 +1,91 @@
+{
+  "name": "lu-downloader",
+  "productName": "Lu Downloader",
+  "version": "1.0.0",
+  "description": "Hızlı, çok bağlantılı indirme yöneticisi",
+  "main": "src/main/main.js",
+  "author": "Lu Downloader",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test --test-force-exit test/*.test.js",
+    "icons": "node scripts/icons.js",
+    "dist:win": "electron-builder --win",
+    "dist:linux": "electron-builder --linux",
+    "dist:mac": "electron-builder --mac",
+    "test:arayuz": "node test/e2e.js arayuz",
+    "test:eklenti": "node test/e2e.js eklenti",
+    "test:gorsel": "node test/gorsel.js tr && node test/gorsel.js en"
+  },
+  "dependencies": {
+    "basic-ftp": "^6.2.6",
+    "http-proxy-agent": "^7.0.2",
+    "https-proxy-agent": "^7.0.6",
+    "socks-proxy-agent": "^8.0.5",
+    "webtorrent": "^1.9.7",
+    "yauzl": "^3.4.0"
+  },
+  "devDependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.lu.downloader",
+    "productName": "Lu Downloader",
+    "artifactName": "Lu-Downloader-${version}-${os}-${arch}.${ext}",
+    "files": [
+      "src/**",
+      "extension/**",
+      "package.json"
+    ],
+    "npmRebuild": false,
+    "directories": {
+      "buildResources": "build"
+    },
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "installerLanguages": [
+        "tr_TR",
+        "en_US"
+      ],
+      "artifactName": "Lu-Downloader-Kurulum-${version}.${ext}"
+    },
+    "linux": {
+      "icon": "build/icon.png",
+      "category": "Network",
+      "target": [
+        "AppImage"
+      ]
+    },
+    "mac": {
+      "icon": "build/icon.png",
+      "target": [
+        "dmg"
+      ]
+    },
+    "protocols": [
+      {
+        "name": "Magnet",
+        "schemes": [
+          "magnet"
+        ]
+      }
+    ],
+    "fileAssociations": [
+      {
+        "ext": "torrent",
+        "name": "Torrent",
+        "role": "Viewer"
+      }
+    ]
+  }
+}

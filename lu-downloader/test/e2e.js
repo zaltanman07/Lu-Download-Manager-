@@ -1,0 +1,61 @@
+'use strict';
+// Uçtan uca: gerçek uygulama + gerçek Chromium + eklenti. Çalıştır: xvfb-run -a node test/e2e.js arayuz|eklenti [ekran görüntüsü klasörü]
+const { _electron, chromium } = require('playwright'); const assert = require('assert'); const fs = require('fs'); const os = require('os'); const path = require('path');
+const { execFileSync } = require('child_process'); const { server, sha, DATA, until } = require('./helpers');
+const part = process.argv[2], out = process.argv[3], port = part === 'arayuz' ? 17946 : 17947; const step = (s) => console.log('✓', s);
+if (out) fs.mkdirSync(out, { recursive: true });
+(async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lu-e2e-')), data = path.join(root, 'veri'), dl = path.join(root, 'inen');
+  const vid = path.join(root, 'v'); fs.mkdirSync(vid);
+  if (part === 'eklenti') {
+  const { Tools } = require('../src/core/tools'); const tools = new Tools({ dir: path.join(data, 'araclar') }); await tools.ensure(); // sabit özetlerle indirme de burada sınanır
+  execFileSync(tools.ffmpeg, ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=s=640x360:d=6', '-f', 'lavfi', '-i', 'sine=d=6', '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-g', '25', '-hls_time', '2', path.join(vid, 'film.m3u8')]); globalThis.probeBin = tools.ffprobe;
+  }
+  const s = await server({ delay: 500, chunk: 40000, route: (q, r) => {
+    const u = q.url.split('?')[0];
+    if (u === '/sayfa') { r.setHeader('Content-Type', 'text/html'); r.end('<title>Test</title><a id=z href="/tarayici.zip" download>zip</a> <a href="/b.pdf">b</a><script>fetch("/v/film.m3u8")</script>'); return true; }
+    if (u.startsWith('/v/')) { const f = path.join(vid, path.basename(u)); if (!fs.existsSync(f)) { r.writeHead(404); r.end(); return true; } r.setHeader('Content-Type', u.endsWith('m3u8') ? 'application/vnd.apple.mpegurl' : 'video/mp2t'); r.end(fs.readFileSync(f)); return true; }
+    if (u === '/yok.zip') { r.writeHead(404); r.end(); return true; } } });
+  fs.mkdirSync(data, { recursive: true }); fs.writeFileSync(path.join(data, 'state.json'), JSON.stringify({ settings: { bridgePort: port, language: 'tr' } }));
+  const app = await _electron.launch({ ...(process.env.LU_EXE ? { executablePath: process.env.LU_EXE, args: ['--no-sandbox'] } : { executablePath: require('electron'), args: [path.join(__dirname, '..'), '--no-sandbox'] }), env: { ...process.env, LU_DATA: data, LU_DOWNLOADS: dl, LANG: 'tr_TR.UTF-8' } });
+  const w = await app.firstWindow(); const errs = []; w.on('pageerror', (e) => errs.push(e)); w.on('console', (m) => m.type() === 'error' && errs.push(m.text()));
+  await w.waitForSelector('.rail'); await w.evaluate(() => lu.call('setSettings', { language: 'tr' })); await w.waitForTimeout(700);
+  const pic = async (n) => { if (out) await w.screenshot({ path: path.join(out, n + '.png') }); };
+  const items = () => w.evaluate(() => [...S.items.values()].map((i) => ({ ...i, hist: 0 }))); const named = async (n) => (await items()).find((i) => i.name.startsWith(n));
+  const wait = async (f, ms = 60000) => { const t = Date.now(); for (;;) { const v = await f(); if (v) return v; if (Date.now() - t > ms) throw new Error('zaman aşımı ' + f + JSON.stringify(await items())); await new Promise((r) => setTimeout(r, 200)); } };
+  if (part === 'arayuz') {
+  await pic('1-bos');
+
+  await w.click('.bar [data-a=add]'); await w.fill('[name=links]', s.url + '/proje-arsivi.zip'); await w.waitForSelector('.st:has-text("MB")'); await pic('2-ekle'); await w.click('.modal .go'); step('tekli ekleme');
+  await app.evaluate(({ clipboard, ClipboardItem }, u) => clipboard.write([new ClipboardItem({ 'text/plain': 'metin', 'text/html': `<a href="${u}/rapor.pdf">r</a><a href="${u}/konser.mp4">k</a><a href="${u}/album.flac">a</a><a href="${u}/yok.zip">y</a>` })]), s.url);
+  await w.click('.bar [data-a=clip]'); await w.waitForSelector('.tbl label:nth-child(4)'); await w.waitForTimeout(900); await pic('3-toplu'); await w.click('.modal .go'); step('panodan toplu (HTML bağlantıları)');
+  await wait(async () => (await items()).length === 5); await w.waitForTimeout(1200); await w.locator('.row:has-text("proje")').click(); await w.waitForTimeout(1800); await pic('4-liste');
+  s.delay = 0;
+  await wait(async () => (await items()).filter((i) => i.status === 'completed').length === 4 && (await named('yok')).status === 'error');
+  for (const [n, d] of [['proje-arsivi.zip', 'Arşivler'], ['rapor.pdf', 'Belgeler'], ['konser.mp4', 'Video'], ['album.flac', 'Müzik']]) assert.equal(sha(fs.readFileSync(path.join(dl, 'Lu Downloader', d, n))), sha(DATA)); step('dosyalar doğru klasörde ve bozulmamış');
+  await w.waitForTimeout(700); await pic('5-biten');
+  } else {
+
+  const ext = path.join(data, 'tarayici-eklentisi'); assert.ok(fs.existsSync(path.join(ext, 'config.json')));
+  const b = await chromium.launchPersistentContext(path.join(root, 'krom'), { channel: 'chromium', headless: true, args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--no-proxy-server'] });
+  const swk = b.serviceWorkers()[0] || await b.waitForEvent('serviceworker'); await b.addCookies([{ name: 'oturum', value: '42', url: s.url }]);
+  const swLog = []; swk.on('console', (m) => swLog.push(m.text())); const p = await b.newPage(); await p.goto(s.url + '/sayfa'); await p.waitForTimeout(800);
+  // Playwright indirmeleri kendi üstlenir; tarayıcının gerçek davranışını geri aç.
+  await (await b.newCDPSession(p)).send('Browser.setDownloadBehavior', { behavior: 'default' });
+  await p.click('#z'); await w.waitForSelector('.modal .st:has-text("MB")', { timeout: 15000 }); assert.equal(await w.inputValue('[name=name]'), 'tarayici.zip'); await w.click('.modal .go');
+  await wait(async () => (await named('tarayici'))?.status === 'completed'); assert.ok(s.headers.some((h) => h.cookie === 'oturum=42' && h['if-range'] === undefined && !h['sec-fetch-mode'])); step('eklenti tarayıcı indirmesini çerezle devraldı');
+  const media = await swk.evaluate(async () => Object.values(await chrome.storage.session.get()).flat()); assert.ok(media.some((m) => m.stream && m.url.endsWith('film.m3u8'))); step('eklenti sayfadaki akışı buldu');
+
+  await w.evaluate((u) => lu.call('drop', u), s.url + '/v/film.m3u8'); await w.waitForSelector('.modal [name=q]', { timeout: 120000 }); await pic('6-video'); await w.click('.modal .go');
+  const v = await wait(async () => { const i = await named('film'); return i && ['completed', 'error'].includes(i.status) && i; }, 90000); assert.equal(v.status, 'completed', JSON.stringify(v.error));
+  assert.match(execFileSync(probeBin, ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', v.path]).toString(), /video[\s\S]*audio/); step('HLS video birleştirildi: ' + path.basename(v.path)); await b.close();
+  }
+  if (part === 'arayuz') {
+  await w.click('.rail [data-a=settings]'); for (const [i, n] of ['Genel', 'İndirme', 'Kategoriler', 'Tarayıcı', 'Ağ'].entries()) { await w.click(`[data-p="${n}"]`); await w.waitForTimeout(150); await pic('7-ayar-' + (i + 1)); } await w.keyboard.press('Escape');
+  await w.click('.rail [data-a=stats]'); await pic('8-istatistik'); await w.keyboard.press('Escape'); await w.keyboard.press('Control+k'); await pic('9-palet'); await w.keyboard.press('Escape');
+  await w.locator('.row').first().click({ button: 'right' }); await pic('10-menu'); await w.keyboard.press('Escape');
+  await w.evaluate(() => lu.call('setSettings', { language: 'en' })); await w.waitForTimeout(900); await pic('11-en'); assert.equal(await w.locator('.bar .red').innerText(), 'New download'); step('dil değişimi');
+  }
+  assert.deepEqual(errs, []); step('arayüzde hata yok');
+  await app.evaluate(({ app }) => app.quit()).catch(() => {}); s.close(); step('bitti'); process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });

@@ -1,0 +1,101 @@
+'use strict';
+/** Video yakalama için gereken yardımcı programlar; ilk kullanımda indirilir. */
+const fs = require('fs');
+const path = require('path');
+const zlib = require('zlib');
+const crypto = require('crypto');
+const { pipeline } = require('stream/promises');
+const { Transform } = require('stream');
+const { request } = require('./http');
+const { LuError } = require('./util');
+
+const YT_BASE = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/';
+const YT_FILE = {
+  'win32-x64': 'yt-dlp.exe', 'win32-arm64': 'yt-dlp_arm64.exe', 'linux-x64': 'yt-dlp_linux', 'linux-arm64': 'yt-dlp_linux_aarch64',
+  'darwin-x64': 'yt-dlp_macos', 'darwin-arm64': 'yt-dlp_macos',
+};
+const FF_BASE = 'https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/';
+const FF_SHA = {
+  'win32-x64': '8883a3dffbd0a16cf4ef95206ea05283f78908dbfb118f73c83f4951dcc06d77',
+  'linux-x64': 'bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa',
+  'linux-arm64': '754a678672298bc68156adff58aa7385a592c2b30b1d0ae8750c45c915c4bac0',
+  'darwin-x64': '929b375c1182d956c51f7ac25e0b2b0411fb01f6f407aa15c9758efeb4242106',
+  'darwin-arm64': '8923876afa8db5585022d7860ec7e589af192f441c56793971276d450ed3bbfa',
+};
+const FP_SHA = {
+  'win32-x64': 'f309e6223ad89d2fe54bccd420a7709b66fd27540674e92309578ed491a43c8d',
+  'linux-x64': '25d9b6ccb05e3d9de9e04e31e2506d8dd7f9f0418981965ac6df12e8d3afd067',
+  'linux-arm64': '2ab6aba60ee84412dff9188720703376cb4e7aaf7e0b5e43aa8249f2acae5bf8',
+  'darwin-x64': 'd4da574d6e2e197bd259b47d69cf262df9e312af24ad960444f6d806d3d4c186',
+  'darwin-arm64': 'd986a8ec7b030899fe66a8a288ed809a3543338705a3ce178cfb85869c5d80be',
+};
+
+class Tools {
+  constructor({ dir, proxy = () => '', onProgress = () => {} }) {
+    this.dir = dir; this.proxy = proxy; this.onProgress = onProgress; this.pending = null;
+    const exe = process.platform === 'win32' ? '.exe' : '';
+    this.ytdlp = path.join(dir, 'yt-dlp' + exe);
+    this.ffmpeg = path.join(dir, 'ffmpeg' + exe);
+    this.ffprobe = path.join(dir, 'ffprobe' + exe);
+    // Linux/macOS: sistemde FFmpeg kuruluysa o kullanılır (dağıtıma uygun derlenmiştir).
+    this.ffdir = dir;
+    if (process.platform !== 'win32') {
+      const has = (d) => ['ffmpeg', 'ffprobe'].every((f) => { try { fs.accessSync(path.join(d, f), fs.constants.X_OK); return true; } catch { return false; } });
+      const sys = [...(process.env.PATH || '').split(path.delimiter), '/opt/homebrew/bin', '/usr/local/bin'].filter((d) => path.isAbsolute(d)).find(has);
+      if (sys) { this.ffdir = sys; this.ffmpeg = path.join(sys, 'ffmpeg'); this.ffprobe = path.join(sys, 'ffprobe'); }
+    }
+  }
+
+  get ready() { return [this.ytdlp, this.ffmpeg, this.ffprobe].every((f) => fs.existsSync(f)); }
+
+  ensure() {
+    if (this.ready) return Promise.resolve();
+    if (!this.pending) this.pending = this.install().finally(() => { this.pending = null; });
+    return this.pending;
+  }
+
+  key() {
+    const k = `${process.platform}-${process.arch}`;
+    return k === 'win32-arm64' ? { yt: k, ff: 'win32-x64' } : { yt: k, ff: k };
+  }
+
+  async install() {
+    const k = this.key();
+    if (!YT_FILE[k.yt] || !FF_SHA[k.ff]) throw new LuError('platform', null, { fatal: true });
+    await fs.promises.mkdir(this.dir, { recursive: true });
+    if (!fs.existsSync(this.ytdlp)) await this.updateYtdlp();
+    if (!fs.existsSync(this.ffmpeg)) await this.fetch(`${FF_BASE}ffmpeg-${k.ff}.gz`, this.ffmpeg, FF_SHA[k.ff], 'FFmpeg', true);
+    if (!fs.existsSync(this.ffprobe)) await this.fetch(`${FF_BASE}ffprobe-${k.ff}.gz`, this.ffprobe, FP_SHA[k.ff], 'FFprobe', true);
+  }
+
+  /** Siteler sık değiştiği için yt-dlp ayarlardan tek tıkla güncellenebilir. */
+  async updateYtdlp() {
+    const file = YT_FILE[this.key().yt];
+    const { res } = await request(YT_BASE + 'SHA2-256SUMS', { proxy: this.proxy() });
+    if (res.statusCode !== 200) { res.destroy(); throw new LuError('tools', `HTTP ${res.statusCode}`); }
+    let sums = ''; for await (const c of res) sums += c;
+    const line = sums.split('\n').map((l) => l.trim().split(/\s+/)).find((l) => l[1] === file);
+    if (!line) throw new LuError('tools', 'checksum');
+    await this.fetch(YT_BASE + file, this.ytdlp, line[0], 'yt-dlp', false);
+  }
+
+  async fetch(url, dest, sha, label, gz) {
+    const { res } = await request(url, { proxy: this.proxy() });
+    if (res.statusCode !== 200) { res.destroy(); throw new LuError('tools', `HTTP ${res.statusCode}`); }
+    const total = Number(res.headers['content-length']) || 0;
+    const hash = crypto.createHash('sha256');
+    let got = 0;
+    const meter = new Transform({ transform: (c, _e, cb) => { hash.update(c); got += c.length; this.onProgress({ label, got, total }); cb(null, c); } });
+    const tmp = dest + '.tmp';
+    try {
+      await pipeline([res, meter, ...(gz ? [zlib.createGunzip()] : []), fs.createWriteStream(tmp, { mode: 0o755 })]);
+      if (hash.digest('hex') !== sha) throw new LuError('checksum', label, { fatal: true });
+      await fs.promises.rename(tmp, dest);
+    } finally {
+      await fs.promises.rm(tmp, { force: true });
+      this.onProgress({ label, done: true });
+    }
+  }
+}
+
+module.exports = { Tools };
