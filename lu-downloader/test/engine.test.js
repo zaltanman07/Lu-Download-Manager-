@@ -146,6 +146,20 @@ t('birlikte açılan bağlantılar tam kendi parçasını ister', { delay: 3 }, 
   const id = m.add({ url: s.url + '/a.zip' }); await until(() => s.ranges.length >= 8); const r = s.ranges.slice(1, 8).map((x) => x.match(/\d+/g).map(Number)).sort((a, b) => a[0] - b[0]);
   r.forEach(([, e], i) => assert.equal(e + 1, i < 6 ? r[i + 1][0] : DATA.length)); good(await settle(m, id));
 });
+for (const [connections, wait] of [[6, 30], [16, 400]]) test(`yavaş disk (${wait} ms): okuma sürerken bellek taşmıyor, duraklatınca alınanlar yazılıyor, hiçbir bayt iki kez inmiyor`, async () => {
+  const { HttpTask } = require('../src/core/http-task'), { feed } = HttpTask.prototype, { open } = fs.promises, s = await server({ delay: wait / 40 }), m = manager({ connections }); let got = 0, top = 0, writes = 0;
+  HttpTask.prototype.feed = function (w, c) { const rest = feed.call(this, w, c); got += c.length - (rest ? rest.length : 0); top = Math.max(top, w.held); return rest; };
+  fs.promises.open = async (...a) => { const h = await open(...a), w = h.write; if (/\.lupart$/.test(a[0])) h.write = async (...x) => { writes++; await new Promise((r) => setTimeout(r, 5 + Math.random() * wait)); return w.apply(h, x); }; return h; };
+  try {
+    const id = m.add({ url: s.url + '/a.zip' }), it = m.items.get(id);
+    for (let i = 1; i < 4; i++) { await until(() => it.downloaded > i * 2e6); m.pause(id); await until(() => !m.tasks.size); assert.equal(it.downloaded, got); assert.ok(got < DATA.length); m.resume(id); }
+    good(await settle(m, id)); assert.equal(got, DATA.length); assert.ok(top <= 2 ** 19, `bir bağlantıda ${top} bayt bekledi`); assert.ok(writes < DATA.length / 65536, `${writes} yazma`);
+  } finally { HttpTask.prototype.feed = feed; fs.promises.open = open; await m.close(); s.close(); }
+});
+test('parça bölünürken alınmış ama henüz yazılmamış bölüm başkasına verilmiyor', () => {
+  const { HttpTask } = require('../src/core/http-task'), KB = 1024, make = (held) => { const seg = { s: 0, e: 1024 * KB - 1, p: 0 }, task = new HttpTask({ size: 1024 * KB, segments: [seg] }, {}); task.makeWorker(seg, null).held = held; return [task.nextSegment(0), seg]; };
+  const [g, seg] = make(600 * KB); assert.ok(g.s >= 728 * KB, `${g.s / KB} KB`); assert.equal(seg.e, g.s - 1); assert.equal(g.e, 1024 * KB - 1); assert.equal(make(800 * KB)[0], null, 'kalan çok az, bölmeye değmez');
+});
 t('inen program hemen açılabiliyor', { data: fs.readFileSync(process.execPath) }, { connections: 8 }, async (s, m) => {
   const it = await settle(m, m.add({ url: s.url + (process.platform === 'win32' ? '/a.exe' : '/a.bin') })); assert.ok(m.settled(it.id)); await m.settled(it.id); fs.chmodSync(it.path, 0o755);
   assert.equal(require('child_process').execFileSync(it.path, ['-p', '6*7']).toString().trim(), '42');
