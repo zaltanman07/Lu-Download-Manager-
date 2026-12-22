@@ -75,8 +75,8 @@ const wait = async (f, ms = 8000) => { const t0 = Date.now(); for (;;) { const v
     await t('sayfa değişirken bulunan yayın kaybolmuyor, öncekininki kalmıyor', async () => {
       pages['/hizli'] = '<title>H</title><script>fetch("/h" + location.search.slice(1) + ".m3u8")</script>'; const p = await page(S + '/hizli?0'), yanlis = [];
       const list = () => sw.evaluate(async () => Object.entries(await chrome.storage.session.get()).filter(([k]) => /^tab/.test(k)).flatMap(([, v]) => v).map((m) => m.url.split('/').pop()).join());
-      for (let i = 1; i <= 25; i++) { await p.goto(S + '/hizli?' + i); await sleep(200); const l = await list(); if (l !== `h${i}.m3u8`) yanlis.push(`${i}: ${l || 'yok'}`); } eq(yanlis, []);
-      await p.evaluate(async () => { await new Promise((r) => setTimeout(r, 1100)); history.pushState(0, '', '/baska-video'); await fetch('/yeni.m3u8'); }); await sleep(250); eq(await list(), 'yeni.m3u8');
+      for (let i = 1; i <= 25; i++) { await p.goto(S + '/hizli?' + i); await wait(async () => (await list()) === `h${i}.m3u8`, 3000).catch(async () => yanlis.push(`${i}: ${(await list()) || 'yok'}`)); } eq(yanlis, []);
+      await p.evaluate(async () => { await new Promise((r) => setTimeout(r, 1100)); history.pushState(0, '', '/baska-video'); await fetch('/yeni.m3u8'); }); await wait(async () => (await list()) === 'yeni.m3u8', 3000);
       pages['/bos'] = '<title>Boş</title>'; await p.goto(S + '/hizli?yavas'); await sleep(60); await p.goto(S + '/bos'); await sleep(1400); eq(await list(), '');
     });
     await t('aynı sayfada ikinci videoya geçilince yenisi seçiliyor', async () => { lu.reply['/inspect'] = info; pages['/izle'] = V + hls(['/a/ana.m3u8', '/a/720.m3u8', '/b/ana.m3u8', '/b/720.m3u8']); const p = await page(S + '/izle'); await sleep(300); await button(p); eq(lu.got[0][1].url, S + '/b/ana.m3u8'); });

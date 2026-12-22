@@ -87,13 +87,14 @@ let soonTimer = null;
 function soon() { soonTimer ||= setTimeout(() => { soonTimer = null; tick(); }, 25); }
 
 /** Windows'un çizdiği küçült, büyüt, kapat köşesinin renkleri: olağan ve pencere açıkken (style.css'teki .back ile aynı tona iner). */
+const EDGE = '#2a2424'; // pencerenin bir piksellik kenarı; söylenmezse Windows açık renk çizer
 const CORNER = [{ color: '#0d0b0b', symbolColor: '#b3a8a7' }, { color: '#070606', symbolColor: '#6b6463' }];
 const dim = (on) => { if (win && process.platform !== 'darwin') win.setTitleBarOverlay(CORNER[on ? 1 : 0]); };
 function createWindow() {
   const saved = readJson(path.join(app.getPath('userData'), 'window.json'), {}), area = screen.getPrimaryDisplay().workAreaSize;
   const visible = ['x', 'y', 'width', 'height'].every((k) => Number.isInteger(saved[k])) && screen.getAllDisplays().some((d) => saved.x < d.bounds.x + d.bounds.width - 80 && saved.x + saved.width > d.bounds.x + 80 && saved.y >= d.bounds.y - 10 && saved.y < d.bounds.y + d.bounds.height - 60);
   win = new BrowserWindow({
-    width: Math.min(1180, area.width), height: Math.min(760, area.height), ...(visible ? { x: saved.x, y: saved.y, width: saved.width, height: saved.height } : {}), minWidth: 760, minHeight: 480, show: false, backgroundColor: '#0d0b0b', title: 'Lu Downloader', icon: path.join(__dirname, 'icon.png'),
+    width: Math.min(1180, area.width), height: Math.min(760, area.height), ...(visible ? { x: saved.x, y: saved.y, width: saved.width, height: saved.height } : {}), minWidth: 760, minHeight: 480, show: false, backgroundColor: '#0d0b0b', accentColor: EDGE, title: 'Lu Downloader', icon: path.join(__dirname, 'icon.png'),
     titleBarStyle: 'hidden', ...(process.platform !== 'darwin' ? { titleBarOverlay: { ...CORNER[0], height: 44 } } : { trafficLightPosition: { x: 14, y: 15 } }),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
   });
@@ -119,7 +120,7 @@ function toggleMini(on) {
   if (!on) { if (mini && !mini.isDestroyed()) mini.close(); mini = null; return; }
   if (mini && !mini.isDestroyed()) return;
   const a = screen.getPrimaryDisplay().workArea;
-  mini = new BrowserWindow({ width: 190, height: 54, x: a.x + a.width - 210, y: a.y + a.height - 74, frame: false, resizable: false, alwaysOnTop: true, skipTaskbar: true, backgroundColor: '#0d0b0b', webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true } });
+  mini = new BrowserWindow({ width: 190, height: 54, x: a.x + a.width - 210, y: a.y + a.height - 74, frame: false, resizable: false, alwaysOnTop: true, skipTaskbar: true, backgroundColor: '#0d0b0b', accentColor: EDGE, webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true } });
   mini.loadFile(path.join(RENDERER, 'mini.html')); lockDown(mini);
 }
 

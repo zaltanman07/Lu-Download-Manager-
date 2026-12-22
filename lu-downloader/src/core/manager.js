@@ -575,8 +575,9 @@ class Manager extends EventEmitter {
     const langs = this.subLangs(it), list = langs.length ? await this.texts(it) : []; delete it.tracks; delete it.texts;
     if (!langs.length || !this.items.has(it.id) || !it.path) return;
     await this.inTurn(it, async () => {
-      if (!it.path) return; it.subs = []; it.extras = [];
-      for (const t of list) { const f = await this.beside(it.path, (it.extras.length ? '.' + t.lang : '') + '.srt'); await fs.promises.writeFile(f, t.text).then(() => { it.extras.push(f); it.subs.push({ lang: t.lang }); }, () => {}); this.names.release(f); }
+      if (!it.path) return; const subs = [], extras = []; // yazılırken "altyazı yok" görünmesin diye sonuç bir kerede işlenir
+      for (const t of list) { const f = await this.beside(it.path, (extras.length ? '.' + t.lang : '') + '.srt'); await fs.promises.writeFile(f, t.text).then(() => { extras.push(f); subs.push({ lang: t.lang }); }, () => {}); this.names.release(f); }
+      Object.assign(it, { subs, extras });
     });
     this.changed(it);
   }
