@@ -2,7 +2,7 @@
 // Huysuz sunucular, takılan bağlantılar, süresi dolan adresler, kimlik doğrulama, zamanlama
 const { t, go, mgr, srv, SLOW, settle, until, sha, DATA, fs } = require('./ortak'); const assert = require('assert'); const net = require('net'); const http = require('http'); const crypto = require('crypto'); const path = require('path');
 const good = (it, d = DATA) => { assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(sha(fs.readFileSync(it.path)), sha(d)); };
-const big = crypto.randomBytes(24e6);
+const big = crypto.randomBytes(24e6), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 t('S1 fazla bağlantıyı RST ile kesen sunucu', async (c) => {
   const s = await srv(c, { data: big, delay: 2 }); let open = 0, rst = 0;
@@ -33,6 +33,26 @@ t('T2 tek bağlantı donarsa 30 sn içinde sürüyor', async (c) => {
   s.route = (q, r) => { if (++n === 1) { r.writeHead(206, { ETag: s.etag, 'Content-Type': 'application/zip', 'Content-Range': `bytes 0-${s.data.length - 1}/${s.data.length}`, 'Content-Length': s.data.length }); r.write(s.data.subarray(0, 50000)); return true; } return false; };
   const m = mgr(c, { connections: 1 }), t0 = Date.now(), id = m.add({ url: s.url + '/a.zip' }); await until(() => ['completed', 'error'].includes(m.items.get(id).status), 45000); good(m.items.get(id), s.data); console.log('        ', (Date.now() - t0) / 1000, 'sn');
 }, 50000);
+/** Sunucunun önünde açılıp kapanabilen hat: kapalıyken açık bağlantılar kopar, yenileri reddedilir. */
+async function hat(c, s) {
+  const all = new Set(), g = { on: true, no: 0, kes() { g.on = false; for (const x of all) x.resetAndDestroy(); } };
+  const srv = net.createServer((a) => { a.on('error', () => {}); if (!g.on) { g.no++; return a.resetAndDestroy(); } all.add(a); const b = net.connect(new URL(s.url).port, '127.0.0.1'); b.on('error', () => {}); a.pipe(b); b.pipe(a); a.on('close', () => { all.delete(a); b.destroy(); }); b.on('close', () => a.destroy()); });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r)); c(() => srv.close()); g.url = `http://127.0.0.1:${srv.address().port}`; return g;
+}
+for (const [ad, once] of [['T3 indirme sürerken internet 14 sn gidip gelince', 1e6], ['T4 internet yokken eklenen indirme, internet gelince', 0]]) t(`${ad} birkaç saniyede sürüyor`, async (c) => {
+  const s = await srv(c, { data: big, delay: 60 }), g = await hat(c, s), m = mgr(c, { connections: 6 }); if (!once) g.kes();
+  const id = m.add({ url: g.url + '/a.zip' }), it = m.items.get(id); if (once) { await until(() => it.downloaded > once); g.kes(); }
+  await sleep(14000); assert.notEqual(it.status, 'error'); const at = it.downloaded, t0 = Date.now(); g.on = true; s.delay = 2; await until(() => it.downloaded > at + 1e5, 30000); const ms = Date.now() - t0;
+  good(await settle(m, id), big); console.log(`        ${ms} ms sonra sürdü, kesikken ${g.no} istek`); assert.ok(ms < 5500, ms + ' ms bekledi'); assert.ok(g.no < 60, g.no + ' istek');
+});
+t('S5 sonlarda her isteği 6 sn reddeden sunucu: az istek, düzelince hemen sürüyor', async (c) => {
+  const t0 = Date.now(); let no = 0; const s = await srv(c, { delay: 4, route: (q, r, st) => {
+    if (st.hits > 16 && Date.now() - t0 < 6000) { no++; r.writeHead(503); r.end(); return true; } if (q.headers.range !== 'bytes=0-') return false;
+    r.writeHead(206, { ETag: st.etag, 'Content-Range': `bytes 0-${st.data.length - 1}/${st.data.length}`, 'Content-Length': st.data.length }); let p = 0;
+    const iv = setInterval(() => { if (r.destroyed) return clearInterval(iv); r.write(st.data.subarray(p, p += 12000)); }, 100); return true; // ilk bağlantı ağır akıyor
+  } }), m = mgr(c, { connections: 16 });
+  good(await settle(m, m.add({ url: s.url + '/a.zip' })), s.data); console.log(`        ${Date.now() - t0} ms, reddedilen ${no}`); assert.ok(no < 60, no + ' istek'); assert.ok(Date.now() - t0 < 11000);
+});
 t('R1 yönlendirme döngüsü açık hata verir', async (c) => { const s = await srv(c, { route: (q, r) => { r.writeHead(302, { Location: q.url === '/a.zip' ? '/b.zip' : '/a.zip' }); r.end(); return true; } }), m = mgr(c), it = await settle(m, m.add({ url: s.url + '/a.zip' })); assert.equal(it.error.code, 'redirect'); });
 t('R2 süresi dolan imzalı adres: asıl bağlantıdan yenisi alınır', async (c) => {
   let sig = 1, used = 0; const s = await srv(c, { data: big, delay: 3 }); s.route = (q, r) => { const u = new URL(q.url, 'http://x'); if (u.pathname === '/al') { r.writeHead(302, { Location: `/dosya.zip?imza=${sig}` }); r.end(); return true; } if (Number(u.searchParams.get('imza')) !== sig) { used++; r.writeHead(403, { 'Content-Type': 'text/html' }); r.end('<html>süresi doldu</html>'); return true; } return false; };

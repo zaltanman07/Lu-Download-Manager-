@@ -18,13 +18,14 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
       - run: npm ci --omit=dev
-      - run: git fetch -q --depth 5 origin claude/gallant-volta-7d16as && git worktree add -f ../eski2 3e2995e && cp -r node_modules ../eski2/lu-downloader/ && cp test/hiz.js test/helpers.js ../eski2/lu-downloader/test/
+      - run: git fetch -q --depth 5 origin claude/gallant-volta-7d16as && git worktree add -f ../eski2 3c6735b && cp -r node_modules ../eski2/lu-downloader/ && cp test/hiz.js test/helpers.js ../eski2/lu-downloader/test/
       - name: Eski ve yeni okuma döngüsü
         run: |
           A=https://redirector.gvt1.com/edgedl/android/studio/ide-zips/2024.2.1.11/android-studio-2024.2.1.11-windows.zip
           curl -sL -o /dev/null -w 'ısınma %{time_total} sn\n' $A; set +e
           for i in 1 2 3 4; do echo "== eski"; node ../eski2/lu-downloader/test/hiz.js ag $A 1; echo "== yeni"; node test/hiz.js ag $A 1; done
           for i in 1 2 3; do echo "== eski"; node ../eski2/lu-downloader/test/hiz.js ag https://dl.google.com/go/go1.23.4.windows-amd64.zip 4; echo "== yeni"; node test/hiz.js ag https://dl.google.com/go/go1.23.4.windows-amd64.zip 4; done
+          for i in 1 2 3; do echo "== eski"; node ../eski2/lu-downloader/test/hiz.js ag https://nodejs.org/dist/v22.12.0/node-v22.12.0-win-x64.zip 5; echo "== yeni"; node test/hiz.js ag https://nodejs.org/dist/v22.12.0/node-v22.12.0-win-x64.zip 5; done
       - name: Bağlantı izi
         run: |
           A=https://redirector.gvt1.com/edgedl/android/studio/ide-zips/2024.2.1.11/android-studio-2024.2.1.11-windows.zip; export LU_IZ=1

@@ -160,15 +160,49 @@ test('parça bölünürken alınmış ama henüz yazılmamış bölüm başkası
   const { HttpTask } = require('../src/core/http-task'), KB = 1024, make = (held) => { const seg = { s: 0, e: 1024 * KB - 1, p: 0 }, task = new HttpTask({ size: 1024 * KB, segments: [seg] }, { limiters: [] }); task.makeWorker(seg, null).held = held; return [task.nextSegment(0), seg]; };
   const [g, seg] = make(600 * KB); assert.ok(g.s >= 728 * KB, `${g.s / KB} KB`); assert.equal(seg.e, g.s - 1); assert.equal(g.e, 1024 * KB - 1); assert.equal(make(800 * KB)[0], null, 'kalan çok az, bölmeye değmez');
 });
-/** Belirli bağlantıları belli bir yerden sonra susturan sunucu: kapanmaz ama veri de gelmez. */
-for (const [name, stall, slow] of [['susan', true, 0], ['çok yavaş', false, 4000]]) test(`sonda ${name} bağlantının kalanını boştaki devralıyor`, async () => {
+/** Belirli istekleri yanıtsız bırakan ya da belli bir yerden sonra susturan sunucu: kapanmaz ama veri de gelmez. */
+for (const [name, slow, limit] of [['yanıtsız', -1, 1500], ['susan', 0, 3000], ['çok yavaş', 4000, 3000]]) test(`sonda ${name} bağlantının kalanını boştaki devralıyor`, async () => {
   let bad = 0; const s = await server({ delay: 4, route: (q, r, st) => {
     const m = /bytes=(\d+)-(\d*)/.exec(q.headers.range || ''); if (!m || +m[1] < 4e6 || bad >= 3) return false;
-    const a = +m[1], b = m[2] ? +m[2] : DATA.length - 1, n = b - a + 1; bad++; st.ranges.push(m[0]);
+    const a = +m[1], b = m[2] ? +m[2] : DATA.length - 1, n = b - a + 1; bad++; st.ranges.push(m[0]); if (slow < 0) return true;
     r.writeHead(206, { ETag: st.etag, 'Content-Range': `bytes ${a}-${b}/${DATA.length}`, 'Content-Length': n }); const k = Math.max(0, n - 200000); r.write(DATA.subarray(a, a + k));
     if (slow) { let p = a + k; const t = setInterval(() => { if (r.destroyed || p > b) { clearInterval(t); return r.end(); } r.write(DATA.subarray(p, Math.min(b + 1, p + slow))); p += slow; }, 100); } return true;
   } }), m = manager({ connections: 6 });
-  try { const t = Date.now(), it = await settle(m, m.add({ url: s.url + '/a.zip' })), ms = Date.now() - t; good(it); assert.equal(bad, 3); assert.ok(ms < 3000, `${ms} ms sürdü`); } finally { await m.close(); s.close(); }
+  try { const t = Date.now(), it = await settle(m, m.add({ url: s.url + '/a.zip' })), ms = Date.now() - t; good(it); assert.equal(bad, 3); assert.ok(ms < limit, `${ms} ms sürdü`); } finally { await m.close(); s.close(); }
+});
+test('dinlenen bağlantının parçasını başkası bitirince indirme onu beklemiyor', async () => {
+  let no = 0; const s = await server({ delay: 3, route: (q, r, st) => { const m = /bytes=(\d+)-/.exec(q.headers.range || ''); if (!m || no || st.peak < 6) return false; no++; r.writeHead(503, { 'Retry-After': '9' }); r.end(); return true; } }), m = manager({ connections: 6 });
+  let n = 0; Object.defineProperty(s, 'delay', { get: () => (n = (n * 7 + 3) % 41) }); // bağlantılar eşit hızda akmasın
+  try { const t = Date.now(), it = await settle(m, m.add({ url: s.url + '/a.zip' })), ms = Date.now() - t; good(it); assert.equal(no, 1); assert.ok(ms < 3000, `${ms} ms sürdü`); } finally { await m.close(); s.close(); }
+});
+test('yeniden kullanılan bağlantı yanıtın ortasında koparsa sahipsiz istek açılmıyor', async () => {
+  const { request } = require('../src/core/http'); let hits = 0; const s = await server({ route: (q, r) => {
+    r.writeHead(200, { 'Content-Length': 2e5 }); if (++hits === 1) { r.end(Buffer.alloc(2e5)); return true; }
+    r.write(Buffer.alloc(1e5)); setTimeout(() => q.socket.resetAndDestroy(), 50); return true;
+  } }), ac = new AbortController(), read = (x) => new Promise((ok) => x.on('data', () => {}).on('close', ok));
+  try {
+    await read((await request(s.url + '/a', { signal: ac.signal })).res); await new Promise((r) => setTimeout(r, 30)); // bağlantı havuza dönsün
+    await read((await request(s.url + '/b', { signal: ac.signal })).res); assert.equal(s.sockets, 1, 'bağlantı yeniden kullanılmadı'); await new Promise((r) => setTimeout(r, 200)); assert.equal(hits, 2);
+  } finally { ac.abort(); s.close(); }
+});
+test('inecek yer varken herkes dinleniyorsa indirme bitmiş sayılmıyor, bitince yeni bağlantı açılmıyor', () => {
+  const { HttpTask } = require('../src/core/http-task'), g = { s: 0, e: 99, p: 0 }, t = new HttpTask({ size: 100, segments: [g] }, { connections: () => 4, limiters: [], learned: () => null }), w = { seg: null, resting: true }; let done = 0, opened = 0;
+  t.launch = () => { opened++; }; t.finish = () => { done++; }; t.workers.add(w); t.running = 1; t.cap = 1;
+  t.fill(); assert.deepEqual([done, opened], [0, 0]); // yer dolu: dinlenen kalkınca sürecek
+  g.p = 100; t.fill(); assert.equal(done, 1); g.p = 0; t.workers.clear(); t.running = 0; t.cap = Infinity; t.fill(); assert.deepEqual([done, opened], [1, 0]);
+});
+test('sonlarda reddedilen istek sitenin bağlantı sınırı sanılmıyor', async () => {
+  // İlk bağlantı ağır akıyor; öbürleri işini bitirip onun kalanını bölüşmek isteyince sunucu bir süre "çok istek geldi" diyor
+  const t0 = Date.now(), s = await server({ delay: 4, route: (q, r, st) => {
+    if (st.hits > 8 && Date.now() - t0 < 2500) { r.writeHead(503); r.end(); return true; } if (q.headers.range !== 'bytes=0-') return false;
+    r.writeHead(206, { ETag: st.etag, 'Content-Range': `bytes 0-${DATA.length - 1}/${DATA.length}`, 'Content-Length': DATA.length }); let p = 0;
+    const t = setInterval(() => { if (r.destroyed) return clearInterval(t); r.write(DATA.subarray(p, p += 40000)); }, 100); return true;
+  } }), m = manager({ connections: 8 });
+  let low = 0; const id = m.add({ url: s.url + '/a.zip' }), iv = setInterval(() => { const t = m.tasks.get(id); if (t && t.cap < 8) low = t.cap; }, 20);
+  try {
+    good(await settle(m, id)); assert.ok(low, 'hiç bağlantı bırakılmadı');
+    assert.deepEqual(Object.values(m.hostConns).filter((h) => h.cap), []);
+  } finally { clearInterval(iv); await m.close(); s.close(); }
 });
 test('Windows: inen dosya internetten geldi diye işaretli kalıyor', { skip: process.platform !== 'win32' && 'yalnızca Windows' }, async () => {
   const mark = (f) => fs.readFileSync(f + ':Zone.Identifier', 'utf8'), web = /ZoneId=3/;

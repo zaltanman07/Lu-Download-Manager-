@@ -19,6 +19,17 @@ const srv = http.createServer((q, r) => {
     const t = setInterval(() => { if (r.destroyed) return clearInterval(t); const now = Date.now(); if (r.writableNeedDrain) { last = now; return; } const n = Math.min(e + 1, p + Math.floor(s.rate * (now - last) / 1000)); last = now; if (n > p) r.write(D.subarray(p, n)); p = n; if (p > e) { clearInterval(t); r.end(); } }, 25);
   }, 80);
 });
+/** Turlar arasında, süre dışında: biriken "Download complete" pencerelerini kapatır, bekleyen yazmaları diske işler. Kalan pencerelerin adını döndürür. */
+const PS = `$ProgressPreference='SilentlyContinue'; Add-Type 'using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices; public class Pen { delegate bool F(IntPtr h, IntPtr l);
+[DllImport("user32.dll")] static extern bool EnumWindows(F f, IntPtr l); [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+public static string Bak(uint[] pids, bool kapat) { var r = new List<string>(); EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (Array.IndexOf(pids, p) < 0 || !IsWindowVisible(h)) return true; var s = new StringBuilder(300); GetWindowText(h, s, 300); if (s.Length == 0) return true; r.Add(s.ToString()); if (kapat && s.ToString().StartsWith("Download complete", StringComparison.OrdinalIgnoreCase)) PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); return true; }, IntPtr.Zero); return String.Join(" / ", r); } }';
+while (($l = [Console]::In.ReadLine()) -ne $null) { $p = [uint32[]]@(Get-Process IDMan -ErrorAction SilentlyContinue | % { $_.Id }); $x = [Pen]::Bak($p, ($l -eq 'kapat')); if ($l -eq 'kapat') { Start-Sleep -Milliseconds 300; $x = [Pen]::Bak($p, $true); Write-VolumeCache C -ErrorAction SilentlyContinue }; [Console]::Out.WriteLine('=' + $x) }`;
+let ps, answer;
+const windows = (cmd) => new Promise((ok) => {
+  if (!ps) { const f = path.join(os.tmpdir(), 'pencere.ps1'); fs.writeFileSync(f, '\ufeff' + PS); ps = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', f], { stdio: ['pipe', 'pipe', 'inherit'] }); let b = ''; ps.stdout.setEncoding('utf8').on('data', (d) => { b += d; const l = b.split(/\r?\n/); b = l.pop(); for (const x of l) if (x[0] === '=' && answer) { answer(x.slice(1)); answer = null; } }); const mine = ps; ps.on('close', () => { if (ps !== mine) return; if (answer) answer('(pencere bakıcısı kapandı)'); ps = answer = null; }); }
+  const t = setTimeout(() => { answer = null; if (ps) { ps.kill(); ps = null; } ok('(yanıt yok)'); }, 120000); answer = (x) => { clearTimeout(t); ok(x); }; ps.stdin.write(cmd + '\n');
+});
 const shot = (n) => spawnSync('powershell', ['-NoProfile', '-Command', `Add-Type -A System.Windows.Forms,System.Drawing; $b=New-Object Drawing.Bitmap 1920,1080; [Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$b.Size); $b.Save('${path.resolve('ekran', n + '.png')}')`]);
 async function lu(url, name, conn) { const m = manager(conn ? { connections: conn } : {}); const t = Date.now(); const id = m.add({ url, name }); await until(() => ['completed', 'error'].includes(m.items.get(id).status), 150000); const s = (Date.now() - t) / 1000; const f = m.items.get(id).path; const h = f && sha(fs.readFileSync(f)); await m.close(); return { s, h }; }
 /** s: dosyanın yerinde belirdiği an, k: IDM'in dosyayı bitirip bıraktığı an. Başlamayan indirme bir kez daha denenir. */
@@ -26,7 +37,7 @@ async function idm(url, name, _, again = true) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'idm-')); const f = path.join(dir, name); const t = Date.now();
   spawn(IDM, ['/d', url, '/p', dir, '/f', name, '/n'], { detached: true, stdio: 'ignore' }).unref();
   let done = 0;
-  try { await until(() => { if (!fs.existsSync(f) || !fs.statSync(f).size) return false; done ||= Date.now(); try { fs.closeSync(fs.openSync(f, 'r+')); return true; } catch { return false; } }, 45000 + size / 4e4); } catch { shot('idm-takildi-' + name); console.log('IDM indirmeyi bitirmedi:', name, 'geçici klasöründe:', spawnSync('powershell', ['-NoProfile', '-Command', 'Get-ChildItem $env:APPDATA\\IDM\\DwnlData -Recurse -File | Sort-Object LastWriteTime | Select-Object -Last 12 | % { $_.Name + " " + $_.Length + " " + $_.LastWriteTime.ToString("HH:mm:ss") }'], { encoding: 'utf8' }).stdout.replace(/\s+/g, ' '), fs.readdirSync(dir)); return again ? idm(url, 'y' + name, _, false) : { s: NaN }; }
+  try { await until(() => { if (!fs.existsSync(f) || !fs.statSync(f).size) return false; done ||= Date.now(); try { fs.closeSync(fs.openSync(f, 'r+')); return true; } catch { return false; } }, 45000 + size / 4e4); } catch { shot('idm-takildi-' + name); console.log('IDM indirmeyi bitirmedi:', name, 'açık pencereleri:', await windows('bak'), '| kapatılınca:', await windows('kapat'), '|', 'geçici klasöründe:', spawnSync('powershell', ['-NoProfile', '-Command', 'Get-ChildItem $env:APPDATA\\IDM\\DwnlData -Recurse -File | Sort-Object LastWriteTime | Select-Object -Last 12 | % { $_.Name + " " + $_.Length + " " + $_.LastWriteTime.ToString("HH:mm:ss") }'], { encoding: 'utf8' }).stdout.replace(/\s+/g, ' '), fs.readdirSync(dir)); return again ? idm(url, 'y' + name, _, false) : { s: NaN }; }
   return { s: (done - t) / 1000, k: (Date.now() - t) / 1000, h: sha(fs.readFileSync(f)) };
 }
 /** IDM komut satırından, Lu programın içinden başlatılıyor: IDM'in komutu alıp ilk isteği göndermesi (sn) ayrıca ölçülür ki fark olduğundan büyük görünmesin. */
@@ -46,11 +57,11 @@ const best = (T) => `${T.lu.filter((x, i) => x < T.idm[i]).length}/${T.idm.filte
 (async () => {
   fs.mkdirSync('ekran', { recursive: true }); const only = (process.argv[3] || 'esit,varsayilan,en-yuksek,internet').split(','), sum = [];
   await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const base = `http://127.0.0.1:${srv.address().port}`;
-  await idmWith(0); shot('idm-acilis'); peak = 0; const warm = await idm(`${base}/isinma.bin`, 'isinma.bin'), first = peak; console.log('ısınma (sayılmaz)', warm.s, warm.h === want, 'IDM bağlantı', first);
+  await idmWith(0); shot('idm-acilis'); peak = 0; const warm = await idm(`${base}/isinma.bin`, 'isinma.bin'), first = peak; console.log('ısınma (sayılmaz)', warm.s, warm.h === want, 'IDM bağlantı', first, '| pencereler:', await windows('bak'), '| kapatılınca:', await windows('kapat'));
   const race = async (title, seeds, conn) => {
     const T = { lu: [], idm: [] };
     for (const [i, sd] of seeds.entries()) for (const who of i % 2 ? ['idm', 'lu'] : ['lu', 'idm']) {
-      seed = sd; peak = 0; const n = `${title}-${who}${sd}.bin`, r = await (who === 'lu' ? lu : idm)(`${base}/${n}`, n, conn);
+      await windows('kapat'); seed = sd; peak = 0; const n = `${title}-${who}${sd}.bin`, r = await (who === 'lu' ? lu : idm)(`${base}/${n}`, n, conn);
       T[who].push(r.s); if (!r.s) continue; console.log(`${title} | tohum ${sd} | ${who} | ${r.s.toFixed(2)} sn | bağlantı ${peak} | ${r.h === want ? 'dosya sağlam' : 'DOSYA HATALI'}`);
     }
     sum.push(`${title}: Lu ${med(T.lu).toFixed(2)} IDM ${med(T.idm).toFixed(2)} sn, Lu ${best(T)} turda önde`);
@@ -59,9 +70,9 @@ const best = (T) => `${T.lu.filter((x, i) => x < T.idm[i]).length}/${T.idm.filte
   if (only.includes('varsayilan')) await race('varsayilan', [111, 122, 133, 144, 155, 166], 0);
   if (only.includes('en-yuksek')) { await idmWith(32); await race('en-yuksek', [211, 222, 233, 244, 255, 266], 0); }
   // Gerçek internet: aynı dosyalar, dönüşümlü; IDM o anki ayarıyla, Lu otomatik
-  if (only.includes('internet')) for (const n of [32, 0]) { await idmWith(n); const late = await lag(base); for (const [real, rounds] of [['https://nodejs.org/dist/v22.12.0/node-v22.12.0-win-x64.zip', 7], ['https://dl.google.com/go/go1.23.4.windows-amd64.zip', 7], ['https://redirector.gvt1.com/edgedl/android/studio/ide-zips/2024.2.1.11/android-studio-2024.2.1.11-windows.zip', 3]]) {
+  if (only.includes('internet')) for (const n of [32, 0]) { await idmWith(n); const late = await lag(base); for (const [real, rounds] of [['https://nodejs.org/dist/v22.12.0/node-v22.12.0-win-x64.zip', 11], ['https://dl.google.com/go/go1.23.4.windows-amd64.zip', 11], ['https://redirector.gvt1.com/edgedl/android/studio/ide-zips/2024.2.1.11/android-studio-2024.2.1.11-windows.zip', 4]]) {
     const R = { lu: [], idm: [], k: [] }, host = `${new URL(real).hostname}, IDM ${n || 'varsayılan'}`; let same = new Set();
-    for (let i = 0; i < rounds; i++) for (const who of i % 2 ? ['idm', 'lu'] : ['lu', 'idm']) { const u = `${real}?${who}${n}${i}`, f = `g${who}${n}${i}.zip`; size = 0; for await (const c of (await fetch(u)).body) size += c.length; /* sunucunun önbelleği iki program için de dolu olsun */ const r = await (who === 'lu' ? lu : idm)(u, f, 0); R[who].push(r.s); if (r.k) R.k.push(r.k); if (r.h) same.add(r.h); console.log(`${host} | ${who} | ${r.s.toFixed(2)} sn${r.k ? ` (bıraktığı an ${r.k.toFixed(2)})` : ''} | ${(r.h || '').slice(0, 12)}`); }
+    for (let i = 0; i < rounds; i++) for (const who of i % 2 ? ['idm', 'lu'] : ['lu', 'idm']) { const u = `${real}?${who}${n}${i}`, f = `g${who}${n}${i}.zip`; size = 0; for await (const c of (await fetch(u)).body) size += c.length; /* sunucunun önbelleği iki program için de dolu olsun */ await windows('kapat'); const r = await (who === 'lu' ? lu : idm)(u, f, 0); R[who].push(r.s); if (r.k) R.k.push(r.k); if (r.h) same.add(r.h); console.log(`${host} | ${who} | ${r.s.toFixed(2)} sn${r.k ? ` (bıraktığı an ${r.k.toFixed(2)})` : ''} | ${(r.h || '').slice(0, 12)}`); }
     sum.push(`${host}: Lu ${med(R.lu).toFixed(2)} IDM ${med(R.idm).toFixed(2)} (${med(R.k).toFixed(2)}) sn, Lu ${best(R)} turda önde; IDM'in başlama payı (${late.toFixed(2)} sn) düşülünce ${(med(R.idm) - late).toFixed(2)} sn, ${best({ lu: R.lu, idm: R.idm.map((x) => x - late) })}${same.size > 1 ? ', DOSYALAR FARKLI' : ''}`);
   } }
   console.log('ORTANCA\n' + sum.join('\n')); process.exit(0);

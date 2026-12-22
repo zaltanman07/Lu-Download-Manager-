@@ -78,16 +78,17 @@ function once(url, o) {
     catch { return reject(new LuError('proxy', 'proxy', { fatal: true })); }
     // Kurallara tam uymayan sunuculardan da indirilebilsin diye başlık denetimi gevşektir.
     const req = mod.request(u, { method, headers, agent, signal, maxHeaderSize: 262144, insecureHTTPParser: true });
-    let timer;
+    let timer, answered = false;
     const arm = (ms) => { clearTimeout(timer); timer = setTimeout(() => req.destroy(new LuError('timeout')), ms); };
     arm(20000);
     req.on('socket', (s) => {
       if (!s.connecting) return arm(timeout);
       s.once('connect', () => { arm(timeout); if (!proxy) { if (reachable.size > 500) reachable.clear(); reachable.set(u.hostname, s.remoteAddress); } });
     });
-    req.on('response', (res) => { clearTimeout(timer); res.on('error', () => {}); resolve(res); });
+    req.on('response', (res) => { answered = true; clearTimeout(timer); res.on('error', () => {}); resolve(res); });
     req.on('error', (e) => {
       clearTimeout(timer);
+      if (answered) return; // yanıt sürerken kopan bağlantıyı yanıtı okuyan görür; burada yeni istek açılmaz
       if (!req.socket || req.socket.connecting || e.syscall === 'connect') forget(u.hostname);
       if (signal && signal.aborted) return reject(new LuError('aborted'));
       // Boşta bekleyen bağlantıyı sunucu tam o sırada kapatmış: yenisiyle hemen tekrarla.
