@@ -78,7 +78,7 @@ function tick() {
   for (const id of m.tasks.keys()) { const it = m.items.get(id); if (!it) continue; if (it.size > 0) { got += it.downloaded; total += it.size; } else known = false; }
   win.setProgressBar(!active ? -1 : known && total ? Math.min(1, got / total) : 2);
   if (!win.isVisible() || win.isMinimized()) return; // görünmezken arayüzü yorma
-  send('tick', { items: [...dirty].map((id) => m.items.get(id)).filter(Boolean).map(view), removed: [...removed], speed: m.speed, history: m.history, active, ...(metaDirty ? { meta: meta() } : {}) });
+  send('tick', { items: [...dirty].map((id) => m.items.get(id)).filter(Boolean).map(view), removed: [...removed], speed: m.speed, history: m.history, active, ...(metaDirty ? { meta: meta() } : {}), ...(m.early ? { early: [m.early.it.id, m.early.it.downloaded, m.early.it.size] } : {}) });
   dirty.clear(); removed.clear(); metaDirty = false;
 }
 
@@ -307,8 +307,9 @@ const item = (id) => { const it = m.items.get(id); if (!it) throw Object.assign(
 const each = (ids, f) => { for (const id of [].concat(ids)) f(id); };
 const api = {
   meta: () => meta(),
-  snapshot: () => { uiReady = true; renewing = null; const q = pendingUi; pendingUi = []; setTimeout(() => q.forEach(([a, b]) => send(a, b)), 50); dirty.clear(); return { items: [...m.items.values()].map(view), meta: meta(), history: m.history }; },
-  add: (o) => m.add(withTicket(o)), addMany: (l, c) => m.addMany(l.map((x) => withTicket({ ...c, ...x })), c), probe: (u, h, k) => m.probe(u, withTicket({ url: u, headers: h }).headers, k), inspect: (o) => inspectVideo(o),
+  snapshot: () => { uiReady = true; renewing = null; m.dropEarly(); const q = pendingUi; pendingUi = []; setTimeout(() => q.forEach(([a, b]) => send(a, b)), 50); dirty.clear(); return { items: [...m.items.values()].map(view), meta: meta(), history: m.history }; },
+  add: (o) => m.add(withTicket(o)), addMany: (l, c) => m.addMany(l.map((x) => withTicket({ ...c, ...x })), c), probe: (u, h, k) => m.probe(u, withTicket({ url: u, headers: h }).headers, k),
+  early: (u, h) => m.startEarly(withTicket({ url: u, headers: h })), dropEarly: (id) => m.dropEarly(id), inspect: (o) => inspectVideo(o),
   parse: (t) => {
     const all = String(t).split(/\r?\n/).map((x) => x.trim()).filter(Boolean), own = [...new Set(all)].filter((x) => tickets.has(x)); // tarayıcıdan gelen adres olduğu gibi kullanılır
     const lines = all.filter((x) => !tickets.has(x)).map(withScheme); const pat = lines.filter((x) => /^(https?|ftps?):\/\/\S+$/i.test(x) && patternIn(x)), patSet = new Set(pat);

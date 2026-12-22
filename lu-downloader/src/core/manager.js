@@ -26,7 +26,7 @@ const DEFAULT_SETTINGS = {
   speedSchedule: { on: false, from: '09:00', to: '18:00', limitKB: 512 },
   quota: { on: false, mb: 1000, hours: 1 },
   proxyMode: 'system', proxy: '', userAgent: '', conflict: 'rename', subfolder: 'none',
-  clipboardWatch: true, confirmAdd: true, extractZip: false,
+  clipboardWatch: true, confirmAdd: true, earlyStart: true, extractZip: false,
   notifications: true, sound: true, startWithSystem: false, closeToTray: true, miniWindow: false,
   subs: true, subLang: 'tr', subLang2: 'en', subsAuto: true, subsMode: 'file', // file: videonun yanında .srt, embed: videonun içinde, both: ikisi de
   cookiesBrowser: '', browserMinKB: 100, browserSkip: '', bridgePort: 17845,
@@ -164,12 +164,14 @@ class Manager extends EventEmitter {
       this.items.set(it.id, it);
     }
     this.tasks = new Map();
+    this.early = null; // ekleme penceresi açıkken arkada inen dosya
+    if (typeof st.early === 'string' && st.early.endsWith('.lupart')) fs.promises.rm(st.early, { force: true }).catch(() => {}); // o sırada uygulama kapanmış
     this.settling = new Map(); // yeni biten, hâlâ diske işlenen dosyalar
     this.turns = new Map(); // öğe -> bitmiş dosyasıyla sürmekte olan iş
     this.renewing = new Set(); this.reading = new Map(); // öğe -> inmekte olan sayfa altyazıları
     this.global = new Limiter();
     this.itemLimiters = new Map();
-    this.counters = new Map();
+    this.counters = new Map(); this.left = 0; // left: son ölçümden sonra biten indirmelerin sayılmamış baytları
     this.history = new Array(120).fill(0);
     this.speed = 0;
     this.windows = new Map();
@@ -209,7 +211,7 @@ class Manager extends EventEmitter {
     });
     return {
       v: 2, boot: BOOT, settings: this.settings, categories: this.categories, queues: this.queues, stats: this.stats, items, quotaUse: this.quotaUse, projects: this.projects, hostConns: this.hostConns,
-      logins: this.logins.map((l) => ({ ...l, pass: this.seal(l.pass) })),
+      logins: this.logins.map((l) => ({ ...l, pass: this.seal(l.pass) })), ...(this.early && this.early.it.partPath ? { early: this.early.it.partPath } : {}),
     };
   }
   saveFailed(e) {
@@ -219,6 +221,7 @@ class Manager extends EventEmitter {
   /** Hemen yazar; kapanırken ve sınamalarda kullanılır. */
   save() {
     clearTimeout(this.saveTimer); this.saveTimer = null; this.saveNo = (this.saveNo || 0) + 1;
+    if (this.left) { this.count(this.left); this.left = 0; }
     try { writeJsonAtomic(this.file, this.snapshot()); } catch (e) { this.saveFailed(e); }
   }
   /**
@@ -330,29 +333,70 @@ class Manager extends EventEmitter {
     if (dup && !o.allowDuplicate) {
       if (dup.status !== 'completed' || o.skipDuplicate) { const e = new LuError('duplicate'); e.id = dup.id; throw e; }
     }
-    const headers = cleanHeaders(o.headers);
-    let name = o.name ? sanitizeName(o.name) : '';
-    if (!name && kind === 'http') { try { name = sanitizeName(decodeURIComponent(new URL(url).pathname.split('/').pop()) || new URL(url).hostname); } catch { name = 'indirme'; } }
-    if (!name && kind === 'torrent') { const m = /[?&]dn=([^&]+)/.exec(url); try { name = m ? sanitizeName(decodeURIComponent(m[1].replace(/\+/g, ' '))) : ''; } catch {} }
-    const auto = this.typeOf({ kind, name, url, media: obj(o.media) });
-    const category = this.categories.some((c) => c.id === o.category) ? o.category : this.categories.some((c) => c.id === auto) ? auto : 'other';
-    const it = {
-      ...blank(), id: crypto.randomUUID(), kind, url, name: name || url, nameFixed: !!o.name && !!o.keepName, category, categoryFixed: !!o.category,
-      dir: o.dir && path.isAbsolute(o.dir) ? o.dir : this.dirFor(category, url), dirFixed: !!o.dir,
-      queue: this.queues.some((q) => q.id === o.queue) ? o.queue : 'main', status: o.paused ? 'paused' : 'queued',
-      headers, mirrors: mirrorList(o.mirrors),
-      connections: o.connections ? int(o.connections, 1, 32, 16) : 0, limitKB: o.limitKB ? int(o.limitKB, 1, 10485760, 0) : 0,
-      checksum: normalizeSum(o.checksum), media: o.media || null, order: ++ix.order,
-      ...(kind === 'media' && rows(o.jar).length ? { jar: rows(o.jar).slice(0, 300) } : {}),
-      ...(['media', 'http'].includes(kind) && cleanTracks(o.tracks).length ? { tracks: cleanTracks(o.tracks) } : {}),
-      ...(kind === 'torrent' && HASH.test(magnetHash(url)) ? { infoHash: magnetHash(url) } : {}),
-    };
+    const it = this.take(o.early, this.make(o, url, kind, ++ix.order));
     ix.urls.set(key, it);
     this.items.set(it.id, it);
     this.changed(it);
     if (it.tracks) this.texts(it); // adreslerin süresi dolmadan
     if (o.now) this.start(it.id); else this.pump();
     return it.id;
+  }
+  make(o, url, kind, order) {
+    const headers = cleanHeaders(o.headers);
+    let name = o.name ? sanitizeName(o.name) : '';
+    if (!name && kind === 'http') { try { name = sanitizeName(decodeURIComponent(new URL(url).pathname.split('/').pop()) || new URL(url).hostname); } catch { name = 'indirme'; } }
+    if (!name && kind === 'torrent') { const m = /[?&]dn=([^&]+)/.exec(url); try { name = m ? sanitizeName(decodeURIComponent(m[1].replace(/\+/g, ' '))) : ''; } catch {} }
+    const auto = this.typeOf({ kind, name, url, media: obj(o.media) });
+    const category = this.categories.some((c) => c.id === o.category) ? o.category : this.categories.some((c) => c.id === auto) ? auto : 'other';
+    return {
+      ...blank(), id: crypto.randomUUID(), kind, url, name: name || url, nameFixed: !!o.name && !!o.keepName, category, categoryFixed: !!o.category,
+      dir: o.dir && path.isAbsolute(o.dir) ? o.dir : this.dirFor(category, url), dirFixed: !!o.dir,
+      queue: this.queues.some((q) => q.id === o.queue) ? o.queue : 'main', status: o.paused ? 'paused' : 'queued',
+      headers, mirrors: mirrorList(o.mirrors),
+      connections: o.connections ? int(o.connections, 1, 32, 16) : 0, limitKB: o.limitKB ? int(o.limitKB, 1, 10485760, 0) : 0,
+      checksum: normalizeSum(o.checksum), media: o.media || null, order,
+      ...(kind === 'media' && rows(o.jar).length ? { jar: rows(o.jar).slice(0, 300) } : {}),
+      ...(['media', 'http'].includes(kind) && cleanTracks(o.tracks).length ? { tracks: cleanTracks(o.tracks) } : {}),
+      ...(kind === 'torrent' && HASH.test(magnetHash(url)) ? { infoHash: magnetHash(url) } : {}),
+    };
+  }
+
+  // ── Önden indirme ──────────────────────────────────────
+  /** Ekleme penceresi açıkken dosya arkada inmeye başlar. Listede görünmez: kullanıcı onaylayınca kaldığı yerden sürer, vazgeçerse silinir. */
+  async startEarly(o) {
+    await this.dropEarly();
+    const url = exactUrl(String(o.url || '').trim());
+    if (!this.settings.earlyStart || !/^https?:/i.test(url || '') || this.closing || this.quotaUntil || this.tasks.size >= this.settings.maxConcurrent) return null;
+    const dup = this.index().urls.get(sameKey({ kind: 'http', url })); if (dup && dup.status !== 'completed') return null; // zaten listede
+    const it = this.make({ headers: o.headers }, url, 'http', 0), e = (this.early = { it, task: new HttpTask(it, this.ctx(it)) });
+    e.job = e.task.run(); e.job.then(() => { e.done = true; }, () => { e.failed = true; });
+    return it.id;
+  }
+  async dropEarly(id) {
+    const e = this.early; if (!e || (id && e.it.id !== id)) return;
+    this.early = null; e.task.stop(); await e.job.catch(() => {});
+    await this.dropPart(e.it); this.itemLimiters.delete(e.it.id); this.counters.delete(e.it.id); this.touch();
+  }
+  /** Onaylanan indirme önden başlamışsa onu penceredeki seçimlerle listeye alır; uymuyorsa (başka sayfa bilgisi, başka disk, hata) baştan indirilir. */
+  take(id, it) {
+    const e = this.early; if (!id || !e || e.it.id !== id) return it;
+    const own = e.it, far = path.parse(it.dir).root !== path.parse(own.partPath || it.dir).root && own.downloaded < own.size / 2;
+    if (e.failed || far || it.kind !== 'http' || it.url !== own.url || JSON.stringify(it.headers) !== JSON.stringify(own.headers)) { this.dropEarly(); return it; }
+    this.early = null;
+    for (const k of ['nameFixed', 'category', 'categoryFixed', 'dir', 'dirFixed', 'queue', 'mirrors', 'connections', 'limitKB', 'checksum', 'order', 'added', 'tracks']) if (it[k] !== undefined) own[k] = it[k];
+    if (it.nameFixed) own.name = it.name;
+    if (e.head) this.identify(own, e.head);
+    this.count(this.counters.get(id) || 0); this.counters.set(id, 0); // önceden inenler hız sayılmasın
+    this.itemLimiters.get(id).setRate(own.limitKB * 1024);
+    this.items.set(id, own); own.status = 'downloading'; this.track(own, e.task, () => e.job, 0);
+    // Sonra indirilecekse ya da sırası gelmediyse kaldığı yerde bekler; çoktan indiyse beklemez.
+    if (!e.done) { if (it.status === 'paused') this.pause(id); else if (!this.mayRun(own)) this.pause(id, 'queued'); }
+    return own;
+  }
+  /** Bu öğe şu an sürebilir mi: aynı anda indirme sayısı ve kuyruğu izin veriyor mu? */
+  mayRun(it) {
+    const q = this.queue(it.queue), same = [...this.tasks.keys()].filter((id) => (this.items.get(id) || {}).queue === it.queue).length;
+    return !this.quotaUntil && this.tasks.size <= this.settings.maxConcurrent && q.active && !(q.max && same > q.max);
   }
 
   /** Bilgisayardaki .torrent dosyasını ekler. İçeriği saklanır; özgün dosya sonradan silinse de indirme sürer. */
@@ -537,15 +581,19 @@ class Manager extends EventEmitter {
 
   /** Sunucu yanıtı gelince gerçek ad, kategori ve klasör kesinleşir. */
   async onMeta(it, head) {
-    if (!it.nameFixed) it.name = head.name;
-    else if (!path.extname(it.name) && path.extname(head.name)) it.name += path.extname(head.name);
-    if (!it.categoryFixed) it.category = this.typeOf(it, head.type);
-    if (!it.dirFixed) it.dir = this.dirFor(it.category, it.url);
+    if (this.early && this.early.it === it) this.early.head = head;
+    this.identify(it, head);
     await fs.promises.mkdir(it.dir, { recursive: true });
     await this.dropPart(it);
     await this.room(it.dir, it.size);
     it.partPath = await this.names.claim(it.dir, it.name, '.lupart');
     this.changed(it);
+  }
+  identify(it, head) {
+    if (!it.nameFixed) it.name = head.name;
+    else if (!path.extname(it.name) && path.extname(head.name)) it.name += path.extname(head.name);
+    if (!it.categoryFixed) it.category = this.typeOf(it, head.type);
+    if (!it.dirFixed) it.dir = this.dirFor(it.category, it.url);
   }
   async room(dir, size) {
     if (!(size > 0)) return;
@@ -763,12 +811,18 @@ class Manager extends EventEmitter {
     const { on, mb, hours } = this.settings.quota, end = this.quotaUse.start + hours * 36e5;
     return on && this.quotaUse.bytes >= mb * 1048576 && Date.now() < end ? end : 0;
   }
+  /** İnen baytları günün toplamına ekler. */
+  count(n) {
+    const d = new Date(), k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    this.stats.days[k] = (this.stats.days[k] || 0) + n; this.stats.total += n;
+    const keys = Object.keys(this.stats.days); if (keys.length > 400) delete this.stats.days[keys.sort()[0]];
+  }
   countQuota(n) {
     const { on, hours } = this.settings.quota; if (!on) return;
     if (Date.now() >= this.quotaUse.start + hours * 36e5) this.quotaUse = { start: Date.now(), bytes: 0 };
     this.quotaUse.bytes += n;
     if (!this.quotaUntil) return;
-    for (const id of [...this.tasks.keys()]) this.pause(id, 'queued');
+    this.dropEarly(); for (const id of [...this.tasks.keys()]) this.pause(id, 'queued');
     this.emit('meta'); this.touch();
   }
 
@@ -829,11 +883,16 @@ class Manager extends EventEmitter {
 
   run(it) {
     it.status = 'downloading'; it.error = null; it.retryAt = 0; it.rerun = false;
-    const task = new TASKS[it.kind](it, this.ctx(it)), from = it.downloaded;
+    const task = new TASKS[it.kind](it, this.ctx(it));
+    this.track(it, task, () => task.run(), it.downloaded);
+  }
+  /** Süren görevi izler; bitince dosyayı yerine koyar ya da hatayı ele alır. */
+  track(it, task, job, from) {
     this.tasks.set(it.id, task);
     this.changed(it);
-    task.finished = task.run().then(() => this.complete(it, task)).then(() => null, (e) => e || new LuError('unknown')).then((e) => {
+    task.finished = job().then(() => this.complete(it, task)).then(() => null, (e) => e || new LuError('unknown')).then((e) => {
       this.tasks.delete(it.id);
+      this.left += this.counters.get(it.id) || 0; this.counters.set(it.id, 0);
       it.speed = 0; it.phase = null;
       const here = this.items.has(it.id); // indirme sürerken listeden silinmiş olabilir
       if (here) { if (e) this.failed(it, normalize(e), it.downloaded > from); this.changed(it); }
@@ -928,7 +987,7 @@ class Manager extends EventEmitter {
   sample() {
     const now = Date.now(), dt = Math.max(0.1, (now - (this.lastSample || now - 500)) / 1000);
     this.lastSample = now;
-    let sum = 0;
+    let sum = this.left; this.left = 0;
     for (const [id] of this.tasks) {
       const it = this.items.get(id); if (!it) continue;
       const n = this.counters.get(id) || 0; this.counters.set(id, 0); sum += n;
@@ -937,11 +996,7 @@ class Manager extends EventEmitter {
       if (it.speed < 1) it.speed = 0;
       this.emit('change', id);
     }
-    if (sum) {
-      const d = new Date(), k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      this.stats.days[k] = (this.stats.days[k] || 0) + sum; this.stats.total += sum;
-      const keys = Object.keys(this.stats.days); if (keys.length > 400) delete this.stats.days[keys.sort()[0]];
-    }
+    if (sum) this.count(sum);
     this.speed = this.tasks.size ? this.speed * 0.6 + (sum / dt) * 0.4 : 0;
     this.history.push(sum / dt); this.history.shift();
     if (this.tasks.size && !this.persisting && now - (this.lastSave || 0) > 5000) this.persist();
@@ -953,7 +1008,7 @@ class Manager extends EventEmitter {
   async close() {
     this.closing = true;
     this.timers.forEach(clearInterval);
-    const waits = [];
+    const waits = [this.dropEarly()];
     for (const [id, t] of this.tasks) { const it = this.items.get(id); if (it && ACTIVE.has(it.status)) it.status = 'queued'; t.stop(); waits.push(t.finished); }
     await Promise.race([Promise.all(waits), new Promise((r) => setTimeout(r, 4000))]);
     this.save();

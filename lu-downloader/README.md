@@ -5,6 +5,7 @@ Siyah-kırmızı, sade ve hızlı indirme yöneticisi. Windows öncelikli; Linux
 ## Özellikler
 
 - **Hızlı indirme:** Dosya başına 32'ye kadar bağlantı. Biten bağlantı kalan en büyük parçayı böler, boşta beklemez. Ayna sunucular birlikte kullanılabilir.
+- **Beklemeden başlama:** Ekleme penceresi açıkken dosya arkada inmeye başlar; onaylayınca kaldığı yerden sürer, vazgeçince silinir.
 - **Kaldığı yerden devam:** Kopma, kapanma ve süresi dolan bağlantı sonrası sürer. Sunucudaki dosya değiştiyse parçalar karıştırılmaz.
 - **Toplu indirme:** Panodaki metin ve biçimli içerikteki bütün bağlantılar, `foto[01-20].jpg` kalıpları, liste içe aktarma (TXT, IDM EF2, HTML), sürükle-bırak.
 - **Video ve ses:** yt-dlp + FFmpeg ile kalite seçimi, MP3/M4A, altyazı, oynatma listesi, kesit indirme, HLS/DASH. DRM korumalı içerik indirilemez.

@@ -201,7 +201,7 @@ lu.on((t, d) => {
     let order = false;
     for (const i of d.items) { const o = S.items.get(i.id); i.hist = o?.hist || []; if (i.status === 'downloading') { i.hist.push(i.speed); if (i.hist.length > 120) i.hist.shift(); } if (!o || o.status !== i.status || o.category !== i.category || o.queue !== i.queue || o.order !== i.order || o.name !== i.name) order = true; S.items.set(i.id, i); }
     for (const id of d.removed) { order = S.items.delete(id) || order; }
-    S.speed = d.speed; S.active = d.active; S.history = d.history;
+    S.speed = d.speed; S.active = d.active; S.history = d.history; if (d.early && addOpen) addOpen.early(d.early);
     if (d.meta) { S.meta = d.meta; if (LANG !== d.meta.locale) { LANG = d.meta.locale; return renderShell(); } }
     if (order || d.meta) renderRail(); renderStat();
     if (order || (d.items.length && ['speed', 'eta', 'size'].includes(S.sort.k))) draw2(); else if (d.items.length) { const m = new Map(d.items.map((i) => [i.id, i])); shown = shown.map((i) => m.get(i.id) || i); drawRows(); drawDetail(); }
