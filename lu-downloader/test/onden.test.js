@@ -5,6 +5,8 @@ const { server, manager, until, settle, sha, DATA } = require('./helpers');
 const dosyalar = (m) => (fs.existsSync(m.settings.baseDir) ? fs.readdirSync(m.settings.baseDir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.relative(m.settings.baseDir, path.join(f.parentPath, f.name)).split(path.sep).join('/')).sort() : []);
 const yavas = (o = {}) => server({ delay: 15, ...o });
 
+const klasorler = (m) => (fs.existsSync(m.settings.baseDir) ? fs.readdirSync(m.settings.baseDir, { recursive: true, withFileTypes: true }).filter((f) => f.isDirectory()).map((f) => f.name) : null);
+
 test('onaylanınca kaldığı yerden sürüyor, pencerede seçilenler uygulanıyor', async () => {
   const s = await yavas(), m = manager({ connections: 8 }), done = [], gone = []; m.on('done', (i) => done.push(i.name)); m.on('idle', () => gone.push('idle'));
   try {
@@ -26,10 +28,10 @@ test('onaydan önce bitmişse onaylanınca hemen tamamlanıyor; "sonra indir" ve
 test('vazgeçince, adres değişince ve kapanınca dosya kalmıyor', async () => {
   const s = await yavas(); let m = manager({});
   try {
-    const bir = await m.startEarly({ url: s.url + '/1.zip' }); await until(() => m.early.it.partPath); await m.dropEarly('başka'); assert.ok(m.early); await m.dropEarly(bir); assert.deepEqual([m.early, dosyalar(m), m.itemLimiters.size, m.counters.size], [null, [], 0, 0]);
+    const bir = await m.startEarly({ url: s.url + '/1.zip' }); await until(() => m.early.it.partPath); await m.dropEarly('başka'); assert.ok(m.early); assert.deepEqual(klasorler(m), ['Arşivler']); await m.dropEarly(bir); assert.deepEqual([m.early, dosyalar(m), m.itemLimiters.size, m.counters.size, klasorler(m)], [null, [], 0, 0, null], 'açılan klasör de gitmeli');
     await m.startEarly({ url: s.url + '/2.zip' }); await until(() => m.early.it.partPath); const iki = m.early.it.partPath; await m.startEarly({ url: s.url + '/3.zip' }); assert.equal(fs.existsSync(iki), false); await until(() => m.early.it.partPath); assert.equal(dosyalar(m).length, 1); await m.close(); assert.deepEqual([dosyalar(m), JSON.parse(fs.readFileSync(m.file, 'utf8')).items], [[], []]);
     // Uygulama çökerse: yarım parça açılışta silinir.
-    m = manager({}, m.root); await m.startEarly({ url: s.url + '/4.zip' }); await until(() => m.early.it.partPath); const dort = m.early.it.partPath; m.save(); const kayit = fs.readFileSync(m.file); await m.close(); fs.writeFileSync(m.file, kayit); fs.writeFileSync(dort, 'yarım'); m = manager({}, m.root); await until(() => !fs.existsSync(dort)); assert.equal(m.items.size, 0);
+    m = manager({}, m.root); await m.startEarly({ url: s.url + '/4.zip' }); await until(() => m.early.it.partPath); const dort = m.early.it.partPath; fs.mkdirSync(path.join(m.settings.baseDir, 'Kendi klasörüm')); m.save(); const kayit = fs.readFileSync(m.file); await m.close(); fs.writeFileSync(m.file, kayit); fs.mkdirSync(path.dirname(dort), { recursive: true }); fs.writeFileSync(dort, 'yarım'); m = manager({}, m.root); await until(() => !fs.existsSync(dort)); assert.equal(m.items.size, 0); assert.ok(klasorler(m).includes('Kendi klasörüm'));
   } finally { await m.close(); s.close(); }
 });
 

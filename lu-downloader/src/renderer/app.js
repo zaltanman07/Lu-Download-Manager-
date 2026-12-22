@@ -17,7 +17,7 @@ function statusText(i) {
   if (i.status === 'completed') return T('Tamamlandı');
   if (i.status === 'verifying') return T('Doğrulanıyor');
   if (i.status === 'paused') return T('Duraklatıldı');
-  if (i.status === 'queued') return i.retryAt > Date.now() ? T('Yeniden denenecek') : (S.meta.queues.find((q) => q.id === i.queue) || {}).active === false ? T('Kuyruk durduruldu') : T('Sırada');
+  if (i.status === 'queued') return i.behind ? T('Site ikinci indirmeye izin vermedi, öteki bitince başlar') : i.retryAt > Date.now() ? T('Yeniden denenecek') : (S.meta.queues.find((q) => q.id === i.queue) || {}).active === false ? T('Kuyruk durduruldu') : T('Sırada');
   if (i.phase === 'merging') return T('Birleştiriliyor'); if (i.phase === 'metadata') return T('Eşler aranıyor'); if (i.phase === 'checking') return T('Doğrulanıyor');
   return T('İndiriliyor');
 }
@@ -80,9 +80,9 @@ function paintRow(r, i) {
   const c = r.children, sel = S.sel.has(i.id), run = i.status === 'downloading', done = i.status === 'completed';
   r.classList.toggle('sel', sel); r.setAttribute('aria-selected', sel);
   set(c[0], 'innerHTML', icon(i.category in P ? i.category : 'folder')); set(c[1].children[0], 'textContent', i.name); set(c[1].children[0], 'title', i.name);
-  const strip = c[1].children[1], sub = c[1].children[2], retry = i.status === 'queued' && i.retryAt > Date.now(), bar = !done && !retry && i.status !== 'error' && (i.downloaded > 0 || run);
+  const strip = c[1].children[1], sub = c[1].children[2], behind = i.status === 'queued' && i.behind, retry = behind || (i.status === 'queued' && i.retryAt > Date.now()), bar = !done && !retry && i.status !== 'error' && (i.downloaded > 0 || run);
   strip.style.display = bar ? '' : 'none'; if (bar) paintSegs(strip, i, 4);
-  sub.style.display = bar ? 'none' : ''; set(sub, 'textContent', retry ? `${errText(i.error)} · ${T('Yeniden denenecek')}` : done && !i.phase ? `${T('Tamamlandı')} · ${new Date(i.finished).toLocaleString(LANG, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : statusText(i)); sub.classList.toggle('bad', retry || i.status === 'error');
+  sub.style.display = bar ? 'none' : ''; set(sub, 'textContent', retry && !behind ? `${errText(i.error)} · ${T('Yeniden denenecek')}` : done && !i.phase ? `${T('Tamamlandı')} · ${new Date(i.finished).toLocaleString(LANG, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : statusText(i)); sub.classList.toggle('bad', (retry && !behind) || i.status === 'error');
   set(c[2], 'textContent', done || !i.downloaded ? (i.size >= 0 ? fmtSize(i.size) : '—') : i.size > 0 ? `${fmtPct(pct(i) * 100)} / ${fmtSize(i.size)}` : fmtSize(i.downloaded));
   set(c[3], 'textContent', run && !i.phase ? fmtSpeed(i.speed) : done || retry || i.status === 'error' ? '' : statusText(i)); set(c[4], 'textContent', run ? fmtTime(eta(i)) : '');
   const b = (a, ic, t) => `<button class="ib" tabindex="-1" data-r="${a}" title="${T(t)}" aria-label="${T(t)}">${icon(ic, 16)}</button>`;
@@ -107,7 +107,7 @@ function paintDetail() {
   $('h2', p).textContent = i.name; paintSegs($('.map', p), i, 22);
   const rowsD = [['Durum', statusText(i)], ['Boyut', i.size >= 0 ? (i.status === 'completed' ? fmtSize(i.size) : `${fmtSize(i.downloaded)} / ${fmtSize(i.size)}`) : fmtSize(i.downloaded)], ['Etkin bağlantı', i.kind === 'http' ? `${i.live || 0}` : i.kind === 'torrent' ? `${i.peers || 0} ${T('Eş').toLowerCase()}` : '—'], ['Kalan süre', fmtTime(eta(i))], ['Konum', i.path || i.dir], ['Kaynak', i.url]];
   if (i.subs) rowsD.splice(2, 0, ['Altyazı', i.subs.map((s) => langName(s.lang) + (s.bad ? ` (${T('alınamadı')})` : s.auto ? ` (${T('otomatik')})` : '')).join(', ') || T('Bulunamadı')]);
-  const why = i.error || {}; if (why.message && why.message !== why.code && why.code !== 'http') rowsD[0][1] = `${errText(why)}: ${why.message}`; // ayrıntısı da görünsün
+  const why = i.error || {}; if (why.message && why.message !== why.code && why.code !== 'http' && !i.behind) rowsD[0][1] = `${errText(why)}: ${why.message}`; // ayrıntısı da görünsün
   if (i.checksumOk) rowsD[0][1] += ` · ${T('Doğrulandı')}`; if (i.extracted) rowsD[0][1] += ` · ${T('Arşiv açıldı')}`; if (i.extracted === false) rowsD[0][1] += ` · ${T('Arşiv açılamadı')}`;
   const html = rowsD.map(([a, b]) => `<dt>${T(a)}</dt><dd title="${esc(b)}">${esc(b)}</dd>`).join(''), dl = $('dl', p); if (dl._h !== html && !(getSelection().toString() && dl.contains(getSelection().anchorNode))) { dl.innerHTML = html; dl._h = html; }
   i.hist = i.hist || [];

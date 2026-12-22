@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { HttpTask, normalize, compare } = require('./http-task');
+const { HttpTask, normalize, compare, REFUSED } = require('./http-task');
 const { FtpTask } = require('./ftp-task');
 const { MediaTask, inspect } = require('./media');
 const { CODES, cleanTracks, fetchTracks } = require('./subs');
@@ -113,7 +113,7 @@ function cleanItem(raw) {
   delete it.tracks; for (const k of ['texts', 'subs']) if (it[k]) it[k] = rows(it[k]);
   if (it.extras) it.extras = Array.isArray(it.extras) && typeof it.path === 'string' ? it.extras.filter((f) => typeof f === 'string' && path.dirname(f) === path.dirname(it.path)) : []; // silinecek dosyalar: yalnızca videonun yanındakiler
   if (it.unpackTo && (typeof it.path !== 'string' || typeof it.unpackTo !== 'string' || path.dirname(it.unpackTo) !== path.dirname(it.path))) delete it.unpackTo;
-  return Object.assign(it, { name: it.name || it.url, speed: 0, phase: null, retryAt: 0, autoRetry: 0, rerun: false });
+  return Object.assign(it, { name: it.name || it.url, speed: 0, phase: null, retryAt: 0, autoRetry: 0, rerun: false, behind: false });
 }
 const HASH = /^[0-9a-f]{40}$/;
 const mirrorList = (v) => (Array.isArray(v) ? v : []).map((m) => exactUrl(String(m).trim())).filter((m) => m && /^https?:/.test(m)).slice(0, 8);
@@ -369,13 +369,16 @@ class Manager extends EventEmitter {
     if (!this.settings.earlyStart || !/^https?:/i.test(url || '') || this.closing || this.quotaUntil || this.tasks.size >= this.settings.maxConcurrent) return null;
     const dup = this.index().urls.get(sameKey({ kind: 'http', url })); if (dup && dup.status !== 'completed') return null; // zaten listede
     const it = this.make({ headers: o.headers }, url, 'http', 0), e = (this.early = { it, task: new HttpTask(it, this.ctx(it)) });
-    e.job = e.task.run(); e.job.then(() => { e.done = true; }, () => { e.failed = true; });
+    e.job = e.task.run(); e.job.then(() => { e.done = true; }, () => { e.failed = true; }).then(() => this.pump());
     return it.id;
   }
   async dropEarly(id) {
     const e = this.early; if (!e || (id && e.it.id !== id)) return;
     this.early = null; e.task.stop(); await e.job.catch(() => {});
     await this.dropPart(e.it); this.itemLimiters.delete(e.it.id); this.counters.delete(e.it.id); this.touch();
+    // Yalnızca bunun için açılan klasörler de gider; içinde bir şey varsa durur.
+    const busy = (d) => [...this.tasks.keys()].some((k) => (this.items.get(k) || {}).dir === d);
+    try { for (let d = e.it.dir; e.made && d.startsWith(e.made) && !busy(d); d = path.dirname(d)) await fs.promises.rmdir(d); } catch {}
   }
   /** Onaylanan indirme önden başlamışsa onu penceredeki seçimlerle listeye alır; uymuyorsa (başka sayfa bilgisi, başka disk, hata) baştan indirilir. */
   take(id, it) {
@@ -581,9 +584,9 @@ class Manager extends EventEmitter {
 
   /** Sunucu yanıtı gelince gerçek ad, kategori ve klasör kesinleşir. */
   async onMeta(it, head) {
-    if (this.early && this.early.it === it) this.early.head = head;
+    const e = this.early && this.early.it === it ? this.early : {}; e.head = head;
     this.identify(it, head);
-    await fs.promises.mkdir(it.dir, { recursive: true });
+    const made = await fs.promises.mkdir(it.dir, { recursive: true }); if (made) e.made ||= made.replace(/^\\\\\?\\/, '');
     await this.dropPart(it);
     await this.room(it.dir, it.size);
     it.partPath = await this.names.claim(it.dir, it.name, '.lupart');
@@ -628,7 +631,7 @@ class Manager extends EventEmitter {
     // Durdurulmakta olan görev bitince sıradaki olarak kendiliğinden yeniden başlar.
     if (!it || !['paused', 'error', 'queued'].includes(it.status)) return;
     if (it.kind === 'media' && obj(it.error).code === 'fragment') it.media = { ...it.media, gaps: true }; // eksik parçaya rağmen sürdürmek istedi
-    it.status = 'queued'; it.error = null; it.autoRetry = 0; it.retryAt = 0;
+    it.status = 'queued'; it.error = null; it.autoRetry = 0; it.retryAt = 0; it.behind = false;
     const q = this.queue(it.queue);
     if (!q.active && !q.schedule.on) q.active = true;
     this.changed(it); this.metaChanged(); this.pump();
@@ -869,12 +872,13 @@ class Manager extends EventEmitter {
     if (running >= this.settings.maxConcurrent) return;
     const per = new Map(), now = Date.now(), waiting = [];
     for (const id of this.tasks.keys()) { const i = this.items.get(id); if (i) per.set(i.queue, (per.get(i.queue) || 0) + 1); }
-    for (const i of this.items.values()) if (i.status === 'queued' && !this.tasks.has(i.id) && !(i.retryAt > now)) waiting.push(i);
+    for (const i of this.items.values()) if (i.status === 'queued' && !this.tasks.has(i.id) && (i.behind || !(i.retryAt > now))) waiting.push(i);
     waiting.sort((a, b) => a.order - b.order);
     for (const it of waiting) {
       if (running >= this.settings.maxConcurrent) break;
       const q = this.queue(it.queue);
       if (!q.active || (q.max && (per.get(q.id) || 0) >= q.max)) continue;
+      if (it.behind && this.sharing(it)) { if (it.retryAt > now) continue; it.behind = false; }
       per.set(q.id, (per.get(q.id) || 0) + 1); running++;
       this.run(it);
     }
@@ -903,20 +907,32 @@ class Manager extends EventEmitter {
     });
   }
 
+  /** Giderek uzayan aralıklarla yeniden denenmek üzere sıraya koyar. */
+  later(it) {
+    const wait = Math.min(120, 15 * ++it.autoRetry) * 1000;
+    it.status = 'queued'; it.retryAt = Date.now() + wait;
+    setTimeout(() => this.pump(), wait + 50).unref();
+  }
+  /** Aynı siteden süren başka indirme var mı? Dosya siteleri indirmeyi numaralı sunuculara dağıttığı için geldiği sayfanın sitesine de bakılır. */
+  sharing(it) {
+    const from = (i) => hostKey(obj(i.headers).Referer), host = hostKey(it.url), page = from(it), e = this.early;
+    return [...[...this.tasks.keys()].map((id) => this.items.get(id)), e && !e.done && !e.failed && e.it].some((o) => o && o !== it && o.kind === it.kind && (hostKey(o.url) === host || (page && from(o) === page)));
+  }
   failed(it, err, grew) {
     const again = it.rerun && it.status === 'downloading';
     it.rerun = false;
     if (again) { it.status = 'queued'; return; } // ayarı değişti, yenisiyle baştan al
     if (err.code === 'aborted') { if (ACTIVE.has(it.status)) it.status = 'paused'; return; } // durum zaten duraklatıldı ya da sıraya alındı
     it.error = { code: err.code, message: err.message, status: err.status };
+    // Aynı siteden başka indirme sürerken gelen ret çoğunlukla "aynı anda tek indirme" sınırıdır: öteki bitince bir daha denenir, yine olmazsa hata sayılır.
+    const no = it.kind === 'ftp' ? err.code === 'auth' || (err.code === 'ftp' && !err.fatal) : err.code === 'webpage' || (err.code === 'http' && REFUSED.includes(err.status));
+    it.behind = no && this.sharing(it);
+    if (it.behind) return this.later(it); // ötekinin bitmesini beklerken arada yine yoklanır
     // Geçici kesinti: aralıklarla kendiliğinden yeniden dene. İlerleyen indirmeden kolay vazgeçme.
     const kept = it.resumable && it.downloaded > 0;
     if (kept && grew) it.autoRetry = 0;
     if ((['network', 'dns', 'timeout', 'incomplete', 'proxyDown'].includes(err.code) || (err.code === 'http' && !err.fatal && kept)) && it.autoRetry < (kept ? 20 : 5)) {
-      const wait = Math.min(120, 15 * ++it.autoRetry) * 1000;
-      it.status = 'queued'; it.retryAt = Date.now() + wait;
-      setTimeout(() => this.pump(), wait + 50).unref();
-      return;
+      return this.later(it);
     }
     it.status = 'error';
     this.tell('failed', it);
@@ -937,7 +953,7 @@ class Manager extends EventEmitter {
     }
     if (it.partPath) await this.place(it, task.outputs); else this.names.release(it.path);
     if (it.recat) { delete it.recat; await this.refile(it).catch(() => {}); }
-    Object.assign(it, { status: 'completed', finished: Date.now(), segments: [], finalUrl: null, syncAt: Date.now(), error: null, autoRetry: 0 });
+    Object.assign(it, { status: 'completed', finished: Date.now(), segments: [], finalUrl: null, syncAt: Date.now(), error: null, autoRetry: 0, behind: false });
     for (const k of ['Cookie', 'Authorization']) delete it.headers[k];
     delete it.jar;
     if (it.kind === 'http' && (it.tracks || it.texts)) this.addTexts(it).catch(() => {}); else { delete it.tracks; delete it.texts; }

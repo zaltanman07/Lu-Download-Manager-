@@ -224,7 +224,7 @@ class HttpTask {
         if (this.abort.signal.aborted) throw new LuError('aborted');
         const err = normalize(e);
         if (it.downloaded > before) attempt = debt = 0;
-        const soft = resuming && ['http', 'webpage'].includes(err.code) && attempt < 2; // duraklatıp hemen sürdürünce sunucu eski bağlantıları henüz sayıyor olabilir
+        const soft = (resuming || it.behind) && ['http', 'webpage'].includes(err.code) && attempt < 2; // duraklatıp hemen sürdürünce ya da aynı sitedeki indirme yeni bitince sunucu eski bağlantıları henüz sayıyor olabilir
         if ((err.fatal && !soft) || (!debt && ++attempt > (err.code === 'badreply' ? 2 : this.ctx.retries))) throw err;
         const wait = debt || backoff(attempt, err), part = err.retryAfter ? wait : Math.min(wait, PROBE_MS);
         debt = wait - part;
@@ -742,4 +742,4 @@ function normalize(e) {
   return new LuError('network', msg);
 }
 
-module.exports = { HttpTask, normalize, compare, MIN_SPLIT };
+module.exports = { HttpTask, normalize, compare, MIN_SPLIT, REFUSED };
