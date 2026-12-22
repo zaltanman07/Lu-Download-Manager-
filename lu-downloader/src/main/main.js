@@ -282,6 +282,13 @@ async function fromBrowser(url, b) {
   return { ok: true };
 }
 
+/** Bilgisayarla birlikte başlatma. Açılışta yalnızca kayıt kaybolduysa (yeniden kurulum, taşınan klasör) yazılır; Görev Yöneticisi'nden kapatılan açılmaz. */
+function atLogin(set) {
+  if (!app.isPackaged) return;
+  const o = { path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: ['--hidden'] }, on = m.settings.startWithSystem;
+  try { if (set || (on && !app.getLoginItemSettings(o).openAtLogin)) app.setLoginItemSettings({ openAtLogin: on, ...o }); } catch (e) { report(e); }
+}
+
 function handleArgv(argv) {
   const list = argv.slice(1).filter((a) => /^(https?|ftps?|magnet):/i.test(a));
   const tor = argv.slice(1).filter((a) => /\.torrent$/i.test(a) && !/^https?:/i.test(a) && fs.existsSync(a));
@@ -309,7 +316,7 @@ const api = {
   update: (ids, p) => each(ids, (i) => m.update(i, p)), rename: (id, n) => m.rename(id, n),
   setSettings: async (p) => {
     const port = m.settings.bridgePort; const s = m.setSettings(p);
-    if ('startWithSystem' in p && app.isPackaged) app.setLoginItemSettings({ openAtLogin: s.startWithSystem, path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: ['--hidden'] });
+    if ('startWithSystem' in p) atLogin(true);
     if ('miniWindow' in p) toggleMini(s.miniWindow);
     if (s.bridgePort !== port) { bridge.close(); await bridge.listen(s.bridgePort); writeExtension(); }
     if ('phoneOn' in p || 'phonePort' in p) await startPhone();
@@ -378,7 +385,7 @@ app.whenReady().then(async () => {
   await bridge.listen(m.settings.bridgePort);
   try { writeExtension(); } catch {}
   await startPhone();
-  buildTray(); createWindow(); toggleMini(m.settings.miniWindow);
+  buildTray(); createWindow(); toggleMini(m.settings.miniWindow); atLogin();
   lastClip = await clipText();
   setInterval(tick, 500); setInterval(watchClipboard, 1000); setInterval(() => { metaDirty = true; }, 15000);
   setTimeout(() => updater.check(), 15000); setInterval(() => updater.check(), 6 * 36e5);

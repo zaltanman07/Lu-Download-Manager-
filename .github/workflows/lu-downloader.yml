@@ -1,7 +1,7 @@
 name: Lu Downloader
 on:
   push:
-    paths: ['lu-downloader/**', '.github/workflows/lu-downloader.yml']
+    paths: ['lu-downloader/**', '.github/workflows/lu-downloader.yml', '!lu-downloader/test/idm.js', '!lu-downloader/README.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,7 +12,10 @@ defaults:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    concurrency: { group: lu-windows, cancel-in-progress: true }
+    outputs: { yeni: '${{ steps.surum.outputs.yeni }}' }
+    env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,27 +24,50 @@ jobs:
       - run: node node_modules/electron/install.js
       - run: npm i --no-save --no-package-lock playwright@1.63.0 && npx playwright install chromium
       - run: npm test
-      - run: npx electron-builder --win --publish never
-        env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
-      # Paketlenmiş uygulamanın kendisi sınanır
-      - run: LU_EXE="$PWD/dist/win-unpacked/Lu Downloader.exe" node test/e2e.js arayuz ekran
-      - run: LU_EXE="$PWD/dist/win-unpacked/Lu Downloader.exe" node test/e2e.js eklenti ekran
-      - run: node test/gorsel.js tr ekran & a=$!; node test/gorsel.js en ekran; b=$?; wait $a && exit $b
-      # Eski sürümü kurar, uygulamanın kendi kendini yeni sürüme geçirdiğini doğrular
-      - run: |
-          npx electron-builder --win nsis --publish never -c.extraMetadata.version=99.0.0 -c.directories.output=dist-yeni
-          node test/guncelleme.js dist/Lu-Downloader-Kurulum-*.exe dist-yeni 99.0.0
-        env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
+      # Sonraki denemeler birbirini beklemez: biri kalsa da hepsi çalışır, iş yine başarısız sayılır
+      - id: derle
+        if: ${{ !cancelled() }}
+        run: |
+          npx electron-builder --win --publish never
+          echo "LU_EXE=$(cygpath -m "$PWD")/dist/win-unpacked/Lu Downloader.exe" >> "$GITHUB_ENV"
+      # Paketlenmiş uygulamanın kendisi sınanır. Pano ve pencere odağı ortak olduğu için sırayla.
+      - name: Uçtan uca
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        run: k=0; for p in arayuz eklenti; do echo "== $p"; node test/e2e.js $p ekran || k=1; done; exit $k
+      - name: Arayüz ayrıntıları
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        run: k=0; for p in liste ayar pencere kotu; do echo "== $p"; node test/ayrinti.js $p || k=1; done; exit $k
+      - name: Tarayıcı eklentisi
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        run: k=0; for p in yakala video menu; do echo "== $p"; node test/eklenti.js $p ekran || k=1; done; exit $k
+      - name: Görsel denetim
+        if: ${{ !cancelled() }}
+        run: node test/gorsel.js tr ekran & a=$!; node test/gorsel.js en ekran; b=$?; wait $a && exit $b
+      - name: Kurulum, kaldırma, magnet, taşınabilir sürüm
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        run: node test/kurulum.js dist/Lu-Downloader-Kurulum-*.exe dist/Lu-Downloader-Tasinabilir-*.exe ekran
+      # Eski sürümü kurar; uygulamanın önce GitHub'daki, sonra buradaki yeni sürüme kendi kendine geçtiğini doğrular
+      - name: Kendi kendine güncelleme
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          npx electron-builder --win nsis --publish never -c.extraMetadata.version=0.0.1 -c.directories.output=dist-eski
+          node test/guncelleme.js dist-eski/Lu-Downloader-Kurulum-*.exe dist "$(node -p "require('./package.json').version")"
       - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: ekran-goruntuleri, path: lu-downloader/ekran, if-no-files-found: ignore }
+        if: ${{ !cancelled() }}
+        with: { name: ekran-goruntuleri, path: lu-downloader/ekran, if-no-files-found: ignore, retention-days: 3 }
+      - id: surum
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          v=$(node -p "require('./package.json').version")
+          if gh release view "v$v" >/dev/null 2>&1; then echo "v$v zaten yayında"; echo "yeni=false" >> "$GITHUB_OUTPUT"; else echo "yeni=true" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/upload-artifact@v4
-        with: { name: Lu-Downloader-Windows, path: 'lu-downloader/dist/Lu-*' }
-      - uses: actions/upload-artifact@v4
-        with: { name: surum, path: "lu-downloader/dist/*.exe\nlu-downloader/dist/*.blockmap\nlu-downloader/dist/latest.yml" }
+        if: ${{ steps.surum.outputs.yeni == 'true' }}
+        with: { name: surum, path: "lu-downloader/dist/*.exe\nlu-downloader/dist/*.blockmap\nlu-downloader/dist/latest.yml", retention-days: 1, compression-level: 0 }
   # package.json'daki sürüm henüz yayınlanmadıysa yayınlar; uygulama güncellemeyi buradan alır
   yayin:
     needs: windows
+    if: ${{ needs.windows.outputs.yeni == 'true' }}
     runs-on: ubuntu-latest
     permissions: { contents: write }
     defaults: { run: { working-directory: . } }
