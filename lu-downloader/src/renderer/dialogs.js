@@ -15,7 +15,7 @@ function addDialog({ links = [], headers = {}, name = '', kind } = {}) {
   });
   const el = d.el, ta = $('textarea', el), res = $('.res', el), go = $('.go', el), later = $('.later', el), note = $('footer .sub', el);
   let seq = 0, mode = null, rows = [], timer, forced = kind, info = {}, sending = false;
-  const setGo = (on, t) => { go.disabled = later.disabled = !on; go.textContent = T(t || 'İndir'); };
+  const setGo = (on, t) => { go.disabled = later.disabled = !on; go.textContent = T(t || 'İndir'); go.classList.toggle('red', t !== 'Ayrı indir'); };
 
   const common = (multi) => `<div class="g2">${field('Kategori', `<select name="cat">${catOpts('', true)}</select>`)}${field('Kuyruk', `<select name="queue">${queueOpts('main')}</select>`)}</div>
     ${field('Klasör', `<div class="inl"><input name="dir" placeholder="${T('Otomatik')}" readonly><button type="button" class="btn dir">${T('Seç')}</button></div>`)}
@@ -46,6 +46,16 @@ function addDialog({ links = [], headers = {}, name = '', kind } = {}) {
     $('.info b', res).textContent = name || p.name; const ni = $('[name=name]', res); if (!ni.value) { ni.value = p.name; info.auto = p.name; }
     st.textContent = [p.size >= 0 ? fmtSize(p.size) : T('Boyut bilinmiyor'), T(p.resumable ? 'parçalı indirme' : 'tek bağlantı')].join(' · ');
     const cat = S.meta.categories.find((c) => c.id === p.category); if (cat) $('[name=cat]', res).options[0].textContent = `${T('Otomatik')} (${T(cat.name)})`;
+    const half = p.half && S.items.get(p.half);
+    if (half) {
+      $('.info', res).insertAdjacentHTML('afterend', `<div class="half"><span>${T('Bu dosyanın yarım kalmışı var')} (${fmtPct(pct(half) * 100)})</span><button type="button" class="btn red">${T('Kaldığı yerden sürdür')}</button></div>`); setGo(true, 'Ayrı indir');
+      const b = $('.half .btn', res); if (document.activeElement === go) b.focus();
+      b.onclick = async () => {
+        b.disabled = true;
+        try { if ((await lu.call('checkRenewal', half.id, one.url, headers)).differ) throw Object.assign(new Error(), { code: 'differs' }); await lu.call('renew', half.id, { url: one.url, headers }); d.close(); }
+        catch (e) { toast(errText(e), { bad: true }); b.disabled = false; }
+      };
+    }
     if (/\.zip$/i.test(p.name) && p.resumable) {
       const b = document.createElement('button'); b.className = 'btn'; b.textContent = T('İçeriğe bak'); $('.info', res).append(b);
       b.onclick = async () => { b.disabled = true; const z = await call('zipList', one.url, headers); if (!z) { b.disabled = false; return; } if (my !== seq) return; b.remove(); $('.info', res).insertAdjacentHTML('afterend', `<div class="tbl zip" tabindex="0">${z.files.map((f) => `<div><span title="${esc(f.name)}">${esc(f.name)}</span><span class="sub">${fmtSize(f.size)}</span></div>`).join('')}</div>`); };
@@ -142,6 +152,60 @@ function queueDialog(q) {
   const d = modal({ title: T(q ? 'Kuyruğu düzenle' : 'Yeni kuyruk'), body: `<div class="g2">${field('Ad', `<input name="name" value="${esc(q ? T(q.name) : '')}">`)}${field('Aynı anda (0 = genel ayar)', `<input name="max" type="number" min="0" max="20" value="${q ? q.max : 1}">`)}</div>${sw('on', 'Zamanla', s.on)}<div class="g2">${field('Başlangıç', `<input name="from" type="time" value="${s.from}">`)}${field('Durma', `<input name="to" type="time" value="${s.to}">`)}</div><div class="f"><span>${T('Günler')}</span><div class="days">${order.map((n) => `<label><input type="checkbox" value="${n}" ${s.days.includes(n) ? 'checked' : ''}><span>${day(n)}</span></label>`).join('')}</div></div>`, foot: `${q && q.id !== 'main' ? `<button class="btn del" style="margin-right:auto">${T('Kuyruğu sil')}</button>` : ''}<button class="btn" data-close>${T('İptal')}</button><button class="btn red go">${T('Kaydet')}</button>` });
   $('.go', d.el).onclick = async () => { const id = await call('setQueue', { id: q && q.id, active: q ? q.active : true, name: q && val(d.el, 'name') === T(q.name) ? q.name : val(d.el, 'name'), max: val(d.el, 'max'), schedule: { on: $('[data-k=on]', d.el).checked, from: val(d.el, 'from'), to: val(d.el, 'to'), days: $$('.days input:checked', d.el).map((x) => Number(x.value)) } }); if (id) d.close(); };
   const del = $('.del', d.el); if (del) del.onclick = () => { call('removeQueue', q.id); if (S.view === 'q:' + q.id) setView('all'); d.close(); };
+}
+
+let renewOpen = null;
+/** Bağlantısı ölen indirmeye yenisini verir; dosya aynıysa kaldığı yerden sürer. Açıkken kopyalanan ya da tarayıcıdan gönderilen bağlantıyı kendisi alır. */
+function renewDialog(it) {
+  if (renewOpen || !it) return;
+  const got = it.downloaded > 0 ? [it.size > 0 && `${fmtPct(pct(it) * 100)} ${T('indi')}`, it.size > 0 ? `${fmtSize(it.downloaded)} / ${fmtSize(it.size)}` : fmtSize(it.downloaded)].filter(Boolean).join(' · ') : errText(it.error);
+  const d = modal({
+    title: T('Yeni bağlantıyla sürdür'),
+    body: `<div class="info"><div><b>${esc(it.name)}</b><span class="sub">${esc(got)}</span></div></div>${field('Yeni bağlantı', '<textarea name="url" rows="3" spellcheck="false"></textarea>', it.kind === 'media' ? 'Videoyu tarayıcıda yeniden açıp üstündeki indirme düğmesine bas ya da yeni bağlantısını kopyala. Bu pencere kendiliğinden alır.' : 'Dosyayı tarayıcıda yeniden indir ya da yeni bağlantısını kopyala. Bu pencere kendiliğinden alır.')}<p class="note" role="status"></p>`,
+    foot: `${it.referer ? `<button class="btn page" style="margin-right:auto">${T('İndirme sayfasını aç')}</button>` : ''}<button class="btn sep" hidden>${T('Ayrı indir')}</button><button class="btn fresh" hidden>${T('Baştan indir')}</button><button class="btn red go" disabled>${T('Kaldığı yerden sürdür')}</button>`,
+    onClose: () => { renewOpen = null; seq++; clearTimeout(timer); lu.call('renewing', null).catch(() => {}); },
+  });
+  const el = d.el, box = $('[name=url]', el), note = $('.note', el), go = $('.go', el), fresh = $('.fresh', el), sep = $('.sep', el);
+  let seq = 0, timer, headers = {}, same = false, sent = null, busy = false;
+  const say = (t, cls = '') => { note.textContent = t; note.className = 'note ' + cls; };
+  /** Kutudaki bağlantı aynı dosyaya mı gidiyor? Sonucu yazar, düğmeleri ona göre açar. */
+  async function check() {
+    clearTimeout(timer); const my = ++seq, url = box.value.trim(); same = false; go.hidden = false; go.disabled = fresh.hidden = sep.hidden = true;
+    if (!url) { say(''); return false; }
+    say(T('Bağlantı denetleniyor') + '…');
+    let r; try { r = await lu.call('checkRenewal', it.id, url, headers); } catch (e) { if (my === seq) { say(errText(e), 'bad'); go.disabled = e.code === 'url'; } return false; }
+    if (my !== seq) return false;
+    if (r.differ) {
+      say(r.differ === 'size' && r.size >= 0 ? `${T('Bu başka bir dosya')}: ${fmtSize(r.size)}, ${T('yarım kalan ise')} ${fmtSize(it.size)}` : T('Bu başka bir dosya: içeriği yarım kalanla uyuşmuyor'), 'bad');
+      go.hidden = true; fresh.hidden = false; sep.hidden = !sent; return false;
+    }
+    say(T(it.kind !== 'http' ? 'Dosya, indirme başlarken karşılaştırılır. Başka çıkarsa inen kısım korunur' : r.flat ? 'Aynı dosya. Sunucu ortadan başlatamıyor, inen kısım yeniden gelecek' : 'Aynı dosya, kaldığı yerden sürecek'), 'ok');
+    go.disabled = false; same = true; return true;
+  }
+  async function run(again) {
+    if (busy) return; busy = true;
+    try { await lu.call('renew', it.id, { url: box.value.trim(), headers, fresh: again }); d.close(); if (sent) toast(`${it.name}: ${T('Kaldığı yerden sürüyor')}`); } catch (e) { toast(errText(e), { bad: true }); } finally { busy = false; }
+  }
+  go.onclick = async () => { if (same || await check()) run(false); };
+  fresh.onclick = () => run(true); sep.onclick = () => { const x = sent; d.close(); addDialog(x); };
+  if (it.referer) $('.page', el).onclick = () => call('openPage', it.id);
+  box.oninput = () => { seq++; same = false; sent = null; headers = {}; go.disabled = true; clearTimeout(timer); timer = setTimeout(check, 350); };
+  renewOpen = {
+    /** Kopyalanan bağlantı kutuya yazılır. Tarayıcıdan gönderilen (sent), dosya aynıysa hemen sürdürülür. Bu indirmeye uymayan tür geri çevrilir. */
+    take(x, bySite) {
+      if (x.links.length !== 1 || (bySite && (it.kind === 'media') !== (x.kind === 'media'))) return false;
+      box.value = x.links[0]; headers = x.headers || {}; sent = bySite ? x : null;
+      check().then((ok) => { if (ok && bySite) run(false); });
+      return true;
+    },
+  };
+  // Panoda işe yarar bir bağlantı zaten varsa kutuya kendisi yazılır; ilgisizse sessizce geçilir.
+  (async () => {
+    const l = (await lu.call('clipboard').catch(() => [])).filter((x) => x.url !== it.url); await lu.call('renewing', it.id).catch(() => {});
+    if (it.kind !== 'http' || l.length !== 1 || !/^https?:/i.test(l[0].url)) return;
+    const r = await lu.call('checkRenewal', it.id, l[0].url, {}).catch(() => null);
+    if (r && !r.differ && !box.value && renewOpen && el.isConnected) { box.value = l[0].url; check(); }
+  })();
 }
 
 function propsDialog(it) {

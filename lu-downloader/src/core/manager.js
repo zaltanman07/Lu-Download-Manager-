@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { HttpTask, normalize } = require('./http-task');
+const { HttpTask, normalize, compare } = require('./http-task');
 const { FtpTask } = require('./ftp-task');
 const { MediaTask, inspect } = require('./media');
 const { TorrentTask, shutdownTorrents, readTorrent, MAX_FILE } = require('./torrent');
@@ -30,6 +30,8 @@ const DEFAULT_SETTINGS = {
   phoneOn: false, phonePort: 17846,
 };
 const hostKey = (u) => { try { return new URL(u).host; } catch { return ''; } };
+const sameHost = (a, b) => hostKey(a) === hostKey(b) && !(/^https:/i.test(a) && /^http:/i.test(b)); // şifreli bağlantıdan şifresize geçiş de başka site sayılır
+const cleanHeaders = (h) => Object.fromEntries(['Referer', 'Cookie', 'User-Agent', 'Authorization'].map((k) => [k, h && h[k]]).filter(([, v]) => typeof v === 'string' && v && !/[\x00-\x08\x0a-\x1f\x7f]/.test(v)));
 const ACTIVE = new Set(['downloading', 'verifying']);
 const TASKS = { http: HttpTask, ftp: FtpTask, media: MediaTask, torrent: TorrentTask };
 const int = (v, lo, hi, d) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
@@ -316,11 +318,7 @@ class Manager extends EventEmitter {
     if (dup && !o.allowDuplicate) {
       if (dup.status !== 'completed' || o.skipDuplicate) { const e = new LuError('duplicate'); e.id = dup.id; throw e; }
     }
-    const headers = {};
-    for (const k of ['Referer', 'Cookie', 'User-Agent', 'Authorization']) {
-      const v = o.headers && o.headers[k];
-      if (typeof v === 'string' && v && !/[\x00-\x08\x0a-\x1f\x7f]/.test(v)) headers[k] = v;
-    }
+    const headers = cleanHeaders(o.headers);
     let name = o.name ? sanitizeName(o.name) : '';
     if (!name && kind === 'http') { try { name = sanitizeName(decodeURIComponent(new URL(url).pathname.split('/').pop()) || new URL(url).hostname); } catch { name = 'indirme'; } }
     if (!name && kind === 'torrent') { const m = /[?&]dn=([^&]+)/.exec(url); try { name = m ? sanitizeName(decodeURIComponent(m[1].replace(/\+/g, ' '))) : ''; } catch {} }
@@ -394,8 +392,14 @@ class Manager extends EventEmitter {
     if (kind !== 'http') return { kind, name: '', size: -1 };
     try {
       const p = await probe(url, this.httpOptions({ headers }));
-      return { kind, name: p.name, size: p.size, resumable: p.resumable, type: p.type, category: categorize(this.categories, { name: p.name, url, type: p.type }) };
+      return { kind, name: p.name, size: p.size, resumable: p.resumable, type: p.type, category: categorize(this.categories, { name: p.name, url, type: p.type }), half: p.resumable ? this.half(url, p) : null };
     } catch (e) { const n = normalize(e); return { kind, error: n.code, message: n.message }; }
+  }
+  /** Aynı adlı, aynı boyutlu, yarım kalıp duran indirme: bu adres büyük olasılıkla onun yeni bağlantısı. */
+  half(url, { name, size }) {
+    const last = (u) => { try { return new URL(u).pathname.split('/').pop(); } catch { return ''; } }, low = (s) => s.toLocaleLowerCase('tr');
+    for (const i of this.items.values()) if (i.kind === 'http' && i.status !== 'completed' && !this.tasks.has(i.id) && i.downloaded > 0 && i.size === size && i.url !== url && (low(i.name) === low(name) || (i.nameFixed && last(url) && last(i.url) === last(url)))) return i.id;
+    return null;
   }
   inspectMedia(o) { return inspect(this.ctx({}), o); }
   extract(text, html) { return extractLinks(text, html).map((url) => ({ url, kind: kindOf(url) })); }
@@ -547,14 +551,39 @@ class Manager extends EventEmitter {
     if (p.mirrors) it.mirrors = mirrorList(p.mirrors);
     if (p.checksum !== undefined) it.checksum = normalizeSum(p.checksum);
     if (p.url && p.url !== it.url) {
-      // Süresi dolan bağlantıyı yenile: parçalar korunur, boyut tutmazsa motor baştan başlar.
-      const u = exactUrl(String(p.url).trim()), kind = u && kindOf(u);
-      if (!kind || (kind !== it.kind && !(['http', 'media'].includes(it.kind) && /^https?:/i.test(u)))) throw new LuError('url');
-      it.url = u; it.finalUrl = null; it.etag = null; it.lastModified = null;
+      // Süresi dolan bağlantının yenisi: inenler korunur, motor sürdürmeden önce dosyanın aynı olduğunu denetler (renewed).
+      const u = this.newUrl(it, p.url);
+      it.headers = this.headersFor(it, u, p.headers); if (!sameHost(it.url, u)) delete it.jar;
+      if (it.kind === 'media' && rows(p.jar).length) it.jar = rows(p.jar).slice(0, 300);
+      Object.assign(it, { url: u, finalUrl: null, etag: null, lastModified: null, renewed: true });
       if (this.tasks.has(id)) this.restart(id);
     }
     const t = this.tasks.get(id); if (t && t.fill) t.fill();
     this.changed(it); this.pump();
+  }
+  newUrl(it, url) {
+    const u = exactUrl(String(url).trim()), kind = u && kindOf(u);
+    if (!kind || (kind !== it.kind && !(['http', 'media'].includes(it.kind) && /^https?:/i.test(u)))) throw new LuError('url');
+    return u;
+  }
+  /** İndirmenin yeni adresine gidecek başlıklar. Eski sitenin oturumu başka bir siteye gönderilmez. */
+  headersFor(it, url, more) {
+    const { Cookie, Authorization, ...rest } = it.headers;
+    return { ...(sameHost(it.url, url) ? it.headers : rest), ...cleanHeaders(more) };
+  }
+  /** Yeni bağlantıdaki dosya yarım kalanın aynısı mı? Hiçbir şeyi değiştirmez (bkz. compare). Videoda ve FTP'de buna motor bakar. */
+  async checkRenewal(id, url, headers) {
+    const it = this.items.get(id); if (!it) throw new LuError('notfound');
+    const u = this.newUrl(it, url); if (it.kind !== 'http') return { size: -1, differ: '', flat: false };
+    try { return await compare(it, u, this.httpOptions({ headers: this.headersFor(it, u, headers) })); } catch (e) { throw normalize(e); }
+  }
+  /** Bağlantıyı değiştirip kaldığı yerden sürdürür. fresh: dosya başka, inen kısmı bırakıp baştan indir. */
+  async renew(id, { url, headers, jar, fresh }) {
+    const it = this.items.get(id), t = this.tasks.get(id); if (!it || it.status === 'completed') throw new LuError('notfound');
+    this.newUrl(it, url); // geçersizse hiçbir şeye dokunmadan
+    if (fresh && t) { this.pause(id); await t.finished; }
+    this.update(id, { url, headers, jar });
+    if (fresh) await this.redownload(id); else this.resume(id);
   }
   async rename(id, name) {
     const it = this.items.get(id); const n = sanitizeName(name);

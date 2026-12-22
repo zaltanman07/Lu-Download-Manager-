@@ -1,6 +1,6 @@
 'use strict';
 const fs = require('fs');
-const { request, parseHead, httpError, decompress, isPage } = require('./http');
+const { request, readBody, parseHead, httpError, decompress, isPage } = require('./http');
 const { FILE_EXTS, extOf } = require('./categories');
 const { LuError, sleep, sparse, markWeb } = require('./util');
 
@@ -22,6 +22,7 @@ const giveBack = (b) => { const s = spare[SIZES.indexOf(b.length)]; if (s.length
 let active = 0; // süren indirme sayısı
 const TICK = 50; // ms: yavaş hatta blok dolmasa da bir iki turda yazılır; takılan bağlantıya da bu aralıkla bakılır
 const REFUSED = [403, 429, 503, 509];
+const PROOF = 64 * 1024; // yeni bağlantıdaki dosyanın aynı olup olmadığı bu kadar baytla sınanır
 const PAGE_START = /^\s*(<!--|<\?xml|<!doctype|<(html|head|body|script|meta|title|style|div|p|center|h1)\b)/i;
 const TEXT_EXTS = new Set(['txt', 'csv', 'md', 'srt', 'ass', 'rtf']);
 const copy = (segs) => segs.map((g) => ({ ...g }));
@@ -171,6 +172,11 @@ class HttpTask {
       const before = it.downloaded;
       try {
         const o = this.opts({ timeout: 90000 }); // dosyayı o an hazırlayan sunucular geç yanıt verir
+        if (it.renewed) {
+          // Bağlantısı değiştirilmiş: başka bir dosyaysa inen kısım silinmez, üstüne de yazılmaz.
+          if (seg && (await compare(it, it.url, o)).differ) throw new LuError('differs', null, { fatal: true });
+          delete it.renewed;
+        }
         o.headers = { ...o.headers, Range: `bytes=${seg ? seg.p : 0}-${seg ? seg.e : ''}` };
         if (seg && this.validator) o.headers['If-Range'] = this.validator;
         const asked = Date.now(); let { res, url, cookie } = await request(it.url, o);
@@ -653,6 +659,42 @@ class HttpTask {
   }
 }
 
+/** Yarım dosyadan bir örnek okur: en çok inen parçaların sonu. Hep aynı bayttan oluşan yer (boş alan) bir şey kanıtlamaz, sıradakine geçilir. */
+async function sample(it, first) {
+  const got = it.segments.filter((g) => g.p > g.s && (!first || !g.s)).sort((a, b) => b.p - b.s - (a.p - a.s)).slice(0, 8);
+  const fh = got.length && it.partPath ? await fs.promises.open(it.partPath, 'r').catch(() => null) : null; if (!fh) return null;
+  let out = null;
+  try {
+    for (const g of got) {
+      const from = first ? 0 : Math.max(g.s, g.p - PROOF), data = Buffer.alloc(Math.min(PROOF, g.p - from)), { bytesRead } = await fh.read(data, 0, data.length, from);
+      if (bytesRead < data.length) continue;
+      out ||= { from, data }; if (new Set(data).size > 8) return { from, data };
+    }
+  } finally { await fh.close(); }
+  return out;
+}
+/**
+ * Adresteki dosya, yarım kalan dosyanın aynısı mı? Boyutuna ve inmiş bir bölümünün içeriğine bakar.
+ * differ: '' (aynısı), 'size' ya da 'content'. flat: sunucu ortadan başlatamıyor, inen kısmı da yeniden gönderecek.
+ */
+async function compare(it, url, opts) {
+  let s = await sample(it);
+  const { res, url: at } = await request(url, { ...opts, headers: { ...opts.headers, Range: s ? `bytes=${s.from}-${s.from + s.data.length - 1}` : 'bytes=0-0' } });
+  try {
+    if (res.statusCode === 416) return { size: Number((/\/(\d+)/.exec(res.headers['content-range'] || '') || [0, -1])[1]), differ: 'size', flat: false };
+    if (res.statusCode >= 400) throw httpError(res);
+    const head = parseHead(res, at, url), out = { name: head.name, size: head.size, differ: '', flat: !head.partial };
+    if (isPage(head.type) && !isPage(it.type)) throw new LuError('webpage', null, { fatal: true });
+    if (it.size > 0 && head.size !== it.size) return { ...out, differ: 'size' };
+    if (out.flat) s = await sample(it, true);
+    if (!s) return out;
+    if (!out.flat && head.rangeStart !== s.from) return { ...out, differ: 'content' };
+    const body = await readBody(res, { max: s.data.length - 1, cut: true });
+    if (body.length < s.data.length) throw new LuError('incomplete');
+    return { ...out, differ: body.subarray(0, s.data.length).equals(s.data) ? '' : 'content' };
+  } finally { res.destroy(); }
+}
+
 /** Akışın başındaki veriyi tüketmeden okur. */
 function peek(res) {
   return new Promise((resolve, reject) => {
@@ -700,4 +742,4 @@ function normalize(e) {
   return new LuError('network', msg);
 }
 
-module.exports = { HttpTask, normalize, MIN_SPLIT };
+module.exports = { HttpTask, normalize, compare, MIN_SPLIT };

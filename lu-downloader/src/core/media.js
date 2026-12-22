@@ -51,6 +51,7 @@ function explainLine(line) {
   const status = Number((/HTTP Error (\d{3})/i.exec(msg) || [])[1]) || 0;
   // İndirme sürerken gelen hata: 404 eksik parçadır; 403 çoğu kez süresi dolan adrestir ve yeniden başlayınca yenilenir.
   if (/got error: .*giving up after/i.test(msg)) return [404, 410].includes(status) ? fatal('fragment') : new LuError('network', msg);
+  if (msg === 'LUDIFFERS') return fatal('differs');
   if (/\bdrm\b/i.test(msg)) return fatal('drm');
   if (/no space left|not enough space/i.test(msg)) return fatal('space');
   if (/cookie(s)? database|dpapi|decrypt.*cookie|cookie.*decrypt/i.test(msg)) return fatal('cookies');
@@ -139,6 +140,7 @@ function formatArgs(q = 'best', url = '') {
 }
 
 const FRAG = /-Frag(\d+)(\.part)?$/;
+const KEPT = '.eski'; // bağlantısı değişen videoda dosyanın ayrılan son bölümü; yenisi bununla aynı değilse eklenti (parca.py) durdurur
 /** Eklentinin (parca.py) günlüğü: dosyaya eklenen parçaların [sırası, eklenince dosyanın boyu]. Yarım satır sayılmaz. */
 function journal(part) {
   try { return fs.readFileSync(part + '.lu', 'latin1').split('\n').slice(0, -1).map((l) => l.split(' ').map(Number)).filter(([n, s]) => n > 0 && s > 0); } catch { return []; }
@@ -162,20 +164,26 @@ class MediaTask {
     const size = (f) => fs.promises.stat(at(f)).then((s) => s.size, () => 0);
     const rm = async (f) => { delete files[f]; await fs.promises.rm(at(f), { force: true, maxRetries: 5 }); };
     const cut = async (f, n) => { if (n < 1) return rm(f); await fs.promises.truncate(at(f), n); if (files[f]) files[f][1] = Math.min(files[f][1], n); };
-    const ends = new Map();
+    const ends = new Map(), kept = new Set(), waits = (f) => sure && names.includes(f + KEPT); // önceki denemede ayrılıp denetlenememiş
+    const keep = async (f, from, to) => { const b = Buffer.alloc(to - from), h = await fs.promises.open(at(f), 'r'); try { await h.read(b, 0, b.length, from); } finally { await h.close(); } await fs.promises.writeFile(at(f + KEPT), b); kept.add(f + KEPT); };
     for (const base of new Set(names.filter((f) => /\.(ytdl|part\.lu)$/.test(f)).map((f) => f.replace(/\.(ytdl|part\.lu)$/, '')))) {
-      const part = base + '.part', max = await size(part), end = (sure ? journal(at(part)) : [files[part] || []]).filter(([n, s]) => n > 0 && s <= max).pop();
+      const part = base + '.part', max = await size(part), log = (sure ? journal(at(part)) : [files[part] || []]).filter(([n, s]) => n > 0 && s <= max);
+      let end = log.pop(); const before = !end ? 0 : log.length ? log[log.length - 1][1] : end[0] === 1 ? 0 : end[2] > 0 ? end[2] : -1; // son parçadan önce dosyanın boyu
+      if (end && before > 0 && !log.length) log.push([end[0] - 1, before]);
+      if (it.renewed && end && before >= 0 && !waits(part)) { await keep(part, before, end[1]); end = log.pop(); if (files[part] && end && files[part][1] > end[1]) files[part] = end; }
       ends.set(part, end ? end[0] : 0);
       if (!end) { for (const f of [part, part + '.lu', base + '.ytdl']) await rm(f); continue; }
       let state; try { state = JSON.parse(fs.readFileSync(at(base + '.ytdl'), 'utf8')).downloader; } catch {}
-      await cut(part, end[1]); await fs.promises.writeFile(at(part + '.lu'), end.join(' ') + '\n');
+      await cut(part, end[1]); await fs.promises.writeFile(at(part + '.lu'), [...log, end].map(([n, s]) => `${n} ${s}\n`).join(''));
       await fs.promises.writeFile(at(base + '.ytdl'), JSON.stringify({ downloader: { ...state, current_fragment: { index: end[0] } } }));
     }
     for (const f of names) {
       const frag = FRAG.exec(f), n = files[f] ? files[f][1] : 0;
-      if (frag ? !sure || frag[1] <= ends.get(f.slice(0, frag.index)) : !sure && !/\.(part|ytdl|lu)$/.test(f) && n !== await size(f)) await rm(f);
+      if (f.endsWith(KEPT)) { if (!sure && !kept.has(f)) await rm(f); continue; }
+      // Bağlantı değişmişse inmiş tek parçalar da atılır: yanlış bağlantıdan gelmiş olabilirler.
+      if (frag ? !sure || it.renewed || frag[1] <= ends.get(f.slice(0, frag.index)) : !sure && !/\.(part|ytdl|lu)$/.test(f) && n !== await size(f)) await rm(f);
       // Tamamı inmiş ama adı değişmemiş parçada yt-dlp "416" alıp takılıyor; bir bayt eksik bırakınca kalanı isteyip bitiriyor.
-      else if (f.endsWith('.part') && !ends.has(f)) await cut(f, (sure ? await size(f) : n <= await size(f) ? n : 0) - 1);
+      else if (f.endsWith('.part') && !ends.has(f)) { const to = (sure ? await size(f) : n <= await size(f) ? n : 0) - 1; await cut(f, to); if (it.renewed && to > 0) await keep(f, Math.max(0, to - 65536), to); }
     }
     for (const f of Object.keys(files)) if (!names.includes(f)) delete files[f];
     it.mark = { boot: this.ctx.boot, files };
@@ -186,10 +194,10 @@ class MediaTask {
     const { partPath: dir, mark } = this.item; if (!dir || !mark) return [];
     const names = fs.readdirSync(dir), out = [];
     for (const f of names) {
-      if (FRAG.test(f) || /\.(ytdl|lu)$|\.temp\./.test(f)) continue;
+      if (FRAG.test(f) || /\.(ytdl|lu|eski)$|\.temp\./.test(f)) continue;
       const p = path.join(dir, f), parts = names.includes(f + '.lu');
       if (!parts && f.endsWith('.part') && names.includes(f.slice(0, -5) + '.ytdl')) continue; // eklentisiz parçalı dosyanın nereye dek sağlam olduğu bilinemez
-      let end; try { end = parts ? journal(p).pop() : [0, fs.statSync(p).size]; } catch {} // o sırada adı değişmiş olabilir
+      let end; try { const j = parts && journal(p); end = !j ? [0, fs.statSync(p).size] : j.length > 1 ? [...j.pop(), j.pop()[1]] : j.pop(); } catch {} // o sırada adı değişmiş olabilir
       if (end && end[1] && !(mark.files[f] && mark.files[f][1] === end[1])) out.push([f, p, end]);
     }
     return out;
@@ -200,19 +208,21 @@ class MediaTask {
   async run() {
     const it = this.item, ctx = this.ctx, m = it.media || {}, audio = AUDIO.includes(m.quality);
     await ctx.tools.ensure();
-    const work = await ctx.workDir(it);
+    const work = await ctx.workDir(it), part = m.from || m.to;
+    if (it.renewed && !(await fs.promises.readdir(work)).length) { delete it.renewed; delete it.len; }
     await this.repair(work);
     if (this.stopped) throw new LuError('aborted');
     const args = [...(await baseArgs(ctx, it, it.url)), ...formatArgs(m.quality, it.url), '--no-playlist', '--continue', '--newline', '--progress', '--no-simulate', '-N', String(Math.min(16, ctx.connections(it))),
       // Eksik parçayı sessizce atlayıp kesik video bırakma; kullanıcı yine de isterse m.gaps ile atlanır.
       m.gaps ? '--skip-unavailable-fragments' : '--abort-on-unavailable-fragments',
       '--progress-template', 'download:LU|%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes,progress.total_bytes_estimate)s|%(info.format_id)s',
-      '--print', 'before_dl:LUNAME|%(filesize,filesize_approx)s|%(title)s', '--print', 'after_move:LUFILE|%(filepath)s',
+      '--print', 'before_dl:LUNAME|%(filesize,filesize_approx)s|%(duration)s|%(title)s', '--print', 'after_move:LUFILE|%(filepath)s',
       '-P', work, '-o', 'v-%(format_id).60B.%(ext)s'];
     if (m.subs && !audio) args.push('--sub-langs', m.subs, '--embed-subs');
     if (m.chapters) args.push('--embed-chapters');
     if (m.thumbnail) args.push('--embed-thumbnail');
-    if (m.from || m.to) args.push('--download-sections', `*${m.from || '0'}-${m.to || 'inf'}`);
+    if (part) args.push('--download-sections', `*${m.from || '0'}-${m.to || 'inf'}`);
+    if (it.renewed && it.len && !part) { const d = Math.max(2, it.len / 100); args.push('--match-filters', `duration >? ${it.len - d} & duration <? ${it.len + d}`); }
     const rate = Math.min(...ctx.limiters.map((l) => l.rate || Infinity));
     if (Number.isFinite(rate)) args.push('--limit-rate', String(Math.max(1024, Math.floor(rate))));
 
@@ -222,7 +232,7 @@ class MediaTask {
     if (!st) throw new LuError('media', 'dosya bulunamadı', { fatal: true });
     const ext = path.extname(file), stem = (p) => path.basename(p, path.extname(p));
     const own = it.nameFixed ? it.name.replace(new RegExp(`\\${ext}$`, 'i'), '') : title || stem(file);
-    it.name = sanitizeName(tidy(own) + ext); it.size = it.downloaded = st.size; delete it.mark;
+    it.name = sanitizeName(tidy(own) + ext); it.size = it.downloaded = st.size; for (const k of ['mark', 'renewed', 'len']) delete it[k];
     this.outputs = [file, ...(await fs.promises.readdir(work)).filter((f) => /\.(vtt|srt|ass|lrc|ttml)$/i.test(f) && f.startsWith(stem(file))).map((f) => path.join(work, f))];
   }
 
@@ -243,7 +253,7 @@ class MediaTask {
         it.phase = state === 'finished' ? 'merging' : null;
         if (it.phase) this.checkpoint().catch(() => {});
       } else if (l.startsWith('LUNAME|')) {
-        const [, size, ...name] = l.split('|'); expected = Number(size) || 0;
+        const [, size, sec, ...name] = l.split('|'); expected = Number(size) || 0; if (Number(sec) > 0 && !it.renewed) it.len = Number(sec);
         named(name.join('|').trim());
         if (!it.nameFixed && name.join('').trim()) it.name = tidy(name.join('|').trim());
         if (expected) it.size = expected;
@@ -261,6 +271,7 @@ class MediaTask {
         it.phase = null;
         if (this.stopped) reject(new LuError('aborted'));
         else if (code === 0 && file) resolve(file);
+        else if (code === 0 && it.renewed) reject(new LuError('differs', null, { fatal: true })); // süresi başka: --match-filters atlamış
         else reject(explain(err));
       });
     });

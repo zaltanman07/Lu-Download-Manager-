@@ -1,9 +1,9 @@
 'use strict';
 // Arayüzdeki her düğme, menü, pencere ve kısayol gerçek uygulamada denenir.
-// Çalıştır: xvfb-run -a node test/ayrinti.js liste|ayar|pencere|kotu
+// Çalıştır: xvfb-run -a node test/ayrinti.js liste|ayar|pencere|kotu|yenile [ekran görüntüsü klasörü]
 const { _electron } = require('playwright'); const assert = require('assert'); const fs = require('fs'); const os = require('os'); const path = require('path'); const { spawn } = require('child_process');
 const { server, sha, DATA, zipOf } = require('./helpers');
-const part = process.argv[2], port = { liste: 17961, ayar: 17964, pencere: 17967, kotu: 17970 }[part];
+const part = process.argv[2], port = { liste: 17961, ayar: 17964, pencere: 17967, kotu: 17970, yenile: 17973 }[part];
 let bad = 0, good = 0;
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lu-ayrinti-')), data = path.join(root, 'veri'), dl = path.join(root, 'inen');
 const exe = process.env.LU_EXE || require('electron'), base = [...(process.env.LU_EXE ? [] : [path.join(__dirname, '..')]), '--no-sandbox'], env = { ...process.env, LU_DATA: data, LU_DOWNLOADS: dl, LANG: 'tr_TR.UTF-8' };
@@ -143,6 +143,50 @@ const parts = {
     });
     await t(u, 'adres çubuğu ve yeni pencere kapalı, sayfa dışına çıkılamıyor', async () => { const at = w.url(); await w.evaluate(() => { location.href = 'https://a.test/'; open('https://a.test/'); }); await w.waitForTimeout(200); eq(w.url(), at); eq(await u.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((b) => b.webContents.getURL().split('/').pop())), ['index.html']); eq(await w.evaluate(() => [typeof require, typeof process, typeof luBridge.invoke]), ['undefined', 'undefined', 'function']); await assert.rejects(u.call('constructor')); await assert.rejects(u.call('__proto__')); await w.evaluate(() => { const d = document.createElement('div'); d.innerHTML = '<img src="yok.png" onerror="window.sizdi=1">'; document.body.append(d); setTimeout(() => d.remove(), 250); }); await w.waitForTimeout(300); eq(await w.evaluate(() => window.sizdi), undefined); u.errs.length = 0; });
     return u;
+  },
+  // Bağlantısı ölen indirmeye yeni bağlantı verme
+  async yenile(s) {
+    const u = await open(), { w, wait, named, row, call } = u, baska = await server({ data: require('crypto').randomBytes(DATA.length) }), kisa = await server({ data: DATA.subarray(0, 4e6) }), pic = async (n) => { if (process.argv[3]) { fs.mkdirSync(process.argv[3], { recursive: true }); await w.screenshot({ path: path.join(process.argv[3], n + '.png') }); } };
+    await u.app.evaluate(({ shell }) => { shell.openExternal = async (x) => { globalThis.log.push(['web', x]); }; });
+    const { token } = JSON.parse(fs.readFileSync(path.join(data, 'bridge.json'))), ask = (p, b) => fetch(`http://127.0.0.1:${port}${p}`, { method: 'POST', headers: { 'x-lu-token': token }, body: JSON.stringify(b) }).then((r) => r.json());
+    s.route = (q, r) => { if (!s.olu || !q.url.includes('eski')) return false; r.writeHead(403); r.end(); return true; };
+    /** Yarıda bağlantısı ölen indirme hazırlar. */
+    const yarim = async (n) => { s.olu = false; s.delay = 100; s.chunk = 16384; await call('add', { url: `${s.url}/${n}?eski`, connections: 8, headers: { Referer: 'https://site.test/indir' } }); await wait(async () => (await named(n))?.downloaded > 2e6); s.olu = true; const { id } = await named(n); await call('pause', [id]); await wait(async () => (await named(n)).status === 'paused'); await call('resume', [id]); s.delay = 0; return wait(async () => { const i = await named(n); return i.status === 'error' && i; }); };
+    const ac = async (n) => { await row(n).locator('[data-r=renew]').click(); await w.waitForSelector('.modal [name=url]'); }, not = (x) => w.waitForSelector(`.note:has-text("${x}")`), kopya = (x) => u.app.evaluate(({ clipboard }, y) => clipboard.writeText(y), x);
+    const bitti = async (n, d = DATA) => { const i = await wait(async () => { const x = await named(n); return x.status === 'completed' && x; }).catch(async () => { throw new Error('bitmedi: ' + JSON.stringify((await named(n)).error)); }); assert.equal(sha(fs.readFileSync(i.path)), sha(d)); };
+    await kopya('ilgisiz metin');
+    await t(u, 'satırda düğme, pencerede hatalı bağlantılar, doğrusu yapıştırılınca kaldığı yerden sürüyor', async () => {
+      const once = (await yarim('film.zip')).downloaded; await pic('1-satir'); eq(await row('film.zip').locator('[data-r]').evaluateAll((l) => l.map((b) => [b.dataset.r, getComputedStyle(b.parentElement).opacity])), [['renew', '1'], ['resume', '1'], ['remove', '1']]);
+      await ac('film.zip'); assert.match(await w.innerText('.modal .info'), /film\.zip[\s\S]*%\d+ indi · /); assert.ok(await w.isDisabled('.modal .go')); await pic('2-bos');
+      await w.fill('[name=url]', 'olmaz'); await not('Geçersiz bağlantı'); assert.ok(await w.isDisabled('.modal .go')); await w.fill('[name=url]', kisa.url + '/film.zip'); await not('Bu başka bir dosya: 3'); assert.ok(await w.isHidden('.modal .go') && await w.isVisible('.modal .fresh') && await w.isHidden('.modal .sep')); await pic('3-baska');
+      await w.fill('[name=url]', baska.url + '/film.zip'); await not('içeriği yarım kalanla uyuşmuyor'); await w.fill('[name=url]', s.url + '/film.zip?eski2'); await not('Site erişimi reddetti'); eq((await named('film.zip')).downloaded, once);
+      s.ranges.length = 0; await w.fill('[name=url]', s.url + '/film.zip?yeni'); await not('kaldığı yerden sürecek'); await pic('4-ayni'); await w.focus('[name=url]'); await u.key('Control+Enter'); await wait(async () => !(await u.modal())); await bitti('film.zip'); assert.ok(!s.ranges.some((x) => /^bytes=0-(\d{6,})?$/.test(x)), s.ranges.slice(0, 5).join());
+    });
+    await t(u, 'pencere açıkken kopyalanan bağlantı kendiliğinden geliyor, indirme sayfası açılıyor', async () => {
+      await yarim('kopya.zip'); await ac('kopya.zip'); await u.log(); await w.click('.modal .page'); eq(await u.log(), [['web', 'https://site.test/indir']]); await w.waitForTimeout(400);
+      await kopya(s.url + '/kopya.zip?kopyadan'); await not('kaldığı yerden sürecek'); eq(await w.inputValue('[name=url]'), s.url + '/kopya.zip?kopyadan'); eq((await named('kopya.zip')).status, 'error'); await w.click('.modal .go'); await bitti('kopya.zip');
+    });
+    await t(u, 'panoda zaten duran doğru bağlantı kutuda hazır geliyor, ilgisizi gelmiyor', async () => {
+      await yarim('pano.zip'); await kopya(baska.url + '/pano.zip'); await ac('pano.zip'); await w.waitForTimeout(500); eq([await w.inputValue('[name=url]'), await w.innerText('.note')], ['', '']); await u.esc();
+      await kopya(s.url + '/pano.zip?hazir'); await ac('pano.zip'); await not('kaldığı yerden sürecek'); await u.esc(); eq((await named('pano.zip')).status, 'error');
+    });
+    await t(u, 'tarayıcıdan gelen aynı dosya kendiliğinden sürüyor', async () => {
+      await kopya('ilgisiz'); await ac('pano.zip'); await w.waitForTimeout(300); await ask('/add', { url: s.url + '/pano.zip?tarayici', file: true, name: 'pano.zip', cookie: 'oturum=yeni' }); await u.toast('Kaldığı yerden sürüyor'); await wait(async () => !(await u.modal())); await bitti('pano.zip'); assert.ok(s.headers.some((h) => h.cookie === 'oturum=yeni')); eq((await u.items()).filter((i) => i.name.startsWith('pano')).length, 1);
+    });
+    await t(u, 'tarayıcıdan gelen başka dosya: ayrı indirilebiliyor', async () => {
+      await yarim('ayri.zip'); await ac('ayri.zip'); await w.waitForTimeout(300); await ask('/add', { url: kisa.url + '/bambaska.zip', file: true, name: 'bambaska.zip' }); await not('Bu başka bir dosya'); await pic('5-ayri'); await w.click('.modal .sep'); await w.waitForSelector('.modal.add .st:has-text("MB")'); eq(await w.inputValue('[name=name]'), 'bambaska.zip'); await u.esc(); eq((await named('ayri.zip')).status, 'error');
+    });
+    await t(u, 'başka dosya için baştan indirme', async () => { await ac('ayri.zip'); await w.fill('[name=url]', kisa.url + '/ayri.zip'); await not('Bu başka bir dosya'); await w.click('.modal .fresh'); await wait(async () => (await named('ayri.zip')).status === 'completed'); await bitti('ayri.zip', DATA.subarray(0, 4e6)); });
+    await t(u, 'ekleme penceresi yarım kalanı buluyor', async () => {
+      await yarim('yarim.zip'); await w.click('.bar [data-a=add]'); await w.fill('[name=links]', s.url + '/yarim.zip?ekle'); await w.waitForSelector('.half'); assert.match(await w.innerText('.half'), /yarım kalmışı var \(%\d+\)/); eq(await w.innerText('.modal .go'), 'Ayrı indir'); await pic('6-ekle'); await w.fill('[name=links]', s.url + '/baska-ad.zip'); await wait(async () => !(await w.locator('.half').count())); await w.waitForSelector('.st:has-text("MB")'); eq([await w.innerText('.modal .go'), await w.locator('.modal .go.red').count()], ['İndir', 1]);
+      await w.fill('[name=links]', s.url + '/yarim.zip?ekle'); await w.click('.half .btn'); await wait(async () => !(await u.modal())); await bitti('yarim.zip'); eq((await u.items()).filter((i) => i.name.startsWith('yarim')).length, 1);
+    });
+    await t(u, 'onay sorulmasa da tarayıcıdan gelen yarım dosya için soruluyor', async () => { await call('setSettings', { confirmAdd: false }); await yarim('sor.zip'); await ask('/add', { url: s.url + '/sor.zip?tarayici', file: true, name: 'sor.zip' }); await w.click('.half .btn'); await bitti('sor.zip'); await call('setSettings', { confirmAdd: true }); });
+    await t(u, 'menüde yalnızca uygun indirmede açık; inerken de değiştirilebiliyor', async () => {
+      await row('sor.zip').click({ button: 'right' }); assert.ok(await w.locator('.menu button:has-text("Yeni bağlantıyla sürdür")').isDisabled()); await u.esc(); s.olu = false; s.delay = 100; await call('add', { url: s.url + '/inerken.zip?eski', connections: 8 }); await wait(async () => (await named('inerken'))?.downloaded > 2e6); await row('inerken.zip').click({ button: 'right' }); await u.menu('Yeni bağlantıyla sürdür…'); await w.waitForSelector('.modal [name=url]');
+      await w.fill('[name=url]', s.url + '/inerken.zip?yeni'); await not('kaldığı yerden sürecek'); s.delay = 0; await w.click('.modal .go'); await bitti('inerken.zip'); assert.match((await named('inerken')).url, /yeni$/);
+    });
+    baska.close(); kisa.close(); return u;
   },
 };
 (async () => {

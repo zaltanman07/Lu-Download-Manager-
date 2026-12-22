@@ -37,8 +37,8 @@ t('T6 bozuk .torrent ve aynı torrent iki kez', async (c) => { const m = mgr(c),
 t('T7 on torrent art arda: dinleyici birikmiyor', async (c) => { const m = mgr(c, { maxConcurrent: 12 }); const w = []; process.on('warning', (x) => w.push(x.message)); const L = []; for (let i = 0; i < 12; i++) { const tor = yap('t' + i, [{ d: B(90000) }]), s = await es(c, tor); L.push(await m.addTorrentFile(yaz(tor, c))); await bagla(m, tor.hash, s.addr); } for (const id of L) { const it = await settle(m, id); assert.equal(it.status, 'completed', JSON.stringify(it.error)); } await until(() => !m.tasks.size); assert.equal(m.torrentClient.listenerCount('error'), 1); assert.equal(m.torrentClient.torrents.length, 0); assert.deepEqual(w.filter((x) => /Client|error listeners/i.test(x)), []); });
 // Şifreli FTP: pip install pyftpdlib pyOpenSSL
 const PY = ['python3', 'python'].find((p) => spawnSync(p, ['-c', 'import pyftpdlib, OpenSSL']).status === 0), ftp = need(PY, 'pyftpdlib kurulu değil');
-async function ftps(clean, implicit) {
-  const d = tmp('ftps-'), k = tmp('ftpk-'); fs.writeFileSync(path.join(d, 'a b.iso'), DATA); const c = cert(k); fs.writeFileSync(path.join(k, 'ikisi'), Buffer.concat([c.key, c.cert]));
+async function ftps(clean, implicit, ek = {}) {
+  const d = tmp('ftps-'), k = tmp('ftpk-'); fs.writeFileSync(path.join(d, 'a b.iso'), DATA); for (const [n, b] of Object.entries(ek)) fs.writeFileSync(path.join(d, n), b); const c = cert(k); fs.writeFileSync(path.join(k, 'ikisi'), Buffer.concat([c.key, c.cert]));
   const p = await new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const n = s.address().port; s.close(() => r(n)); }); });
   const x = spawn(PY, [path.join(__dirname, 'ftps.py'), d, p, implicit ? '1' : '0', path.join(k, 'ikisi')], { stdio: 'ignore' }); clean(() => { x.kill(); for (const q of [d, k]) fs.rmSync(q, { recursive: true, force: true, maxRetries: 5 }); });
   const end = Date.now() + 20000; while (!(await new Promise((r) => { const s = net.connect(p, '127.0.0.1', () => { s.destroy(); r(true); }); s.on('error', () => r(false)); }))) { if (Date.now() > end) throw new Error('FTP sunucusu açılmadı'); await new Promise((r) => setTimeout(r, 200)); } return { p, ca: path.join(k, 'c') };
@@ -49,5 +49,12 @@ ftp('F3 ftps:// baştan şifreli: tanınmayan sertifika reddedilir, tanınınca 
   const { p, ca } = await ftps(c, true), url = `ftps://ali:pw@127.0.0.1:${p}/a%20b.iso`, m = mgr(c), it = await settle(m, m.add({ url })); assert.equal(it.error && it.error.code, 'tls', JSON.stringify(it.error));
   const code = `const h=require(${JSON.stringify(require.resolve('../helpers'))}),m=h.manager();h.settle(m,m.add({url:${JSON.stringify(url)}})).then(async(i)=>{console.log(i.status,i.path&&h.sha(require('fs').readFileSync(i.path)));await m.close();require('fs').rmSync(m.root,{recursive:true,force:true,maxRetries:5});process.exit()})`;
   const out = await new Promise((r) => execFile(process.execPath, ['-e', code], { env: { ...process.env, NODE_EXTRA_CA_CERTS: ca } }, (_e, o) => r(o.trim()))); assert.equal(out, 'completed ' + sha(DATA));
+});
+ftp('F4 bağlantısı değişen FTP indirmesi: aynı dosya sürüyor, başka dosyaysa inen kısım kalıyor', async (c) => {
+  const { p } = await ftps(c, false, { 'tasindi.iso': DATA, 'kisa.iso': DATA.subarray(0, 5e6), 'baska.iso': crypto.randomBytes(DATA.length) }), at = (n) => `ftp://ali:pw@127.0.0.1:${p}/${n}`, m = mgr(c, { limitOn: true, limitKB: 5000 }), id = m.add({ url: at('a%20b.iso') }), it = m.items.get(id);
+  await until(() => it.downloaded > 2e6 || it.status === 'error'); m.pause(id); await until(() => !m.tasks.size); m.setSettings({ limitOn: false }); const once = it.downloaded; assert.ok(once > 2e6, JSON.stringify(it.error));
+  for (const n of ['kisa.iso', 'baska.iso']) { await m.renew(id, { url: at(n) }); await until(() => it.status === 'error'); assert.equal(it.error.code, 'differs', n); assert.ok(it.downloaded === once && fs.statSync(it.partPath).size >= once, n); }
+  let yeni = 0; const say = m.ctx.bind(m); m.ctx = (i) => { const x = say(i), b = x.onBytes; return { ...x, onBytes: (j, k) => { yeni += k; b(j, k); } }; };
+  await m.renew(id, { url: at('tasindi.iso') }); await settle(m, id); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(sha(fs.readFileSync(it.path)), sha(DATA)); assert.equal(yeni, DATA.length - once); assert.equal(it.renewed, undefined);
 });
 go(1);

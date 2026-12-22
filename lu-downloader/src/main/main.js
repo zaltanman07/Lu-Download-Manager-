@@ -30,6 +30,7 @@ const report = (e) => {
 process.on('uncaughtException', report); process.on('unhandledRejection', report);
 
 let win, mini, tray, m, bridge, phone, updater, secret = {}, blocker = null, quitting = false;
+let renewing = null; // yeni bağlantı bekleyen penceredeki indirme
 let whenDone = 'none', countdown = null, lastClip = '', ownClip = '', clipSkip = 0, pendingUi = [], uiReady = false, wanted = false;
 const RENDERER = path.join(__dirname, '../renderer');
 const dirty = new Set(), removed = new Set();
@@ -142,15 +143,16 @@ const clipText = () => clipboard.readText().catch(() => '');
 async function readClip() { lastClip = await clipText(); return extractLinks(lastClip, await clipHtml()); }
 async function fromClipboard() { ui('add', { links: await readClip() }); }
 async function watchClipboard() {
-  if (!m.settings.clipboardWatch) return;
+  if (!m.settings.clipboardWatch && !renewing) return;
   if (lastClip.length > 2e6 && ++clipSkip % 15) return; // panoda çok büyük metin varken saniyede bir okuma
   const text = await clipText();
   if (text === lastClip) return;
   lastClip = text;
   if (!text || text === ownClip || text.length > 2e6) return;
   const known = new Set(m.categories.flatMap((c) => c.exts));
-  const links = (await readClip()).filter((u) => { const k = kindOf(u); return k !== 'http' || known.has(extOf(new URL(u).pathname)); });
+  const links = (await readClip()).filter((u) => { const k = kindOf(u); return renewing || k !== 'http' || known.has(extOf(new URL(u).pathname)); });
   if (!links.length) return;
+  if (renewing) return send('clip', { links }); // yeni bağlantı penceresi bekliyor
   if (win && win.isVisible() && win.isFocused()) return send('clip', { links });
   if (m.settings.notifications) notify(L('Panoda bağlantı var', 'Links on clipboard'), links.length === 1 ? links[0] : L(`${links.length} bağlantı indirilmeye hazır`, `${links.length} links ready to download`), () => ui('add', { links }));
 }
@@ -264,21 +266,23 @@ async function fromBrowser(url, b) {
   const t = tickets.get(b.url), headers = headersOf(b);
   if (url === '/inspect') return inspectFor(b);
   if (url === '/pick') {
-    const name = stream(b.url) ? t.title : String(b.title || '');
+    const name = stream(b.url) ? t.title : String(b.title || ''), waiting = renewing && m.items.get(renewing);
+    if (waiting && waiting.kind === 'media') { ui('add', { links: [b.url], kind, headers, name }); return { ok: true }; }
     try { m.add(withTicket({ url: b.url, kind, name, keepName: stream(b.url) && !!name, headers, media: { quality: String(b.quality || 'best') } })); }
     catch (e) { if (e.code !== 'duplicate') throw e; return { ok: true, duplicate: true }; }
     return { ok: true };
   }
-  let auto = '';
+  let auto = '', half = null;
   if (b.file) {
     const p = await Promise.race([m.probe(b.url, withTicket({ url: b.url, headers }).headers, 'http'), new Promise((r) => setTimeout(() => r({ error: 'timeout' }), 9000).unref())]);
     const why = p.error || (/html/i.test(p.type || '') && !/html/i.test(b.mime || '') ? 'webpage' : b.size > 0 && p.size >= 0 && p.size < b.size / 10 ? 'changed' : '');
     if (why) return { ok: true, refused: why };
     if (/^(download|indir|unknown)(\.\w+)?$/i.test(b.name || '')) auto = p.name || ''; // tarayıcı adı çözememiş
+    half = p.half; // yarım kalmışı varsa kullanıcı seçsin
   }
   const name = String(auto || b.name || (kind === 'http' && titled(b.url, t.title)) || '');
   const ask = () => ui('add', { links: [b.url], kind: page || b.file ? kind : undefined, headers, name });
-  if (s.confirmAdd || kind === 'media') ask();
+  if (s.confirmAdd || kind === 'media' || renewing || half) ask();
   else { try { m.add(withTicket({ url: b.url, kind, headers, name, keepName: !!name })); } catch (e) { if (e.code !== 'duplicate') throw e; ask(); } }
   return { ok: true };
 }
@@ -302,7 +306,7 @@ const item = (id) => { const it = m.items.get(id); if (!it) throw Object.assign(
 const each = (ids, f) => { for (const id of [].concat(ids)) f(id); };
 const api = {
   meta: () => meta(),
-  snapshot: () => { uiReady = true; const q = pendingUi; pendingUi = []; setTimeout(() => q.forEach(([a, b]) => send(a, b)), 50); dirty.clear(); return { items: [...m.items.values()].map(view), meta: meta(), history: m.history }; },
+  snapshot: () => { uiReady = true; renewing = null; const q = pendingUi; pendingUi = []; setTimeout(() => q.forEach(([a, b]) => send(a, b)), 50); dirty.clear(); return { items: [...m.items.values()].map(view), meta: meta(), history: m.history }; },
   add: (o) => m.add(withTicket(o)), addMany: (l, c) => m.addMany(l.map((x) => withTicket({ ...c, ...x })), c), probe: (u, h, k) => m.probe(u, withTicket({ url: u, headers: h }).headers, k), inspect: (o) => inspectVideo(o),
   parse: (t) => {
     const all = String(t).split(/\r?\n/).map((x) => x.trim()).filter(Boolean), own = [...new Set(all)].filter((x) => tickets.has(x)); // tarayıcıdan gelen adres olduğu gibi kullanılır
@@ -315,6 +319,8 @@ const api = {
   pauseAll: () => m.pauseAll(), resumeAll: () => m.resumeAll(), redownload: (ids) => each(ids, (i) => m.redownload(i)),
   remove: (ids, files) => m.remove(ids, files), clearCompleted: () => m.clearCompleted(), move: (ids, d) => m.move(ids, d),
   update: (ids, p) => each(ids, (i) => m.update(i, p)), rename: (id, n) => m.rename(id, n),
+  checkRenewal: (id, url, headers) => m.checkRenewal(id, url, withTicket({ url, headers }).headers), renew: (id, o) => m.renew(id, withTicket(o)), renewing: (id) => { renewing = id || null; },
+  openPage: (id) => { const u = item(id).headers.Referer || ''; if (!/^https?:\/\//i.test(u)) throw Object.assign(new Error(), { code: 'url' }); return shell.openExternal(u); },
   setSettings: async (p) => {
     const port = m.settings.bridgePort; const s = m.setSettings(p);
     if ('startWithSystem' in p) atLogin(true);

@@ -37,7 +37,7 @@ jobs:
         run: k=0; for p in arayuz eklenti; do echo "== $p"; node test/e2e.js $p ekran || k=1; done; exit $k
       - name: Arayüz ayrıntıları
         if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
-        run: k=0; for p in liste ayar pencere kotu; do echo "== $p"; node test/ayrinti.js $p || k=1; done; exit $k
+        run: k=0; for p in liste ayar pencere kotu yenile; do echo "== $p"; node test/ayrinti.js $p || k=1; done; exit $k
       - name: Tarayıcı eklentisi
         if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
         run: k=0; for p in yakala video menu; do echo "== $p"; node test/eklenti.js $p ekran || k=1; done; exit $k

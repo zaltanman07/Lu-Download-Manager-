@@ -8,6 +8,9 @@ const test = (v) => VIEWS[v] || (v.startsWith('c:') ? (i) => i.category === v.sl
 const pct = (i) => (i.status === 'completed' ? 1 : i.size > 0 ? Math.min(1, i.downloaded / i.size) : 0);
 const eta = (i) => (i.status === 'downloading' && i.speed > 0 && i.size > 0 ? (i.size - i.downloaded) / i.speed : NaN);
 
+/** Bağlantısı ölmüş olabilir mi? O zaman satırda yeni bağlantı düğmesi de çıkar. */
+const dead = (i) => i.status === 'error' && i.kind !== 'torrent' && ((i.error.code === 'http' && [401, 403, 404, 410].includes(i.error.status)) || ['webpage', 'differs', 'dns'].includes(i.error.code));
+
 function statusText(i) {
   if (i.status === 'error') return errText(i.error);
   if (i.phase === 'extracting') return T('Arşiv açılıyor');
@@ -83,7 +86,7 @@ function paintRow(r, i) {
   set(c[2], 'textContent', done || !i.downloaded ? (i.size >= 0 ? fmtSize(i.size) : '—') : i.size > 0 ? `${fmtPct(pct(i) * 100)} / ${fmtSize(i.size)}` : fmtSize(i.downloaded));
   set(c[3], 'textContent', run && !i.phase ? fmtSpeed(i.speed) : done || retry || i.status === 'error' ? '' : statusText(i)); set(c[4], 'textContent', run ? fmtTime(eta(i)) : '');
   const b = (a, ic, t) => `<button class="ib" tabindex="-1" data-r="${a}" title="${T(t)}" aria-label="${T(t)}">${icon(ic, 16)}</button>`;
-  set(c[5], 'innerHTML', (done ? b('reveal', 'folder', 'Klasörde göster') : ['downloading', 'queued'].includes(i.status) ? b('pause', 'pause', 'Duraklat') : i.status === 'error' ? b('resume', 'retry', 'Sürdür') : i.status === 'paused' ? b('resume', 'play', 'Sürdür') : '') + b('remove', 'x', 'Sil'));
+  set(c[5], 'innerHTML', (done ? b('reveal', 'folder', 'Klasörde göster') : ['downloading', 'queued'].includes(i.status) ? b('pause', 'pause', 'Duraklat') : i.status === 'error' ? (dead(i) ? b('renew', 'link', 'Yeni bağlantıyla sürdür') : '') + b('resume', 'retry', 'Sürdür') : i.status === 'paused' ? b('resume', 'play', 'Sürdür') : '') + b('remove', 'x', 'Sil'));
 }
 /** Dosyanın gerçekten inmiş aralıklarını çizer. */
 function paintSegs(cv, i, h) {
@@ -123,12 +126,12 @@ const ACT = {
   done: (e) => { const r = e.getBoundingClientRect(); menu(r.left, r.top - 4, [['none', 'Bir şey yapma'], ['quit', 'Uygulamayı kapat'], ['sleep', 'Uyku moduna geç'], ['shutdown', 'Bilgisayarı kapat']].map(([k, t]) => ({ t: T(t), on: S.meta.whenDone === k, run: () => call('setWhenDone', k) }))); },
   more: (e) => { const r = e.getBoundingClientRect(); menu(r.right - 216, r.bottom + 4, [{ t: T('Komut ara'), k: 'Ctrl K', run: palette }, { t: T('İndirme klasörünü aç'), run: () => call('openBase') }, { t: T('Telefondan gönder'), run: () => settingsDialog('Telefon') }, null, { t: T('Listeyi içe aktar'), run: importList }, { t: T('Listeyi dışa aktar'), run: () => call('exportList') }, null, { t: T('Tamamlananları temizle'), run: () => call('clearCompleted') }]); },
 };
-function rowAct(a, ids) { if (a === 'remove') removeDialog(ids); else if (a === 'reveal' || a === 'open') call(a, ids[0]); else call(a, ids); }
+function rowAct(a, ids) { if (a === 'remove') removeDialog(ids); else if (a === 'renew') renewDialog(S.items.get(ids[0])); else if (a === 'reveal' || a === 'open') call(a, ids[0]); else call(a, ids); }
 function itemMenu(x, y) {
   const ids = [...S.sel], its = ids.map((i) => S.items.get(i)).filter(Boolean), one = its.length === 1 ? its[0] : null, any = (f) => its.some(f); if (!its.length) return;
   menu(x, y, [
     ...(one && one.status === 'completed' ? [{ t: T('Aç'), k: 'Enter', run: () => call('open', one.id) }] : []), { t: T('Klasörde göster'), off: !one, run: () => call('reveal', one.id) }, null,
-    { t: T('Sürdür'), off: !any((i) => ['paused', 'error'].includes(i.status)), run: () => call('resume', ids) }, { t: T('Hemen başlat'), off: !any((i) => ['paused', 'error', 'queued'].includes(i.status)), run: () => call('start', ids) }, { t: T('Duraklat'), off: !any((i) => ['downloading', 'queued'].includes(i.status)), run: () => call('pause', ids) }, { t: T('Yeniden indir'), off: any((i) => i.status === 'downloading'), run: () => call('redownload', ids) }, null,
+    { t: T('Sürdür'), off: !any((i) => ['paused', 'error'].includes(i.status)), run: () => call('resume', ids) }, { t: T('Yeni bağlantıyla sürdür') + '…', off: !one || one.status === 'completed' || one.kind === 'torrent', run: () => renewDialog(one) }, { t: T('Hemen başlat'), off: !any((i) => ['paused', 'error', 'queued'].includes(i.status)), run: () => call('start', ids) }, { t: T('Duraklat'), off: !any((i) => ['downloading', 'queued'].includes(i.status)), run: () => call('pause', ids) }, { t: T('Yeniden indir'), off: any((i) => i.status === 'downloading'), run: () => call('redownload', ids) }, null,
     { t: T('En üste taşı'), run: () => call('move', ids, S.sort.d > 0 ? 'top' : 'bottom') }, { t: T('Yukarı taşı'), run: () => call('move', ids, S.sort.d > 0 ? 'up' : 'down') }, { t: T('Aşağı taşı'), run: () => call('move', ids, S.sort.d > 0 ? 'down' : 'up') }, { t: T('En alta taşı'), run: () => call('move', ids, S.sort.d > 0 ? 'bottom' : 'top') }, null,
     { t: T('Bağlantıyı kopyala'), k: 'Ctrl C', run: copySel }, { t: T('Özellikler'), k: 'F2', off: !one, run: () => propsDialog(one) }, null, { t: T('Sil'), k: 'Del', danger: true, run: () => removeDialog(ids) },
   ]);
@@ -181,8 +184,8 @@ addEventListener('drop', async (e) => {
 addEventListener('resize', () => { drawRows(); drawDetail(); });
 
 lu.on((t, d) => {
-  if (t === 'add') addDialog(d);
-  else if (t === 'clip') { if (!addOpen) toast(d.links.length === 1 ? T('Bağlantı kopyaladın') : `${d.links.length} ${T('bağlantı kopyaladın')}`, { action: T('İndir'), run: () => addDialog(d), ms: 8000, tag: 'clip' }); }
+  if (t === 'add') { if (!renewOpen || !renewOpen.take(d, true)) addDialog(d); }
+  else if (t === 'clip') { if (renewOpen) renewOpen.take(d); else if (!addOpen) toast(d.links.length === 1 ? T('Bağlantı kopyaladın') : `${d.links.length} ${T('bağlantı kopyaladın')}`, { action: T('İndir'), run: () => addDialog(d), ms: 8000, tag: 'clip' }); }
   else if (t === 'done' && document.hasFocus()) toast(`${d.name}: ${T('Tamamlandı')}`, { action: T('Aç'), run: () => call('open', d.id), tag: 'done' });
   else if (t === 'opening') toast(T('Dosya diske işleniyor, birazdan açılacak'), { tag: 'open' });
   else if (t === 'toast') toast(errText({ code: d.error, message: d.message }), { bad: true });

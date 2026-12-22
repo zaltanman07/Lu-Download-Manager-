@@ -8,6 +8,13 @@ const { normalize } = require('./http-task');
 
 const plain = (s) => { try { return decodeURIComponent(s); } catch { return s; } }; // "100%.zip" gibi kaçışsız yazılmış adlar
 
+/** İnen bölümün son 64 KB'ı. */
+async function tail(file, end) {
+  const b = Buffer.alloc(Math.min(65536, end)), fh = await fs.promises.open(file, 'r');
+  try { await fh.read(b, 0, b.length, end - b.length); } finally { await fh.close(); }
+  return b;
+}
+
 /** FTP / FTPS: tek bağlantı, kaldığı yerden devam eder. */
 class FtpTask {
   constructor(item, ctx) { this.item = item; this.ctx = ctx; this.abort = new AbortController(); this.client = null; this.safe = null; this.tls = false; }
@@ -53,6 +60,7 @@ class FtpTask {
     });
     const size = await c.size(remote).catch(() => -1);
     const fresh = !it.partPath || !it.downloaded || it.size !== size;
+    if (fresh && it.renewed && it.partPath && it.downloaded) throw new LuError('differs', null, { fatal: true }); // yeni bağlantı başka bir dosyayı gösteriyor, inen kısım kalsın
     if (fresh) {
       Object.assign(it, { size, resumable: true, downloaded: 0, segments: [] });
       await this.ctx.onMeta(it, { name: sanitizeName(path.posix.basename(remote)), type: '' });
@@ -60,15 +68,23 @@ class FtpTask {
     const st = fresh ? null : await fs.promises.stat(it.partPath).catch(() => null);
     const start = st ? Math.min(st.size, it.downloaded) : 0;
     it.downloaded = start;
+    // Bağlantısı değiştirilmişse biraz geriden başlanır; gelen, diskte duranla aynı değilse dosya başkadır.
+    const known = it.renewed && start ? await tail(it.partPath, start) : Buffer.alloc(0);
+    if (!known.length) delete it.renewed;
     this.safe = { segments: [], downloaded: start };
-    if (size > 0 && start === size) return;
+    if (size > 0 && start === size && !known.length) return;
     const fh = (this.fh = await fs.promises.open(it.partPath, start ? 'r+' : 'w'));
-    let pos = start;
+    let pos = start, back = known.length;
     try {
       const sink = new Writable({
         highWaterMark: 1 << 20,
         write: (chunk, _e, cb) => {
           (async () => {
+            if (back) {
+              const n = Math.min(back, chunk.length), at = known.length - back;
+              if (!chunk.subarray(0, n).equals(known.subarray(at, at + n))) throw new LuError('differs', null, { fatal: true });
+              back -= n; chunk = chunk.subarray(n); if (!back) delete it.renewed; if (!chunk.length) return;
+            }
             for (const l of this.ctx.limiters) if (l.rate) await l.take(chunk.length, this.abort.signal);
             await fh.write(chunk, 0, chunk.length, pos);
             pos += chunk.length;
@@ -77,7 +93,7 @@ class FtpTask {
           })().then(() => cb(), cb);
         },
       });
-      await c.downloadTo(sink, remote, start);
+      await c.downloadTo(sink, remote, start - known.length);
     } finally {
       this.fh = null;
       if (pos !== size) await fh.datasync().catch(() => {});
