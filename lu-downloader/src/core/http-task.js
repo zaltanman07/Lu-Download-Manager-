@@ -99,12 +99,10 @@ class HttpTask {
   drop(ms) { for (const w of this.workers) if (this.silent(w, ms)) { w.seg = null; w.since = 0; this.refuse(w); w.ac.abort(); } }
 
   /** O ana kadar inenleri diske işler: elektrik kesilse bile "inmiş" sayılan bölüm gerçekten yerinde olur. */
-  async checkpoint() {
-    if (!this.fh || !this.item.segments.length) return;
-    const snap = { segments: copy(this.item.segments), downloaded: this.item.downloaded };
-    await this.fh.datasync();
-    this.safe = snap;
-  }
+  async checkpoint() { const s = this.written(); if (s) { await this.fh.datasync(); this.safe = s; } }
+  /** Bilgisayar kapanırken: beklemeye vakit yok. */
+  checkpointNow() { const s = this.written(); if (s) { fs.fdatasyncSync(this.fh.fd); this.safe = s; } }
+  written() { return this.fh && this.item.segments.length ? { segments: copy(this.item.segments), downloaded: this.item.downloaded } : null; }
 
   reset() {
     const it = this.item;

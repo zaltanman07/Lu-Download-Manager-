@@ -100,6 +100,7 @@ function createWindow() {
     try { writeJsonAtomic(path.join(app.getPath('userData'), 'window.json'), { ...win.getNormalBounds(), maximized: win.isMaximized() }); } catch {}
     if (!quitting && m.settings.closeToTray && tray) { e.preventDefault(); win.hide(); }
   });
+  win.on('session-end', () => m.hurry());
   win.on('closed', () => { win = null; uiReady = false; if (!quitting && !(m.settings.closeToTray && tray)) app.quit(); });
   lockDown(win);
 }

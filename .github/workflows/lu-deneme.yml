@@ -18,22 +18,30 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
       - run: npm ci --omit=dev
-      - uses: actions/checkout@v4
-        with: { ref: 242eea205a9d17a9f192024a9b409b1300d5206d, path: eski }
-      - run: cp -r node_modules ../eski/lu-downloader/ && cp test/hiz.js test/helpers.js ../eski/lu-downloader/test/
-      - run: node test/hiz.js disk
-      - run: npm test 2>&1 | grep -E "^(not ok|# (tests|pass|fail))|error:|expected|actual|at " || true
+      - run: git fetch -q --depth 5 origin claude/gallant-volta-7d16as && git worktree add -f ../eski2 821a3ac && cp -r node_modules ../eski2/lu-downloader/ && cp test/hiz.js test/helpers.js ../eski2/lu-downloader/test/
       - name: Eski ve yeni motor
         run: |
-          for u in https://nodejs.org/dist/v22.12.0/node-v22.12.0-win-x64.zip https://dl.google.com/go/go1.23.4.windows-amd64.zip; do for i in 1 2 3; do for k in ../eski/lu-downloader .; do echo "== $k"; node $k/test/hiz.js ag $u 3; done; done; done
-          for i in 1 2; do for k in ../eski/lu-downloader .; do echo "== $k"; node $k/test/hiz.js ag https://redirector.gvt1.com/edgedl/android/studio/ide-zips/2024.2.1.11/android-studio-2024.2.1.11-windows.zip 1; done; done
+          A=https://redirector.gvt1.com/edgedl/android/studio/ide-zips/2024.2.1.11/android-studio-2024.2.1.11-windows.zip
+          for i in 1 2 3; do for k in ../eski2/lu-downloader .; do echo "== $k"; node $k/test/hiz.js ag $A 1; done; done
+          for n in 16 32 32 16; do echo "== yeni, $n bağlantı"; node test/hiz.js ag $A 1 $n; done
+          for i in 1 2 3; do for k in ../eski2/lu-downloader .; do echo "== $k"; node $k/test/hiz.js ag https://dl.google.com/go/go1.23.4.windows-amd64.zip 3; done; done
       - name: exFAT disk
         run: |
           printf 'create vdisk file=C:\\ex.vhdx maximum=6000 type=expandable\nselect vdisk file=C:\\ex.vhdx\nattach vdisk\ncreate partition primary\nformat fs=exfat quick\nassign letter=X\n' > dp.txt; diskpart //s dp.txt | tail -3
-          node -e "const {sparse}=require('./src/core/util');require('fs').writeFileSync('X:\\\\a.bin','x');sparse.mark('X:\\\\a.bin').then((v)=>console.log('exFAT işaret:',v))"
-          export LU_DIZIN='X:\\'; for i in 1 2; do for k in ../eski/lu-downloader .; do echo "== exFAT $k"; node $k/test/hiz.js ag https://dl.google.com/go/go1.23.4.windows-amd64.zip 2; done; done
-          for k in ../eski/lu-downloader .; do echo "== exFAT $k"; node $k/test/hiz.js ag https://redirector.gvt1.com/edgedl/android/studio/ide-zips/2024.2.1.11/android-studio-2024.2.1.11-windows.zip 1; done
-      - run: node test/hiz.js profil https://dl.google.com/go/go1.23.4.windows-amd64.zip
+          export LU_DIZIN='X:\\'; node test/hiz.js ag https://dl.google.com/go/go1.23.4.windows-amd64.zip 3
+      - run: node test/hiz.js profil https://redirector.gvt1.com/edgedl/android/studio/ide-zips/2024.2.1.11/android-studio-2024.2.1.11-windows.zip
+  motor:
+    if: ${{ contains(github.event.head_commit.message, '[deneme]') }}
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
+      - run: npm ci --omit=dev
+      - run: pip install -q pyftpdlib pyOpenSSL
+      - run: npm test 2>&1 | grep -E "^(not ok|# (tests|pass|fail))|error:|expected|actual|at " || true
+      - run: for x in dosya dayanma sunucu torrent video; do echo "=== $x"; node test/motor/$x.js || true; done
   kurulum:
     if: ${{ contains(github.event.head_commit.message, '[deneme]') && contains(github.event.head_commit.message, '[kurulum]') }}
     runs-on: windows-latest
@@ -48,8 +56,6 @@ jobs:
       - run: npm i --no-save --no-package-lock playwright@1.63.0 && npx playwright install chromium
       - run: npx electron-builder --win --publish never -c.compression=store
       - run: node test/kurulum.js dist/Lu-Downloader-Kurulum-*.exe dist/Lu-Downloader-Tasinabilir-*.exe ekran
-      - if: ${{ !cancelled() }}
-        run: node test/eklenti.js yakala
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: deneme-ekran, path: lu-downloader/ekran, if-no-files-found: ignore, retention-days: 1 }

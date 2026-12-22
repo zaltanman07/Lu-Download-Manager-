@@ -1,0 +1,25 @@
+'use strict';
+// Motor denemelerinin ortak çatısı. Her deneme bağımsızdır; biri düşse de diğerleri sürer. SEC=desen yalnızca uyanları çalıştırır.
+const h = require('../helpers'); const fs = require('fs'); const os = require('os'); const path = require('path'); const { spawnSync } = require('child_process');
+const WIN = process.platform === 'win32', SLOW = WIN || process.env.CI ? 2.5 : 1; // Windows koşucusu iki çekirdekli
+const only = process.env.SEC && new RegExp(process.env.SEC), cases = [], skipped = [];
+const t = (name, fn, ms = 40000) => { if (!only || only.test(name)) cases.push([name, fn, ms * SLOW]); };
+/** Ortam uygun değilse deneme sessizce geçilmez, adıyla yazılır. */
+const need = (ok, why) => (ok ? t : (name) => { if (!only || only.test(name)) skipped.push(`${name} (${why})`); });
+async function go(par = 6) {
+  const q = cases.slice(), bad = [];
+  await Promise.all(Array.from({ length: Math.max(1, Math.ceil(par / (SLOW > 1 ? 2 : 1))) }, async () => { while (q.length) {
+    const [name, fn, ms] = q.shift(), t0 = Date.now(), clean = []; let to;
+    try { await Promise.race([fn((c) => clean.push(c)), new Promise((_, no) => { to = setTimeout(() => no(new Error('zaman aşımı')), ms); })]); console.log(`✓ ${name} (${((Date.now() - t0) / 1000).toFixed(1)} sn)`); }
+    catch (e) { bad.push(name); console.log(`✗ ${name}\n    ${String(e.stack || e).split('\n').slice(0, 5).join('\n    ')}`); }
+    clearTimeout(to); for (const c of clean.reverse()) { try { await c(); } catch {} } // son açılan ilk kapanır
+  } }));
+  for (const s of skipped) console.log('ATLANDI:', s);
+  console.log(`${path.basename(process.argv[1], '.js')}: ${cases.length - bad.length} deneme geçti, ${bad.length} sorun${skipped.length ? `, ${skipped.length} atlandı` : ''}`); process.exit(bad.length ? 1 : 0);
+}
+const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), name));
+const mgr = (clean, s, dir) => { const m = h.manager(s, dir); clean(async () => { await m.close(); fs.rmSync(m.root, { recursive: true, force: true, maxRetries: 5 }); }); return m; };
+const srv = async (clean, c) => { const s = await h.server(c); clean(() => s.close()); return s; };
+/** 127.0.0.1 için kendinden imzalı sertifika. */
+function cert(dir) { const r = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', path.join(dir, 'k'), '-out', path.join(dir, 'c'), '-days', '2', '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1'], { env: { ...process.env, MSYS_NO_PATHCONV: '1' } }); if (r.status) throw new Error('openssl: ' + (r.stderr || r.error)); return { key: fs.readFileSync(path.join(dir, 'k')), cert: fs.readFileSync(path.join(dir, 'c')) }; }
+module.exports = { ...h, t, need, go, mgr, srv, fs, tmp, cert, WIN, SLOW };

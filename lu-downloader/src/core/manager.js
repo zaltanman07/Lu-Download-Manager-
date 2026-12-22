@@ -3,6 +3,7 @@ const { EventEmitter } = require('events');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const { HttpTask, normalize } = require('./http-task');
 const { FtpTask } = require('./ftp-task');
 const { MediaTask, inspect } = require('./media');
@@ -84,6 +85,8 @@ function cleanCategories(list, old = []) {
   if (!out.some((c) => c.id === 'other')) out.push(structuredClone(DEFAULT_CATEGORIES.at(-1)));
   return out;
 }
+const SYNC_MS = 10000;
+const BOOT = Math.round(Date.now() / 1000 - os.uptime()); // bilgisayarın açılış anı
 /** Yeni kaydın alanları; eski kayıtta eksik kalanlar da buradan tamamlanır. */
 const blank = () => ({
   name: '', nameFixed: false, category: 'other', categoryFixed: false, dir: '', dirFixed: false, queue: 'main', status: 'queued', size: -1, downloaded: 0, segments: [],
@@ -135,8 +138,10 @@ class Manager extends EventEmitter {
     this.hostConns = obj(st.hostConns); // site -> { n, at, cap }: en iyi bağlantı sayısı; cap: sunucunun izin verdiği üst sınır
     this.names = new Names();
     this.items = new Map();
-    for (const raw of rows(st.items)) {
-      const it = cleanItem(raw);
+    // Bilgisayar o günden beri kapanmadıysa yazılan her şey yerindedir: uygulama aniden kapansa bile inenler sayılır.
+    const same = Math.abs((Number(st.boot) || 0) - BOOT) < 10;
+    for (const { live, ...raw } of rows(st.items)) {
+      const it = cleanItem(same && live ? { ...raw, ...obj(live) } : raw);
       if (!it) continue;
       if (it.secret) {
         try { const { jar, ...h } = JSON.parse(this.open(it.secret) || '{}'); Object.assign(it.headers, h); if (rows(jar).length) it.jar = rows(jar); } catch {}
@@ -180,16 +185,16 @@ class Manager extends EventEmitter {
   snapshot() {
     const items = [...this.items.values()].map((it) => {
       const { speed, phase, peers, headers = {}, ...rest } = it;
-      // Süren indirmede yalnızca diske indiği kesin olan bölüm "inmiş" yazılır.
+      // Süren indirmede yalnızca diske indiği kesin olan bölüm "inmiş" yazılır; live: işletim sistemine verilen bölüm.
       const t = this.tasks.get(it.id);
-      if (t && t.checkpoint && it.status !== 'completed') Object.assign(rest, t.safe || { segments: [], downloaded: 0 });
+      if (t && t.written && it.status !== 'completed') Object.assign(rest, t.safe || { segments: [], downloaded: 0 }, { live: { segments: it.segments, downloaded: it.downloaded } });
       // Çerez ve kimlik bilgisi diske yalnızca işletim sisteminin anahtarıyla şifreli yazılır.
       const { Cookie, Authorization, ...open } = headers, { jar, ...plain } = rest;
       const secret = Cookie || Authorization || jar ? this.seal(JSON.stringify({ Cookie, Authorization, jar })) : '';
       return { ...plain, headers: open, ...(secret ? { secret } : {}) };
     });
     return {
-      v: 1, settings: this.settings, categories: this.categories, queues: this.queues, stats: this.stats, items, quotaUse: this.quotaUse, projects: this.projects, hostConns: this.hostConns,
+      v: 1, boot: BOOT, settings: this.settings, categories: this.categories, queues: this.queues, stats: this.stats, items, quotaUse: this.quotaUse, projects: this.projects, hostConns: this.hostConns,
       logins: this.logins.map((l) => ({ ...l, pass: this.seal(l.pass) })),
     };
   }
@@ -202,14 +207,35 @@ class Manager extends EventEmitter {
     clearTimeout(this.saveTimer); this.saveTimer = null; this.saveNo = (this.saveNo || 0) + 1;
     try { writeJsonAtomic(this.file, this.snapshot()); } catch (e) { this.saveFailed(e); }
   }
-  /** Çalışırken arka planda yazar. Önce inen veriler diske işlenir, sonra ilerleme kaydedilir. */
+  /**
+   * Süren indirmeleri ara ara diske işler. Windows bu sırada o dosyaya yazmayı durdurur (512 MB'ta 3 sn ölçüldü);
+   * bu yüzden kısa indirmelerde hiç yapılmaz, işlem uzadıkça da seyrekleşir.
+   */
+  async sync(now = Date.now()) {
+    if (this.flushing || this.closing) return;
+    this.flushing = true; let done = 0;
+    try {
+      for (const t of [...this.tasks.values()]) {
+        if (!t.checkpoint || now < (t.flushAt ||= now + SYNC_MS)) continue;
+        const t0 = Date.now(); await t.checkpoint().catch(() => {}); done++;
+        t.flushAt = Date.now() + Math.max(SYNC_MS, (Date.now() - t0) * 50);
+      }
+    } finally { this.flushing = false; }
+    if (done) this.touch();
+  }
+  /** Windows kapanırken uygulamaya birkaç saniye verir: inenler diske işlenir, ilerleme yazılır. */
+  hurry() {
+    const end = Date.now() + 2500;
+    for (const t of this.tasks.values()) if (t.checkpointNow && Date.now() < end) { try { t.checkpointNow(); } catch {} }
+    this.save();
+  }
+  /** Çalışırken arka planda yazar. */
   async persist() {
     if (this.closing) return;
     if (this.persisting) { this.unsaved = true; return; }
     clearTimeout(this.saveTimer); this.saveTimer = null; this.lastSave = Date.now();
     this.persisting = true; this.unsaved = false;
     try {
-      for (const t of [...this.tasks.values()]) if (t.checkpoint) await t.checkpoint().catch(() => {});
       const no = (this.saveNo = (this.saveNo || 0) + 1);
       await writeJsonSafe(this.file, this.snapshot(), () => no === this.saveNo);
     } catch (e) { this.saveFailed(e); } finally { this.persisting = false; }
@@ -399,7 +425,7 @@ class Manager extends EventEmitter {
       settings: () => this.settings, proxy: (u) => this.proxyFor(u),
       httpOptions: (i) => this.httpOptions(i),
       onMeta: (i, head) => this.onMeta(i, head),
-      workDir: (i) => this.workDir(i),
+      workDir: (i) => this.workDir(i), boot: BOOT,
       room: (dir, size) => this.room(dir, size),
       torrentFile: (hash) => this.torrentFile(hash), keepTorrent: (hash, data) => this.keepTorrent(hash, data),
       // Torrentin yazacağı dosya ya da klasör. Var olanın üstüne yazılmaz; ownPath: bu indirme oluşturdu, yarım kalırsa silinebilir.
@@ -780,6 +806,7 @@ class Manager extends EventEmitter {
     this.speed = this.tasks.size ? this.speed * 0.6 + (sum / dt) * 0.4 : 0;
     this.history.push(sum / dt); this.history.shift();
     if (this.tasks.size && !this.persisting && now - (this.lastSave || 0) > 5000) this.persist();
+    this.sync(now);
   }
 
   exportList() { return [...this.items.values()].sort((a, b) => a.order - b.order).map((i) => i.url).join('\r\n'); }

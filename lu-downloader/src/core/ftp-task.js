@@ -32,12 +32,9 @@ class FtpTask {
   }
 
   /** O ana kadar inenleri diske işler (bkz. HttpTask.checkpoint). */
-  async checkpoint() {
-    if (!this.fh) return;
-    const snap = { segments: [], downloaded: this.item.downloaded };
-    await this.fh.datasync();
-    this.safe = snap;
-  }
+  async checkpoint() { const s = this.written(); if (s) { await this.fh.datasync(); this.safe = s; } }
+  checkpointNow() { const s = this.written(); if (s) { fs.fdatasyncSync(this.fh.fd); this.safe = s; } }
+  written() { return this.fh ? { segments: [], downloaded: this.item.downloaded } : null; }
 
   async once() {
     const it = this.item;

@@ -1,6 +1,7 @@
 'use strict';
 /** Video yakalama için gereken yardımcı programlar; ilk kullanımda indirilir. */
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
@@ -30,6 +31,8 @@ const FP_SHA = {
   'darwin-arm64': 'd986a8ec7b030899fe66a8a288ed809a3543338705a3ce178cfb85869c5d80be',
 };
 
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+
 class Tools {
   constructor({ dir, proxy = () => '', onProgress = () => {} }) {
     this.dir = dir; this.proxy = proxy; this.onProgress = onProgress; this.pending = null;
@@ -39,6 +42,8 @@ class Tools {
     this.ffprobe = path.join(dir, 'ffprobe' + exe);
     // Uygulama aniden kapandıysa geride kalan oturum çerezi dosyalarını sil.
     try { for (const f of fs.readdirSync(dir)) if (f.startsWith('oturum-')) fs.rmSync(path.join(dir, f), { force: true }); } catch {}
+    // yt-dlp'nin çalışırken açtığı geçici klasörler: sahibi artık çalışmıyorsa sil.
+    fs.readdir(os.tmpdir(), (_e, all = []) => { for (const d of all) { const pid = Number((/^lu-yt-(\d+)-/.exec(d) || [])[1]); if (pid && !alive(pid)) fs.rm(path.join(os.tmpdir(), d), { recursive: true, force: true }, () => {}); } });
     // Linux/macOS: sistemde FFmpeg kuruluysa o kullanılır (dağıtıma uygun derlenmiştir).
     this.ffdir = dir;
     if (process.platform !== 'win32') {
@@ -54,6 +59,12 @@ class Tools {
     if (this.ready) return Promise.resolve();
     if (!this.pending) this.pending = this.install().finally(() => { this.pending = null; });
     return this.pending;
+  }
+
+  /** yt-dlp eklentisinin klasörü. Paketin (asar) içindeki dosyayı başka program okuyamadığı için dışarı yazılır. */
+  plugins() {
+    const dir = path.join(this.dir, 'eklenti'), file = path.join(dir, 'lu', 'yt_dlp_plugins', 'postprocessor', 'lu_parca.py'), want = fs.readFileSync(path.join(__dirname, 'parca.py'), 'utf8');
+    try { let now = ''; try { now = fs.readFileSync(file, 'utf8'); } catch {} if (now !== want) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, want); } return dir; } catch { return null; }
   }
 
   key() {

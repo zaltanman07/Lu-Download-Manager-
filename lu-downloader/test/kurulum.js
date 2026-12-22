@@ -56,6 +56,12 @@ const LU = `"${exe}" -- "%1"`, hash = 'c'.repeat(40), magnet = `magnet:?xt=urn:b
     await u.quit(); ps(`Remove-ItemProperty '${RUN}\\Run' 'com.lu.downloader'`); u = await launch(['--hidden']); await until(() => state().run, 15000); await u.quit(); // silinen kayıt açılışta onarılır
   });
   await t('--hidden ile açılınca pencere görünmüyor', async () => { const p = spawn(exe, ['--hidden'], { env, stdio: 'ignore' }); await until(running); await sleep(5000); eq(ps('(Get-Process "Lu Downloader" -EA 0 | ? { $_.MainWindowHandle -ne 0 } | Measure-Object).Count'), '0'); p.kill(); spawnSync('taskkill', ['/F', '/T', '/IM', 'Lu Downloader.exe']); await until(() => !running()); });
+  await t('Windows kapanırken inenler kayda geçiyor', async () => {
+    const s = await server({ delay: 400 }), u = await launch(), pick = (l) => l.find((x) => x.name === 'oturum.zip'); await u.call('add', { url: s.url + '/oturum.zip' });
+    await until(async () => pick((await u.call('snapshot')).items).downloaded > 3e6); // ilerleme henüz diske işlenmiş sayılmıyor
+    ps(`Add-Type -Name W -Namespace L -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);'; $h=(Get-Process "Lu Downloader" | ? { $_.MainWindowHandle -ne 0 }).MainWindowHandle; [void][L.W]::SendMessage($h,0x11,[IntPtr]::Zero,[IntPtr]::Zero); [void][L.W]::SendMessage($h,0x16,[IntPtr]1,[IntPtr]::Zero)`);
+    const saved = pick(JSON.parse(fs.readFileSync(path.join(data, 'state.json'))).items); assert.ok(saved.downloaded > 3e6, `kayıtta ${saved.downloaded}`); spawnSync('taskkill', ['/F', '/T', '/IM', 'Lu Downloader.exe']); await until(() => !running()); s.close();
+  });
   await t('kaldırma: iz kalmıyor, liste ve ayarlar duruyor', async () => {
     const u = await launch(); await uninstall(); await until(() => !running()); void u; const s = state();
     eq({ magnet: s.magnet, torrent: s.torrent, with: s.with, cls: s.cls, cls2: s.cls2, cap: s.cap, reg: s.reg, run: s.run, apps: s.apps, links: s.links }, { magnet: null, torrent: null, with: false, cls: null, cls2: null, cap: null, reg: null, run: null, apps: [], links: [] });

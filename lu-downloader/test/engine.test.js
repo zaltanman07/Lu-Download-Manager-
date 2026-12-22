@@ -150,3 +150,20 @@ t('inen program hemen açılabiliyor', { data: fs.readFileSync(process.execPath)
   const it = await settle(m, m.add({ url: s.url + (process.platform === 'win32' ? '/a.exe' : '/a.bin') })); assert.ok(m.settled(it.id)); await m.settled(it.id); fs.chmodSync(it.path, 0o755);
   assert.equal(require('child_process').execFileSync(it.path, ['-p', '6*7']).toString().trim(), '42');
 });
+
+/** Kayıt dosyasını başka bir klasörden, istenirse bilgisayar yeniden açılmış gibi yükler. */
+function reopen(m, reboot) {
+  const root = fs.mkdtempSync(path.join(require('os').tmpdir(), 'lu-')), st = JSON.parse(fs.readFileSync(m.file, 'utf8')); if (reboot) st.boot -= 5000;
+  st.items.forEach((i) => { i.status = 'paused'; }); fs.mkdirSync(path.join(root, 'data')); fs.writeFileSync(path.join(root, 'data', 'state.json'), JSON.stringify(st)); return manager({}, root);
+}
+t('aniden kapanma: uygulama çökerse inenler, bilgisayar kapanırsa yalnızca diske işlenenler sayılır', { delay: 8 }, { connections: 4 }, async (s, m) => {
+  const id = m.add({ url: s.url + '/a.zip' }), it = m.items.get(id), got = async (reboot) => { const x = reopen(m, reboot), i = x.items.get(id), r = i.downloaded; assert.equal(i.live, undefined); assert.equal(r, i.segments.reduce((n, g) => n + g.p - g.s, 0)); await x.close(); return r; };
+  await until(() => it.downloaded > 2e6); const a = it.downloaded; m.save(); assert.ok(await got(false) >= a); assert.equal(await got(true), 0);
+  await m.tasks.get(id).checkpoint(); const b = it.downloaded; await until(() => it.downloaded > b + 1e6); m.save(); const after = await got(true); assert.ok(after >= a && after <= b, `${after}`); assert.ok(await got(false) > b);
+  const c = it.downloaded; m.hurry(); assert.ok(await got(true) >= c); good(await settle(m, id));
+});
+t('diske işleme seyrek yapılır, uzun sürerse daha da seyrekleşir', { delay: 8 }, { connections: 4 }, async (s, m) => {
+  const id = m.add({ url: s.url + '/a.zip' }); await until(() => m.items.get(id).downloaded > 1e6); const task = m.tasks.get(id), old = task.checkpoint; let n = 0;
+  task.checkpoint = async () => { n++; await new Promise((r) => setTimeout(r, 400)); return old.call(task); };
+  await m.sync(); assert.equal(n, 0); assert.ok(task.flushAt > Date.now() + 5000); await m.sync(task.flushAt + 1); assert.equal(n, 1); assert.ok(task.flushAt - Date.now() > 19000, String(task.flushAt - Date.now())); good(await settle(m, id));
+});
