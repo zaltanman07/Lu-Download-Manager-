@@ -6,9 +6,9 @@ Siyah-kırmızı, sade ve hızlı indirme yöneticisi. Windows öncelikli; Linux
 
 - **Hızlı indirme:** Dosya başına 32'ye kadar bağlantı. Biten bağlantı kalan en büyük parçayı böler, boşta beklemez. Ayna sunucular birlikte kullanılabilir.
 - **Beklemeden başlama:** Ekleme penceresi açıkken dosya arkada inmeye başlar; onaylayınca kaldığı yerden sürer, vazgeçince silinir.
-- **Kaldığı yerden devam:** Kopma, kapanma ve süresi dolan bağlantı sonrası sürer. Sunucudaki dosya değiştiyse parçalar karıştırılmaz.
+- **Kaldığı yerden devam:** Kopma, kapanma ve elektrik kesintisi sonrası sürer. Bağlantının süresi dolduysa yenisi yapıştırılır, inen kısım korunur. Başka bir dosyaysa parçalar karıştırılmaz.
 - **Toplu indirme:** Panodaki metin ve biçimli içerikteki bütün bağlantılar, `foto[01-20].jpg` kalıpları, liste içe aktarma (TXT, IDM EF2, HTML), sürükle-bırak.
-- **Video ve ses:** yt-dlp + FFmpeg ile kalite seçimi, MP3/M4A, altyazı, oynatma listesi, kesit indirme, HLS/DASH. DRM korumalı içerik indirilemez.
+- **Video ve ses:** yt-dlp + FFmpeg ile kalite seçimi, MP3/M4A, oynatma listesi, kesit indirme, HLS/DASH. Altyazılar videoyla birlikte kendiliğinden iner (iki dile kadar, ayrı dosya ya da videonun içinde). DRM korumalı içerik indirilemez.
 - **Diğer türler:** HTTP(S), FTP(S), torrent, magnet.
 - **Düzen:** Uzantıya, siteye ve türe göre kategori klasörleri; site ya da aya göre alt klasör; kuyruklar ve zamanlama.
 - **Denetim:** Genel, indirme başına ve saate göre hız sınırı; SHA/MD5 doğrulama; ZIP açma; bitince kapat/uyut; istatistik; mini pencere; komut paleti (Ctrl+K).
@@ -34,10 +34,12 @@ npm run dist:win     # Windows kurulum dosyası (dist/)
 | Test | Ne sınar |
 | --- | --- |
 | `npm test` | İndirme motoru, kuyruk, güvenlik (Electron gerekmez) |
+| `npm run test:motor` | Bozuk sunucular, kopmalar, torrent, FTP, yt-dlp ve FFmpeg ile video ve altyazı |
 | `npm run test:arayuz` | Gerçek uygulamada ekleme, toplu indirme, dosya doğruluğu |
+| `npm run test:ayrinti` | Uygulamadaki her düğme, pencere ve ayar |
 | `npm run test:eklenti` | Gerçek Chromium + eklenti + HLS video |
-| `npm run test:gorsel` | 3 pencere boyutu, 2 dil, 120 ekranda taşma/örtüşme/kontrast |
+| `npm run test:gorsel` | 4 pencere boyutu, 2 dil, 272 ekranda taşma/örtüşme/kontrast |
 
-Son üçü Playwright ister (`npm i --no-save playwright && npx playwright install chromium`).
+Motor denemeleri Python'da `pyftpdlib` ve `pyOpenSSL`, ondan sonrakiler Playwright ister (`npm i --no-save playwright && npx playwright install chromium`).
 
 `src/core` motor (Electron'dan bağımsız), `src/main` ana süreç, `src/renderer` arayüz, `extension` tarayıcı eklentisi.

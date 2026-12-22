@@ -58,7 +58,7 @@ if (out) fs.mkdirSync(out, { recursive: true });
   if (info.length) {
     const ph = await b.newPage(); await ph.setViewportSize({ width: 390, height: 780 }); await ph.goto(info[0].url); await ph.fill('#x', 'şuna bak ' + s.url + '/telefondan.zip'); s.delay = 300; await ph.click('button'); await ph.waitForSelector('#m:has-text("1 gönderildi")'); await ph.waitForSelector('li'); if (out) await ph.screenshot({ path: path.join(out, '15-telefon-sayfasi.png') }); s.delay = 0;
     await wait(async () => (await named('telefondan'))?.status === 'completed'); await w.evaluate(() => lu.call('phoneReset')); await ph.fill('#x', 'https://a.com/b.zip'); await ph.click('button'); await ph.waitForSelector('#m.e:has-text("Anahtar")'); await ph.close(); step('telefondan bağlantı gönderme ve anahtar yenileme');
-  }
+  } else console.log('ATLANDI: telefon sayfası (bu makinenin yerel ağ adresi yok)');
   await w.evaluate((u) => lu.call('drop', u), s.url + '/v/film.m3u8?2'); await w.waitForSelector('.modal [name=q]', { timeout: 120000 }); await pic('6-video'); await w.click('.modal .go');
   const v = await wait(async () => { const i = (await items()).filter((x) => x.kind === 'media' && x.id !== mv.id)[0]; return i && ['completed', 'error'].includes(i.status) && i; }, 90000); assert.equal(v.status, 'completed', JSON.stringify(v.error));
   assert.match(execFileSync(probeBin, ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', v.path]).toString(), /video[\s\S]*audio/); step('HLS video birleştirildi: ' + path.basename(v.path)); await b.close();
