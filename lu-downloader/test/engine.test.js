@@ -83,3 +83,24 @@ t('kuyruk zamanlaması', {}, {}, async (s, m) => {
   m.clock(new Date(2026, 0, 5, 22, 0)); assert.equal(q(), false); m.clock(new Date(2026, 0, 5, 23, 1)); assert.equal(q(), true);
   m.clock(new Date(2026, 0, 6, 5, 0)); assert.equal(q(), true); m.clock(new Date(2026, 0, 6, 6, 0)); assert.equal(q(), false); m.clock(new Date(2026, 0, 6, 23, 30)); assert.equal(q(), false);
 });
+
+// Otomatik bağlantı sayısı: bağlantı başına sınır varsa artar, hat doluysa artmaz.
+function line({ perConn = Infinity, total = Infinity }) {
+  const size = 60e6, body = Buffer.alloc(65536, 7), conns = new Set(); let budget = 0;
+  const timer = setInterval(() => {
+    budget = Math.min(total / 20, budget + total / 50); const list = [...conns]; const share = Math.min(perConn / 50, total === Infinity ? Infinity : budget / (list.length || 1));
+    for (const c of list) { if (c.r.writableNeedDrain) continue; let n = Math.min(Math.floor(share), c.left); budget -= n; c.left -= n; while (n > 0) { const k = Math.min(n, body.length); c.r.write(body.subarray(0, k)); n -= k; } if (!c.left) { conns.delete(c); c.r.end(); } }
+  }, 20);
+  return { stop: () => clearInterval(timer), route: (q, r, st) => {
+    const [, a, b] = /bytes=(\d+)-(\d*)/.exec(q.headers.range), e = b ? +b : size - 1, c = { r, left: e - a + 1 };
+    r.writeHead(206, { ETag: '"x"', 'Content-Range': `bytes ${a}-${e}/${size}`, 'Content-Length': c.left }); conns.add(c); st.peak = Math.max(st.peak, conns.size); r.on('close', () => conns.delete(c)); return true; } };
+}
+test('otomatik bağlantı: kazandırıyorsa artar ve hatırlanır', async () => {
+  const l = line({ perConn: 4e5 }), s = await server({ route: l.route }), m = manager(); const id = m.add({ url: s.url + '/a.bin' });
+  await until(() => m.hostConns[new URL(s.url).host]); assert.equal(m.hostConns[new URL(s.url).host].n, 32); assert.ok(s.peak > 23, String(s.peak)); m.remove([id]); await m.close(); l.stop(); s.close();
+});
+test('otomatik bağlantı: hat doluysa boşuna artmaz', async () => {
+  const l = line({ total: 8e6 }), s = await server({ route: l.route }), m = manager(); m.add({ url: s.url + '/a.bin' });
+  await until(() => m.hostConns[new URL(s.url).host]); assert.equal(m.hostConns[new URL(s.url).host].n, 16); await m.close(); l.stop(); s.close();
+});
+t('otomatik bağlantı: sunucu sınırı öğrenilir, dosya sağlam iner', { maxConn: 3, delay: 2 }, {}, async (s, m) => { good(await settle(m, m.add({ url: s.url + '/a.zip' }))); assert.ok(m.hostConns[new URL(s.url).host].n < 16); });

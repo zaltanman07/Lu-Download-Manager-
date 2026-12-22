@@ -39,7 +39,7 @@ async function server(cfg = {}) {
 function manager(settings = {}, dir) {
   const root = dir || fs.mkdtempSync(path.join(os.tmpdir(), 'lu-'));
   const m = new Manager({ dataDir: path.join(root, 'data'), downloadsDir: root, crypt: { encrypt: (s) => Buffer.from(s).toString('base64'), decrypt: (s) => Buffer.from(s, 'base64').toString() } });
-  m.root = root; m.setSettings(settings);
+  m.root = root; m.setSettings({ autoConnections: !settings.connections, ...settings });
   return m;
 }
 function until(fn, ms = 20000) {

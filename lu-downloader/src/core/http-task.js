@@ -8,6 +8,8 @@ const { LuError, sleep } = require('./util');
 const MIN_SPLIT = 128 * 1024; // bundan küçük parça bölünmez
 const MIN_GAIN = 0.35; // sn: bitmesine bundan az kalan parçayı bölmek zaman kazandırmaz
 const STALL_MS = 30000;
+const AUTO_START = 16, AUTO_MAX = 32;
+const TUNE_SETTLE = 600, TUNE_WINDOW = 1000; // ms: ısınma ve ölçüm süresi
 
 /**
  * Tek bir HTTP indirmesi. Dosya önce tek bağlantıyla başlar (ayrı bir yoklama
@@ -50,7 +52,7 @@ class HttpTask {
       if (this.error) throw this.error;
       if (it.size > 0 && it.segments.length && this.remaining > 0) throw new LuError('incomplete');
     } finally {
-      clearInterval(watchdog);
+      clearInterval(watchdog); clearInterval(this.tuner);
       this.stopWorkersQuietly();
       if (this.fh) { await this.fh.close().catch(() => {}); this.fh = null; }
     }
@@ -176,19 +178,53 @@ class HttpTask {
 
   /** Bağlantı havuzu: ilk yanıtı kullanır, kalanları parça bölerek açar. */
   pool(seg, res) {
-    this.maxWorkers = Math.max(1, this.ctx.connections(this.item));
+    this.maxWorkers = this.wanted();
     this.running = 0;
     this.lastError = null;
     return new Promise((resolve) => {
       this.finish = resolve;
       this.launch(seg, res);
+      this.tuner = setInterval(() => this.tune(), 100);
     });
+  }
+
+  /** İstenen bağlantı sayısı: elle verilen ya da otomatik bulunan. */
+  wanted() {
+    const auto = this.ctx.auto && this.ctx.auto(this.item);
+    if (!auto) { this.probe = null; return Math.max(1, this.ctx.connections(this.item)); }
+    if (!this.probe) {
+      const known = this.ctx.learned(this.item);
+      this.probe = { n: known || AUTO_START, prev: 0, base: 0, done: !!known, t: 0, from: 0 };
+    }
+    return this.probe.n;
+  }
+
+  /**
+   * En hızlı bağlantı sayısını arar: hızı ölçer, bağlantıyı artırır, yeniden ölçer.
+   * Artış karşılığını veriyorsa sürer, vermiyorsa önceki sayıya döner ve sonucu site için hatırlar.
+   */
+  tune() {
+    const p = this.probe, now = Date.now();
+    if (!p || p.done || this.error || this.abort.signal.aborted) return;
+    // Hız sınırı varken ya da sunucu bağlantı reddettiyse ölçüm anlamsız.
+    if (this.cap) { p.done = true; return; }
+    if (this.running < p.n || this.ctx.limiters.some((l) => l.rate)) { p.t = 0; return; }
+    if (!p.t) { p.t = now; p.from = -1; return; }
+    if (p.from < 0) { if (now - p.t >= TUNE_SETTLE) { p.t = now; p.from = this.item.downloaded; } return; }
+    if (now - p.t < TUNE_WINDOW) return;
+    const rate = ((this.item.downloaded - p.from) / (now - p.t)) * 1000;
+    const end = (n) => { p.n = n; p.done = true; this.maxWorkers = n; this.ctx.learn(this.item, n); };
+    if (p.prev && rate / p.base - 1 < Math.max(0.08, (p.n / p.prev - 1) * 0.35)) return end(p.prev);
+    if (p.n >= AUTO_MAX) return end(p.n);
+    if (this.remaining < rate * 2.5) { p.done = true; return; } // bitmek üzere, denemeye değmez
+    p.prev = p.n; p.base = rate; p.n = Math.min(AUTO_MAX, Math.ceil(p.n * 1.4)); p.t = 0;
+    this.fill();
   }
 
   /** Bağlantı sayısı çalışırken değiştirilebilir. */
   fill(rate) {
     if (!this.finish || this.error || this.abort.signal.aborted) return;
-    this.maxWorkers = Math.min(this.cap || Infinity, Math.max(1, this.ctx.connections(this.item)));
+    this.maxWorkers = Math.min(this.cap || Infinity, this.wanted());
     while (this.running < this.maxWorkers) {
       const seg = this.nextSegment(rate);
       rate = 0; // yalnızca boşa çıkan bağlantı için geçerli
@@ -249,7 +285,10 @@ class HttpTask {
       if (this.abort.signal.aborted) return;
       const err = normalize(e);
       // Başka bağlantılar çalışıyorsa sunucunun sınırına uy, indirmeyi düşürme.
-      if (this.running > 1 && !['disk', 'space'].includes(err.code)) this.cap = Math.max(1, this.running - 1);
+      if (this.running > 1 && !['disk', 'space'].includes(err.code)) {
+        this.cap = Math.max(1, this.running - 1);
+        if (this.probe && err.code === 'http' && [429, 503, 509].includes(err.status)) this.ctx.learn(this.item, this.cap);
+      }
       else this.error = err;
       if (this.error) this.stopWorkersQuietly();
     }).finally(() => {

@@ -17,7 +17,7 @@ const { DEFAULT_CATEGORIES, categorize, extOf } = require('./categories');
 const { LuError, Limiter, sanitizeName, uniquePath, writeJsonAtomic, readJson } = require('./util');
 
 const DEFAULT_SETTINGS = {
-  language: 'auto', baseDir: '', maxConcurrent: 4, connections: 16, retries: 10,
+  language: 'auto', baseDir: '', maxConcurrent: 4, connections: 16, autoConnections: true, retries: 10,
   limitOn: false, limitKB: 1024,
   speedSchedule: { on: false, from: '09:00', to: '18:00', limitKB: 512 },
   quota: { on: false, mb: 1000, hours: 1 },
@@ -27,6 +27,7 @@ const DEFAULT_SETTINGS = {
   cookiesBrowser: '', browserMinKB: 100, browserSkip: '', bridgePort: 17845,
   phoneOn: false, phonePort: 17846,
 };
+const hostKey = (u) => { try { return new URL(u).host; } catch { return ''; } };
 const ACTIVE = new Set(['downloading', 'verifying']);
 const int = (v, lo, hi, d) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
 const hhmm = (s) => { const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(s || ''); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
@@ -52,6 +53,7 @@ class Manager extends EventEmitter {
     this.logins = (st.logins || []).map((l) => ({ ...l, pass: this.open(l.pass) }));
     this.quotaUse = st.quotaUse || { start: 0, bytes: 0 };
     this.projects = st.projects || [];
+    this.hostConns = st.hostConns || {}; // site -> { n, at }: bulunan en iyi bağlantı sayısı
     if (st.settings && st.settings.proxy && !st.settings.proxyMode) this.settings.proxyMode = 'manual';
     this.items = new Map();
     for (const it of st.items || []) {
@@ -89,7 +91,7 @@ class Manager extends EventEmitter {
     });
     try {
       writeJsonAtomic(this.file, {
-        v: 1, settings: this.settings, categories: this.categories, queues: this.queues, stats: this.stats, items, quotaUse: this.quotaUse, projects: this.projects,
+        v: 1, settings: this.settings, categories: this.categories, queues: this.queues, stats: this.stats, items, quotaUse: this.quotaUse, projects: this.projects, hostConns: this.hostConns,
         logins: this.logins.map((l) => ({ ...l, pass: this.seal(l.pass) })),
       });
     } catch (e) { this.emit('saveError', e.message); }
@@ -103,6 +105,7 @@ class Manager extends EventEmitter {
     for (const k of Object.keys(patch)) if (k in DEFAULT_SETTINGS) s[k] = patch[k];
     s.maxConcurrent = int(s.maxConcurrent, 1, 20, 4);
     s.connections = int(s.connections, 1, 32, 16);
+    s.autoConnections = !!s.autoConnections;
     s.retries = int(s.retries, 0, 100, 10);
     s.limitKB = int(s.limitKB, 1, 10485760, 1024);
     s.browserMinKB = int(s.browserMinKB, 0, 10485760, 100);
@@ -255,6 +258,13 @@ class Manager extends EventEmitter {
     own.setRate((it.limitKB || 0) * 1024);
     return {
       connections: (i) => i.connections || this.settings.connections,
+      auto: (i) => this.settings.autoConnections && !i.connections,
+      learned: (i) => { const h = this.hostConns[hostKey(i.url)]; return h && Date.now() - h.at < 3 * 864e5 ? h.n : 0; },
+      learn: (i, n) => {
+        this.hostConns[hostKey(i.url)] = { n, at: Date.now() };
+        const all = Object.entries(this.hostConns); if (all.length > 300) this.hostConns = Object.fromEntries(all.sort((a, b) => b[1].at - a[1].at).slice(0, 200));
+        this.touch();
+      },
       limiters: [this.global, own], retries: this.settings.retries, tools: this.tools,
       settings: () => this.settings, proxy: (u) => this.proxyFor(u),
       httpOptions: (i) => this.httpOptions(i),
