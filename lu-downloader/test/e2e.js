@@ -41,6 +41,7 @@ if (out) fs.mkdirSync(out, { recursive: true });
   const ext = path.join(data, 'tarayici-eklentisi'); assert.ok(fs.existsSync(path.join(ext, 'config.json')));
   const b = await chromium.launchPersistentContext(path.join(root, 'krom'), { channel: 'chromium', headless: true, args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--no-proxy-server'] });
   const swk = b.serviceWorkers()[0] || await b.waitForEvent('serviceworker'); await b.addCookies([{ name: 'oturum', value: '42', url: s.url }]);
+  await w.waitForTimeout(600); // eklenti ilk kez yüklenirken dinleyicileri hemen kurulmaz
   const swLog = []; swk.on('console', (m) => swLog.push(m.text())); const p = await b.newPage(); await p.goto(s.url + '/sayfa'); await p.waitForTimeout(800);
   // Playwright indirmeleri kendi üstlenir; tarayıcının gerçek davranışını geri aç.
   await (await b.newCDPSession(p)).send('Browser.setDownloadBehavior', { behavior: 'default' });

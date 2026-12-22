@@ -1,0 +1,43 @@
+name: Kısa deneme
+on:
+  push:
+    paths: ['lu-downloader/**', '.github/workflows/lu-deneme.yml']
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: lu-downloader
+    shell: bash
+jobs:
+  hiz:
+    if: ${{ contains(github.event.head_commit.message, '[deneme]') }}
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
+      - run: npm ci --omit=dev
+      - run: node test/hiz.js disk
+      - run: |
+          for u in https://nodejs.org/dist/v22.12.0/node-v22.12.0-win-x64.zip https://dl.google.com/go/go1.23.4.windows-amd64.zip; do node test/hiz.js ag $u 5; node test/hiz.js ag $u 5 32; node test/hiz.js ag $u 3 8; done
+      - run: node test/hiz.js profil https://dl.google.com/go/go1.23.4.windows-amd64.zip
+  kurulum:
+    if: ${{ contains(github.event.head_commit.message, '[deneme]') }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
+      - run: npm ci
+      - run: node node_modules/electron/install.js
+      - run: npm i --no-save --no-package-lock playwright@1.63.0 && npx playwright install chromium
+      - run: npx electron-builder --win --publish never -c.compression=store
+      - run: node test/kurulum.js dist/Lu-Downloader-Kurulum-*.exe dist/Lu-Downloader-Tasinabilir-*.exe ekran
+      - if: ${{ !cancelled() }}
+        run: node test/eklenti.js yakala
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: deneme-ekran, path: lu-downloader/ekran, if-no-files-found: ignore, retention-days: 1 }

@@ -17,11 +17,12 @@ const wait = async (f, ms = 8000) => { const t0 = Date.now(); for (;;) { const v
   // Site
   const pages = {}, hits = [], once = new Set();
   const site = async (q, r) => {
-    const u = new URL(q.url, 'http://x'), p = u.pathname; hits.push([q.method, q.url, q.headers]); q.resume();
+    const u = new URL(q.url, 'http://x'), p = u.pathname, seen = once.has(p); hits.push([q.method, q.url, q.headers]); q.resume();
     if (pages[p]) { r.setHeader('Content-Type', 'text/html; charset=utf-8'); if (pages[p].csp) r.setHeader('Content-Security-Policy', pages[p].csp); return r.end(pages[p].html || pages[p]); }
+    once.add(p); if (/yavas/.test(p) && seen) await sleep(900); // ikinci istek eklentinin liste denetimi
     if (/\.m3u8$/.test(p)) { r.setHeader('Content-Type', 'application/vnd.apple.mpegurl'); return r.end(/ana/.test(p) ? '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n720.m3u8\n' : '#EXTM3U\n#EXTINF:4,\n1.ts\n'); }
     if (/\.ico$/.test(p)) { r.writeHead(404); return r.end(); }
-    if (/^\/tek/.test(p)) { if (once.has(p)) { r.writeHead(403); return r.end('bitti'); } once.add(p); }
+    if (/^\/tek/.test(p) && seen) { r.writeHead(403); return r.end('bitti'); }
     const body = /kucuk/.test(p) ? DATA.subarray(0, 5000) : DATA.subarray(0, 900000); r.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': body.length, ...(p === '/ver' ? { 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent('çalışma raporu.pdf')}` } : { 'Content-Disposition': 'attachment' }) }); r.end(body);
   };
   const srv = http.createServer(site); await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const S = `http://127.0.0.1:${srv.address().port}`;
@@ -31,9 +32,10 @@ const wait = async (f, ms = 8000) => { const t0 = Date.now(); for (;;) { const v
     tls = https.createServer({ key: fs.readFileSync(path.join(root, 'k.pem')), cert: fs.readFileSync(path.join(root, 'c.pem')) }, site); await new Promise((r) => tls.listen(0, '127.0.0.1', r));
     args = ['--ignore-certificate-errors', `--host-resolver-rules=${['x.com', 'www.instagram.com', 'www.youtube.com', 'www.tiktok.com'].map((h) => `MAP ${h}:443 127.0.0.1:${tls.address().port}`).join(', ')}`];
   }
-  fs.mkdirSync(path.join(prof, 'Default'), { recursive: true }); fs.mkdirSync(dl); fs.writeFileSync(path.join(prof, 'Default/Preferences'), JSON.stringify({ download: { default_directory: dl, prompt_for_download: false }, extensions: { ui: { developer_mode: true } } }));
+  fs.mkdirSync(path.join(prof, 'Default'), { recursive: true }); fs.mkdirSync(dl); fs.writeFileSync(path.join(prof, 'Default/Preferences'), JSON.stringify({ download: { default_directory: dl, prompt_for_download: false } }));
   const b = await chromium.launchPersistentContext(prof, { channel: 'chromium', headless: true, env: { ...process.env, LC_ALL: 'C.UTF-8' }, viewport: { width: 1000, height: 700 }, args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--no-proxy-server', ...args] });
-  const worker = async () => b.serviceWorkers()[0] || b.waitForEvent('serviceworker'); let sw = await worker(); const id = new URL(sw.url()).host;
+  const worker = async () => b.serviceWorkers()[0] || b.waitForEvent('serviceworker'); let sw = await worker(); await sleep(600); const id = new URL(sw.url()).host;
+  { const p = await b.newPage(); await p.goto('chrome://extensions'); await p.evaluate(() => chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true })); await p.close(); } // kullanıcıda da açıktır; kapalıyken eklenti kendini yenileyemez
   const page = async (u) => { const p = await b.newPage(); await (await b.newCDPSession(p)).send('Browser.setDownloadBehavior', { behavior: 'default' }); p.setDefaultTimeout(8000); if (u) { await p.goto(u); await sleep(350); } return p; };
   const downs = () => sw.evaluate(() => chrome.downloads.search({})), count = (u) => lu.got.filter(([x]) => x === u).length;
   const t = async (name, f) => { if (process.env.SEC && !new RegExp(process.env.SEC).test(name)) return; lu.got.length = 0; lu.reply = {}; try { await f(); good++; console.log('✓', name); } catch (e) { bad++; console.log('✗', name, '\n   ', String(e.stack || e).split('\n').slice(0, 5).join('\n    ')); } for (const p of b.pages().slice(1)) await p.close().catch(() => {}); };
@@ -55,8 +57,8 @@ const wait = async (f, ms = 8000) => { const t0 = Date.now(); for (;;) { const v
     await t('bağlantı noktası ve anahtar değişince kendisi buluyor', async () => { await shut(); lu.token = 'yeni-anahtar'; await open(); config(); const r = await press(link('/yeni.bin'), '#a'); eq(r.kept, null); assert.ok(r.sent); });
     await t('uygulama kapalıyken tarayıcı gecikmeden indiriyor', async () => { const port = lu.port; await shut(); const t0 = Date.now(), r = await press(link('/yalniz.bin'), '#a'); assert.ok(r.kept); assert.ok(Date.now() - t0 < 4000); await open(port); });
     await t('uygulama güncellenince eklenti bir kez kendini yeniliyor', async () => {
-      const m = JSON.parse(fs.readFileSync(path.join(ext, 'manifest.json'))); m.version = '9.9.9'; fs.writeFileSync(path.join(ext, 'manifest.json'), JSON.stringify(m)); lu.ping.version = '9.9.9'; const eski = await page(S + '/s'); await press(link('/guncel.bin'), '#a'); await sleep(3500);
-      const p = await b.newPage(); await p.goto(`chrome-extension://${id}/popup.html`); eq(await p.evaluate(() => chrome.runtime.getManifest().version), '9.9.9'); void eski;
+      const m = JSON.parse(fs.readFileSync(path.join(ext, 'manifest.json'))); m.version = '9.9.9'; fs.writeFileSync(path.join(ext, 'manifest.json'), JSON.stringify(m)); lu.ping.version = '9.9.9'; const eski = await page(S + '/s'); await press(link('/guncel.bin'), '#a'); await sleep(2500);
+      const p = await b.newPage(); await wait(() => p.goto(`chrome-extension://${id}/popup.html`).then(() => true, () => false), 15000); eq(await p.evaluate(() => chrome.runtime.getManifest().version), '9.9.9'); void eski;
     });
   }
 
@@ -68,6 +70,13 @@ const wait = async (f, ms = 8000) => { const t0 = Date.now(); for (;;) { const v
     await t('yayın: ana liste, çerezler, gerçek Referer, sayfa başlığı', async () => {
       await b.addCookies([{ name: 'uye', value: 'evet', url: S, httpOnly: true }]); lu.reply['/inspect'] = info; pages['/izle'] = `<title>(3) Harika Film</title>${V}${hls(['/a/ana.m3u8?t=1', '/a/720.m3u8'])}`; const p = await page(S + '/izle'); await button(p, null, 1); const [, q] = lu.got.find(([x]) => x === '/pick');
       eq([q.url, q.quality, q.title, q.referer], [S + '/a/ana.m3u8?t=1', '720', 'yt başlığı', S + '/izle']); const c = q.jar.find((x) => x.name === 'uye'); eq([c.value, c.domain, c.hostOnly, c.path], ['evet', '127.0.0.1', true, '/']); eq(lu.got[0][1].title, '(3) Harika Film');
+    });
+    await t('sayfa değişirken bulunan yayın kaybolmuyor, öncekininki kalmıyor', async () => {
+      pages['/hizli'] = '<title>H</title><script>fetch("/h" + location.search.slice(1) + ".m3u8")</script>'; const p = await page(S + '/hizli?0'), yanlis = [];
+      const list = () => sw.evaluate(async () => Object.entries(await chrome.storage.session.get()).filter(([k]) => /^tab/.test(k)).flatMap(([, v]) => v).map((m) => m.url.split('/').pop()).join());
+      for (let i = 1; i <= 25; i++) { await p.goto(S + '/hizli?' + i); await sleep(200); const l = await list(); if (l !== `h${i}.m3u8`) yanlis.push(`${i}: ${l || 'yok'}`); } eq(yanlis, []);
+      await p.evaluate(async () => { await new Promise((r) => setTimeout(r, 1100)); history.pushState(0, '', '/baska-video'); await fetch('/yeni.m3u8'); }); await sleep(250); eq(await list(), 'yeni.m3u8');
+      pages['/bos'] = '<title>Boş</title>'; await p.goto(S + '/hizli?yavas'); await sleep(60); await p.goto(S + '/bos'); await sleep(1400); eq(await list(), '');
     });
     await t('aynı sayfada ikinci videoya geçilince yenisi seçiliyor', async () => { lu.reply['/inspect'] = info; pages['/izle'] = V + hls(['/a/ana.m3u8', '/a/720.m3u8', '/b/ana.m3u8', '/b/720.m3u8']); const p = await page(S + '/izle'); await sleep(300); await button(p); eq(lu.got[0][1].url, S + '/b/ana.m3u8'); });
     await t('gömülü oynatıcı: kendi çerçevesinin yayını ve adresi', async () => { lu.reply['/inspect'] = info; pages['/gomulu'] = V + hls(['/g/ana.m3u8']); pages['/izle'] = `<title>Blog</title>${hls(['/reklam/ana.m3u8'])}<iframe id=f src="/gomulu" width=700 height=420></iframe>`; const p = await page(S + '/izle'); await sleep(300); await button(p, '#f'); eq([lu.got[0][1].url, lu.got[0][1].referer], [S + '/g/ana.m3u8', S + '/gomulu']); });

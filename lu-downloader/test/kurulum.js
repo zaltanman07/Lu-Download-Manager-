@@ -14,7 +14,7 @@ const ps = (s, e = env) => {
 };
 const C = 'HKCU:\\Software\\Classes', RUN = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion';
 /** Kurulumun Windows'ta bıraktığı bütün izler tek seferde okunur. */
-const state = () => JSON.parse(ps(`function g($k,$n=''){ if(Test-Path -LiteralPath $k){ $v=(Get-Item -LiteralPath $k).GetValue($n); if($v -is [byte[]]){ $v='ikili' }; $v } }
+const state = () => JSON.parse(ps(`function g($k,$n=''){ $v=$null; if(Test-Path -LiteralPath $k){ $v=(Get-Item -LiteralPath $k).GetValue($n); if($v -is [byte[]]){ $v='ikili' } }; $v }
 @{ magnet=g '${C}\\magnet\\shell\\open\\command'; proto=g '${C}\\magnet' 'URL Protocol'; torrent=g '${C}\\.torrent'; with=[bool]((Get-Item -LiteralPath '${C}\\.torrent\\OpenWithProgids' -EA 0).Property -contains 'LuDownloader.Torrent');
  cls=g '${C}\\LuDownloader.Torrent\\shell\\open\\command'; cls2=g '${C}\\LuDownloader.Magnet\\shell\\open\\command'; cap=g 'HKCU:\\Software\\LuDownloader\\Capabilities\\UrlAssociations' 'magnet'; reg=g 'HKCU:\\Software\\RegisteredApplications' 'Lu Downloader'; run=g '${RUN}\\Run' 'com.lu.downloader';
  apps=@(Get-ChildItem '${RUN}\\Uninstall' -EA 0 | % { $_.GetValue('DisplayName') + '|' + $_.GetValue('DisplayVersion') } | ? { $_ -like 'Lu Downloader*' });
@@ -31,7 +31,7 @@ const LU = `"${exe}" -- "%1"`, hash = 'c'.repeat(40), magnet = `magnet:?xt=urn:b
 
 (async () => {
   fs.mkdirSync(data); fs.writeFileSync(path.join(data, 'state.json'), JSON.stringify({ settings: { language: 'tr', bridgePort: port, phonePort: port + 1, clipboardWatch: false, notifications: false } }));
-  const before = state(); eq([before.apps, before.magnet], [[], null], 'makine temiz değil');
+  const before = state(); console.log('başlangıç', JSON.stringify(before)); eq([before.apps, before.magnet, before.torrent], [[], null, null]);
 
   await t('başka torrent programı varken onun kaydına dokunulmuyor', async () => {
     ps(`New-Item '${C}\\magnet\\shell\\open\\command' -Force | Out-Null; Set-Item '${C}\\magnet\\shell\\open\\command' '"C:\\baska.exe" "%1"'; New-Item '${C}\\.torrent' -Force | Out-Null; Set-Item '${C}\\.torrent' 'Baska.Torrent'`);

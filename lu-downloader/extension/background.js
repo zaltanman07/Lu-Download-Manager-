@@ -52,6 +52,7 @@ const sendUrl = async (url, referer, more) => app('/add', { url, referer, cookie
 // ── İndirmeleri yakala ───────────────────────────────────
 let leave = 0; // Alt ile tıklanan indirme tarayıcıda kalır
 chrome.webRequest.onBeforeRequest.addListener((d) => {
+  if (d.type === 'main_frame' && d.tabId >= 0) started.set(d.tabId, d.timeStamp);
   if (d.method === 'GET') return;
   chain = chain.then(async () => { const { posts = {} } = await chrome.storage.session.get('posts'), now = Date.now(); for (const k in posts) if (now - posts[k] > 6e5) delete posts[k]; posts[d.url] = now; await chrome.storage.session.set({ posts }); }).catch(() => {});
 }, { urls: WEB, types: ['main_frame', 'sub_frame'] });
@@ -83,9 +84,10 @@ const STREAM = /mpegurl|dash\+xml/i, MEDIA = /^(video|audio)\//i, TYPES = ['medi
 let chain = Promise.resolve(); // depolama yazmaları sıraya girer, aynı anda gelen yanıtlar birbirini ezmez
 const key = (t) => 'tab' + t, found = async (t) => (await chrome.storage.session.get(key(t)))[key(t)] || [];
 const badge = (tabId, text, color, title = '') => Promise.all([chrome.action.setBadgeBackgroundColor({ color, tabId }), chrome.action.setBadgeText({ text, tabId }), chrome.action.setTitle({ title, tabId })]).catch(() => {}); // sekme kapanmış olabilir
+const started = new Map(), since = new Map(); // sekme -> son sayfa isteğinin anı, sekme -> açık sayfanın başladığı an (liste denetimi sürerken sayfa değişmiş olabilir)
 function remember(tab, m) {
   chain = chain.then(async () => {
-    const list = await found(tab); if (list.some((x) => x.url === m.url)) return;
+    const list = await found(tab); if (m.at < since.get(tab) || list.some((x) => x.url === m.url)) return;
     list.push(m); if (list.length > 40) list.shift();
     await chrome.storage.session.set({ [key(tab)]: list }); badge(tab, String(list.length), '#e8212e');
   }).catch(() => {});
@@ -111,11 +113,16 @@ chrome.webRequest.onHeadersReceived.addListener((d) => {
   const range = /\/(\d+)$/.exec(h['content-range'] || ''), size = Number(range ? range[1] : h['content-length']) || 0;
   if (!stream && size < 200 * 1024) return;
   let name = path.split('/').pop() || ''; try { name = decodeURIComponent(name); } catch {}
-  const m = { url: d.url, stream, type, size, name: name.slice(0, 120), referer, frame: d.frameId };
+  const m = { url: d.url, stream, type, size, name: name.slice(0, 120), referer, frame: d.frameId, at: d.timeStamp };
   if (stream) isMaster(d.url).then((master) => remember(d.tabId, { ...m, master })); else remember(d.tabId, m);
 }, { urls: WEB, types: TYPES }, ['responseHeaders']);
-chrome.tabs.onUpdated.addListener((id, c) => { if (c.status === 'loading' && c.url) { chain = chain.then(() => chrome.storage.session.remove(key(id))).catch(() => {}); badge(id, '', '#e8212e'); } });
-chrome.tabs.onRemoved.addListener((id) => { chain = chain.then(() => chrome.storage.session.remove(key(id))).catch(() => {}); });
+// Sayfa değişince önceki sayfanınkiler unutulur; hangisinin kime ait olduğu zamanından bilinir.
+chrome.tabs.onUpdated.addListener((id, c) => {
+  if (c.status !== 'loading' || !c.url) return;
+  since.set(id, started.get(id) ?? Date.now() - 1000); started.delete(id); // sayfa isteği yoksa adres sayfanın içinden değişmiştir
+  chain = chain.then(async () => { const list = (await found(id)).filter((m) => m.at >= since.get(id)); await chrome.storage.session.set({ [key(id)]: list }); badge(id, list.length ? String(list.length) : '', '#e8212e'); }).catch(() => {});
+});
+chrome.tabs.onRemoved.addListener((id) => { started.delete(id); since.delete(id); chain = chain.then(() => chrome.storage.session.remove(key(id))).catch(() => {}); });
 
 /** Sayfasından video çözülebilen siteler; uygulamadaki MEDIA_HOSTS ile aynıdır. */
 const KNOWN = /(^|\.)(youtube(-nocookie)?\.com|youtu\.be|vimeo\.com|dailymotion\.com|twitch\.tv|tiktok\.com|instagram\.com|facebook\.com|fb\.watch|twitter\.com|x\.com|reddit\.com|soundcloud\.com|bilibili\.com|streamable\.com|izlesene\.com|rumble\.com|odysee\.com|bandcamp\.com|mixcloud\.com|ok\.ru|vk\.com)$/i;
