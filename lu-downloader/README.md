@@ -37,6 +37,7 @@ npm run dist:win     # Windows kurulum dosyası (dist/)
 | `npm run test:motor` | Bozuk sunucular, kopmalar, torrent, FTP, yt-dlp ve FFmpeg ile video ve altyazı |
 | `npm run test:arayuz` | Gerçek uygulamada ekleme, toplu indirme, dosya doğruluğu |
 | `npm run test:ayrinti` | Uygulamadaki her düğme, pencere ve ayar |
+| `npm run test:maymun` | Rastgele binlerce tıklama, yazı ve tuş; sonunda uygulama toparlanıyor mu |
 | `npm run test:eklenti` | Gerçek Chromium + eklenti + HLS video |
 | `npm run test:gorsel` | 4 pencere boyutu, 2 dil, 272 ekranda taşma/örtüşme/kontrast |
 

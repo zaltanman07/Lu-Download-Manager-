@@ -63,7 +63,8 @@ test('eşitleme: değişen dosya aynı yere yeniden iner, değişmeyen inmez', a
 });
 test('kayıtlı tarama yalnızca yeni dosyaları indirir', async () => {
   let html = '<a href="/1.pdf"><a href="/x.zip">'; const s = await server({ route: (q, r) => { if (q.url !== '/') return false; r.setHeader('Content-Type', 'text/html'); r.end(html); return true; } }), m = manager();
-  const id = m.saveProject({ url: s.url + '/', filter: 'pdf', every: 1 }); assert.equal((await m.runProject(id)).added, 1); assert.equal((await m.runProject(id)).added, 0); html += '<a href="/2.pdf">'; assert.equal((await m.runProject(id)).added, 1); assert.equal(m.items.size, 2); await m.close(); s.close();
+  const id = m.saveProject({ url: s.url + '/', filter: 'pdf', every: 1 }); assert.equal((await m.runProject(id)).added, 1); assert.equal((await m.runProject(id)).added, 0); html += '<a href="/2.pdf">'; assert.equal((await m.runProject(id)).added, 1); assert.equal(m.items.size, 2);
+  const p = m.projects[0]; s.route = (q, r) => { r.writeHead(500); r.end(); return true; }; await assert.rejects(m.runProject(id), { code: 'http' }); assert.deepEqual([p.error.code, p.error.status], ['http', 500]); assert.equal(p.found, 2); await m.close(); s.close();
 });
 test('ZIP içeriği indirmeden okunur', async () => {
   const z = require('./helpers').zipOf('klasör/dosya.txt', 'merhaba'), s = await server({ data: z }), m = manager(); assert.deepEqual((await m.zipList(s.url + '/a.zip')).files, [{ name: 'klasör/dosya.txt', size: 7, locked: false }]);

@@ -145,7 +145,7 @@ class Manager extends EventEmitter {
     this.stats = { days: obj(use.days), cats: obj(use.cats), total: Number(use.total) || 0, count: Number(use.count) || 0 };
     this.logins = rows(st.logins).filter((l) => typeof l.host === 'string' && l.user).map((l) => ({ ...l, pass: this.open(l.pass) }));
     this.quotaUse = { start: Number(obj(st.quotaUse).start) || 0, bytes: Number(obj(st.quotaUse).bytes) || 0 };
-    this.projects = rows(st.projects).filter((p) => typeof p.url === 'string').map((p) => ({ depth: 0, filter: '', every: 24, last: 0, found: 0, ...p, seen: Array.isArray(p.seen) ? p.seen : [] }));
+    this.projects = rows(st.projects).filter((p) => typeof p.url === 'string').map((p) => ({ depth: 0, filter: '', every: 24, last: 0, found: 0, ...p, seen: Array.isArray(p.seen) ? p.seen : [], error: typeof p.error === 'string' ? { code: p.error } : p.error || null }));
     this.hostConns = obj(st.hostConns); // site -> { n, at, cap }: en iyi bağlantı sayısı; cap: sunucunun izin verdiği üst sınır
     this.names = new Names();
     this.items = new Map();
@@ -858,7 +858,7 @@ class Manager extends EventEmitter {
   async runProject(id, now = Date.now()) {
     const p = this.projects.find((x) => x.id === id); if (!p) return null;
     p.last = now; this.touch();
-    let r; try { r = await grab(p, this.httpOptions()); p.error = null; } catch (e) { p.error = normalize(e).code; this.emit('meta'); throw normalize(e); }
+    let r; try { r = await grab(p, this.httpOptions()); p.error = null; } catch (e) { const err = normalize(e); p.error = { code: err.code, status: err.status, message: err.message }; this.emit('meta'); throw err; }
     const w = p.filter.toLowerCase().split(/[\s,]+/).filter(Boolean), seen = new Set(p.seen);
     const fresh = r.files.filter((u) => !seen.has(u) && kindOf(u) !== 'media' && (!w.length || w.some((x) => u.toLowerCase().includes(x))));
     const res = this.addMany(fresh.map((url) => ({ url, headers: { Referer: p.url } })));

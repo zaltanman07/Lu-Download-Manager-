@@ -37,7 +37,7 @@ function T(s) { return LANG === 'en' ? EN[s] || s : s; }
 function errText(e) {
   if (!e) return '';
   const i = LANG === 'en' ? 1 : 0;
-  if (e.code === 'http') { const s = e.status || Number((/\d{3}/.exec(e.message || '') || [])[0]); const m = { 401: ['Site giriş istiyor', 'Login required'], 403: ['Site erişimi reddetti, bağlantının süresi dolmuş olabilir', 'Access denied, the link may have expired'], 404: ['Dosya sunucuda yok', 'File not found on server'], 407: ['Proxy kullanıcı adı ve parola istiyor', 'The proxy needs a user name and password'], 410: ['Dosya kaldırılmış', 'File was removed'], 429: ['Site çok fazla istek dedi, sonra dene', 'Too many requests, try later'] }[s]; return `${m ? m[i] : ['Sunucu hatası', 'Server error'][i]} (${s})`; }
+  if (e.code === 'http') { const s = e.status || Number((/\d{3}/.exec(e.message || '') || [])[0]); const m = { 401: ['Site giriş istiyor', 'Login required'], 403: ['Site erişimi reddetti, bağlantının süresi dolmuş olabilir', 'Access denied, the link may have expired'], 404: ['Dosya sunucuda yok', 'File not found on server'], 407: ['Proxy kullanıcı adı ve parola istiyor', 'The proxy needs a user name and password'], 410: ['Dosya kaldırılmış', 'File was removed'], 429: ['Site çok fazla istek dedi, sonra dene', 'Too many requests, try later'] }[s]; return (m ? m[i] : ['Sunucu hatası', 'Server error'][i]) + (s ? ` (${s})` : ''); }
   return (ERR[e.code] || [e.message || 'Hata', e.message || 'Error'])[i];
 }
 const fmtPct = (n) => (LANG === 'en' ? `${Math.floor(n)}%` : `%${Math.floor(n)}`);
