@@ -5,6 +5,7 @@ const { FILE_EXTS, extOf } = require('./categories');
 const { LuError, sleep, sparse } = require('./util');
 
 const MIN_SPLIT = 128 * 1024; // bundan küçük parça bölünmez
+const RESCUE_MS = 250; // sonlarda, susan bağlantının kalanı en erken bu kadar sonra boştakine geçer
 const MIN_GAIN = 0.35; // sn: bitmesine bundan az kalan parçayı bölmek zaman kazandırmaz
 const STALL_MS = 15000; // veri akarken duran bağlantı bu kadar beklenir
 const STALL_FAST = 6000; // diğer bağlantılar akarken takılan bağlantı bu kadar beklenir
@@ -13,9 +14,12 @@ const STALL_PLAIN = 120000; // kaldığı yerden sürmeyen indirmede koparmak ba
 const AUTO_START = 16, AUTO_MAX = 32;
 const TUNE_SETTLE = 600, TUNE_WINDOW = 1000; // ms: ısınma ve ölçüm süresi
 const MAX_GAP = 256 * 1024; // sıradaki parçaya ulaşmak için bu kadarını atlamak yeni istekten ucuzdur
-const BLOCK = +process.env.LU_BLOK || 256 * 1024; // gelenler bu boyda birikip topluca yazılır: hızlı hatta küçük küçük yazmak işlemciyi doyurur
+// Gelenler blokta birikip topluca yazılır: hızlı hatta küçük küçük yazmak işlemciyi doyurur. Bloğunu dolduran bağlantı bir büyüğünü alır.
+const SIZES = [64, 256, 1024].map((k) => k * 1024), spare = SIZES.map(() => []); // spare: yeniden kullanılacak boş bloklar
+const lend = (step) => spare[step].pop() || Buffer.allocUnsafeSlow(SIZES[step]);
+const giveBack = (b) => { const s = spare[SIZES.indexOf(b.length)]; if (s.length < 32) s.push(b); };
+let active = 0; // süren indirme sayısı
 const TICK = 50; // ms: yavaş hatta blok dolmasa da bir iki turda yazılır
-const blocks = [], free = (b) => { if (blocks.length < 64) blocks.push(b); }; let active = 0; // yeniden kullanılacak boş bloklar, süren indirme sayısı
 const REFUSED = [403, 429, 503, 509];
 const PAGE_START = /^\s*(<!--|<\?xml|<!doctype|<(html|head|body|script|meta|title|style|div|p|center|h1)\b)/i;
 const TEXT_EXTS = new Set(['txt', 'csv', 'md', 'srt', 'ass', 'rtf']);
@@ -47,6 +51,8 @@ class HttpTask {
     this.safe = null; // diske indiği kesin olan ilerleme
     this.via = null; // yönlendirme sonrası adres ve orada geçerli çerez
     this.ttfb = 0; // ms: sunucunun yanıta başlama süresi
+    this.pace = 0; // bayt/sn: işini bitiren bağlantıların olağan hızı
+    this.turns = new WeakMap(); // parça kaç kez el değiştirdi
   }
 
   stop() { this.abort.abort(); for (const w of this.workers) w.kill(); }
@@ -71,7 +77,7 @@ class HttpTask {
       if (it.size > 0 && it.segments.length && this.remaining > 0) throw new LuError('incomplete');
     } finally {
       clearInterval(watchdog); clearInterval(ticker); clearInterval(this.tuner);
-      if (!--active) blocks.length = 0;
+      if (!--active) for (const s of spare) s.length = 0;
       // Sınır öğrenildiyse sonraki indirme baştan ona göre açılır.
       if (this.cap < Infinity) this.ctx.learn(it, this.cap, true); else if (this.known && this.known.cap) this.ctx.learn(it, 0);
       this.stopWorkersQuietly();
@@ -243,7 +249,8 @@ class HttpTask {
     const w = {
       seg, res, ac, signal: AbortSignal.any([this.abort.signal, ac.signal]), since: 0, lost: false,
       waitingSince: 0, killError: null, open: false, resting: false, got: 0, end: seg.e, skip: 0, refusals: 0,
-      buf: null, fill: 0, held: 0, age: 0, poke() {}, // blok, dolu bölümü, alınıp henüz yazılmayan bayt, kaç turdur bekliyor
+      buf: null, step: 0, fill: 0, held: 0, age: 0, poke() {}, // blok, boyu, dolu bölümü, alınıp henüz yazılmayan bayt, kaç turdur bekliyor
+      sum: 0, seen: 0, v: 0, slow: false, // gelen bayt, son bakışta gelen, o anki hız (bayt/sn), işi elinden alındı
       kill(err) { this.killError = err || null; if (this.res) this.res.destroy(err); },
     };
     this.workers.add(w);
@@ -263,7 +270,7 @@ class HttpTask {
     return new Promise((resolve) => {
       this.finish = resolve;
       this.launch(seg, res, skip);
-      this.tuner = setInterval(() => this.tune(), 100);
+      this.tuner = setInterval(() => { this.tune(); this.assist(); }, 100);
     });
   }
 
@@ -358,7 +365,7 @@ class HttpTask {
       const v = rateOf(w) || avg || 1, time = left / v;
       if (time > bestTime && (!avg || time > MIN_GAIN)) { best = g; bestTime = time; bestRate = v; }
     }
-    if (!best) return null;
+    if (!best) return this.rescue(busy);
     const at = best.p + (busy.has(best) ? busy.get(best).held : 0), left = best.e - at + 1, mine = rate || avg || bestRate; // at: sıradaki alınacak bayt
     const share = Math.min(0.95, Math.max(0.05, mine / (mine + bestRate)));
     const give = Math.min(left - MIN_SPLIT, Math.max(MIN_SPLIT, Math.floor(left * share)));
@@ -368,6 +375,35 @@ class HttpTask {
     it.segments.splice(it.segments.indexOf(best) + 1, 0, fresh);
     this.compact(busy, fresh);
     return this.near(fresh);
+  }
+  /**
+   * Bölünecek parça kalmadı ama susan ya da ötekilerden çok yavaş bir bağlantı var: boştaki bağlantı onun kalanını devralır.
+   * Yoksa bütün indirme, son birkaç yüz KB'ı getiren tek bağlantıyı bekler. Her el değiştirmede sabır ikiye katlanır.
+   */
+  rescue(busy) {
+    if (this.ctx.limiters.some((l) => l.rate)) return null;
+    const now = Date.now(); let worst = 0, g = null;
+    for (const [x, w] of busy) {
+      const left = x.e - x.p - w.held + 1, calm = 2 ** (this.turns.get(x) || 0), min = Math.max(RESCUE_MS, this.ttfb * 3), v = rateOf(w);
+      if (!w.open || !w.waitingSince || left <= 0) continue;
+      const quiet = now - w.waitingSince > calm * Math.min(Math.max(min, v ? 65536e3 / v : 0), Math.max(min, 1500, this.pace ? 32768e3 / this.pace : 0));
+      const time = quiet ? Infinity : this.pace && w.t0 && now - w.t0 > this.span ? left / Math.max(w.v, 1) : 0;
+      if (time > worst && (quiet || time > calm * (0.25 + 2 * (this.ttfb / 1000 + left / this.pace)))) { worst = time; g = x; }
+    }
+    if (!g) return null;
+    const w = busy.get(g), at = g.p + w.held, fresh = { s: at, e: g.e, p: at }, segs = this.item.segments;
+    segs.splice(segs.indexOf(g) + (at > g.s), at > g.s ? 0 : 1, fresh); // hiç veri gelmediyse yerine geçer
+    this.turns.set(fresh, (this.turns.get(g) || 0) + 1);
+    g.e = at - 1; w.slow = true; w.poke();
+    return fresh;
+  }
+  /** Hızın ölçüldüğü süre (ms): yavaş hatta veri seyrek gelir, daha uzun bakılır. */
+  get span() { return Math.min(4000, Math.max(500, this.pace ? 65536e3 / this.pace : 0)); }
+  /** 100 ms'de bir: bağlantıların o anki hızını günceller; boşta yer varsa takılanlara bakar. */
+  assist() {
+    const k = 100 / this.span; for (const w of this.workers) { w.v += ((w.sum - w.seen) * 10 - w.v) * k; w.seen = w.sum; }
+    if (!this.finish || this.error || this.abort.signal.aborted || !this.running || this.running >= this.maxWorkers) return;
+    const g = this.rescue(this.owners()); if (g) this.launch(g, null);
   }
   /** Seyrek dosya tanımayan diskte dosya baştan sona sırayla dolar: parçanın yalnızca yakın bölümü verilir, kalanı sırasını bekler. */
   near(g) {
@@ -413,7 +449,11 @@ class HttpTask {
       this.workers.delete(w);
       this.running--;
       if (this.abort.signal.aborted || this.error) { if (this.running === 0) this.finish(); }
-      else this.fill(rateOf(w));
+      else {
+        const rate = w.slow ? 0 : rateOf(w), v = rate || (!w.slow && w.t0 ? (w.sum / (Date.now() - w.t0 + 50)) * 1000 : 0);
+        if (v) this.pace = this.pace ? this.pace * 0.7 + v * 0.3 : v;
+        this.fill(rate);
+      }
     });
   }
 
@@ -520,12 +560,12 @@ class HttpTask {
   async read(w, stream = w.res) {
     const it = this.item;
     let rest = null, gate = null, wake = null, ended = stream.readableEnded, error = stream.errored || (stream.destroyed && !ended ? new LuError('network') : null);
-    const poke = (w.poke = () => { if (wake) { wake(); wake = null; } });
+    const poke = (w.poke = () => { if (wake) { wake(); wake = null; } }), full = () => w.buf && w.fill === w.buf.length;
     /** Veriyi bloğa koyar; sığmayan bölüm için akışı durdurur. */
     const take = (c) => {
       if ((rest = this.feed(w, c))) { if (!stream.isPaused()) stream.pause(); w.waitingSince = 0; }
       else if (stream.isPaused()) { w.waitingSince = Date.now(); stream.resume(); }
-      if (rest || w.fill === BLOCK || w.seg.p + w.held > w.seg.e) poke();
+      if (rest || full() || w.seg.p + w.held > w.seg.e) poke();
     };
     stream.on('data', (c) => {
       w.got += c.length; w.waitingSince = this.lastData = Date.now();
@@ -537,14 +577,15 @@ class HttpTask {
     try {
       for (;;) {
         const g = w.seg, whole = g.p + w.held > g.e; // whole: parçanın tamamı alındı
-        if (w.fill && (w.fill === BLOCK || w.age > 1 || whole || ended || error)) {
+        if (w.fill && (full() || w.age > 1 || whole || ended || error)) {
           const b = w.buf, n = w.fill;
+          if (full()) w.step = Math.min(w.step + 1, SIZES.length - 1); else if (n < b.length / 4 && w.step) w.step--;
           w.buf = null; w.fill = w.age = 0;
           if (rest && !gate && !whole) take(rest);
           try {
             if (this.marking && g.s) await this.marking;
             await writeAll(this.fh, b, Math.min(n, g.e - g.p + 1), g.p);
-          } finally { free(b); }
+          } finally { giveBack(b); }
           const k = Math.min(n, g.e - g.p + 1); // yazarken bölünmüşse fazlası sonraki parçanındır
           g.p += k; w.held -= n; it.downloaded += k; this.ctx.onBytes(it, k);
         } else if (error) throw error;
@@ -558,7 +599,7 @@ class HttpTask {
         }
       }
     } finally {
-      if (w.buf) free(w.buf);
+      if (w.buf) giveBack(w.buf);
       w.buf = null; w.fill = w.held = w.age = 0; w.poke = () => {};
       if (!ended) stream.destroy();
     }
@@ -568,10 +609,10 @@ class HttpTask {
   feed(w, c) {
     if (w.skip) { const n = Math.min(w.skip, c.length); w.skip -= n; c = c.subarray(n); }
     while (c.length) {
-      const n = Math.min(c.length, BLOCK - w.fill, w.seg.e - w.seg.p - w.held + 1);
+      const n = Math.min(c.length, SIZES[w.step] - w.fill, w.seg.e - w.seg.p - w.held + 1);
       if (n <= 0) return c;
-      w.buf ||= blocks.pop() || Buffer.allocUnsafeSlow(BLOCK);
-      c.copy(w.buf, w.fill, 0, n); w.fill += n; w.held += n; measure(w, n);
+      w.buf ||= lend(w.step);
+      c.copy(w.buf, w.fill, 0, n); w.fill += n; w.held += n; w.sum += n; measure(w, n);
       c = c.subarray(n);
     }
     return null;

@@ -36,7 +36,7 @@ async function idmWith(n) {
   spawn(IDM, ['/onboot'], { detached: true, stdio: 'ignore' }).unref(); await wait(7000);
 }
 const med = (a) => a.filter((x) => x > 0).sort((x, y) => x - y).slice((a.length - 1) >> 1, (a.length >> 1) + 1).reduce((x, y, _, l) => x + y / l.length, 0);
-const best = (T) => T.lu.filter((x, i) => x < T.idm[i]).length;
+const best = (T) => `${T.lu.filter((x, i) => x < T.idm[i]).length}/${T.idm.filter((x) => x > 0).length}`; // IDM'in bitirmediği tur sayılmaz
 (async () => {
   fs.mkdirSync('ekran', { recursive: true }); const only = (process.argv[3] || 'esit,varsayilan,en-yuksek,internet').split(','), sum = [];
   await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const base = `http://127.0.0.1:${srv.address().port}`;
@@ -47,16 +47,16 @@ const best = (T) => T.lu.filter((x, i) => x < T.idm[i]).length;
       seed = sd; peak = 0; const n = `${title}-${who}${sd}.bin`, r = await (who === 'lu' ? lu : idm)(`${base}/${n}`, n, conn);
       T[who].push(r.s); if (!r.s) continue; console.log(`${title} | tohum ${sd} | ${who} | ${r.s.toFixed(2)} sn | bağlantı ${peak} | ${r.h === want ? 'dosya sağlam' : 'DOSYA HATALI'}`);
     }
-    sum.push(`${title}: Lu ${med(T.lu).toFixed(2)} IDM ${med(T.idm).toFixed(2)} sn, Lu ${best(T)}/${seeds.length} turda önde`);
+    sum.push(`${title}: Lu ${med(T.lu).toFixed(2)} IDM ${med(T.idm).toFixed(2)} sn, Lu ${best(T)} turda önde`);
   };
   if (only.includes('esit')) await race('esit', [11, 22, 33, 44], Math.max(8, first));
   if (only.includes('varsayilan')) await race('varsayilan', [111, 122, 133, 144, 155, 166], 0);
   if (only.includes('en-yuksek')) { await idmWith(32); await race('en-yuksek', [211, 222, 233, 244, 255, 266], 0); }
   // Gerçek internet: aynı dosyalar, dönüşümlü; IDM o anki ayarıyla, Lu otomatik
-  if (only.includes('internet')) for (const n of [32, 0]) for (const [real, rounds] of (await idmWith(n), [['https://nodejs.org/dist/v22.12.0/node-v22.12.0-win-x64.zip', 5], ['https://dl.google.com/go/go1.23.4.windows-amd64.zip', 5], ['https://redirector.gvt1.com/edgedl/android/studio/ide-zips/2024.2.1.11/android-studio-2024.2.1.11-windows.zip', 2]])) {
+  if (only.includes('internet')) for (const n of [32, 0]) for (const [real, rounds] of (await idmWith(n), [['https://nodejs.org/dist/v22.12.0/node-v22.12.0-win-x64.zip', 5], ['https://dl.google.com/go/go1.23.4.windows-amd64.zip', 5], ['https://redirector.gvt1.com/edgedl/android/studio/ide-zips/2024.2.1.11/android-studio-2024.2.1.11-windows.zip', 3]])) {
     const R = { lu: [], idm: [], k: [] }, host = `${new URL(real).hostname}, IDM ${n || 'varsayılan'}`; let same = new Set();
-    for (let i = 0; i < rounds; i++) for (const who of i % 2 ? ['idm', 'lu'] : ['lu', 'idm']) { const u = `${real}?${who}${n}${i}`, f = `g${who}${n}${i}.zip`; size = 0; for await (const c of (await fetch(u)).body) size += c.length; /* sunucunun önbelleği iki program için de dolu olsun */ const r = await (who === 'lu' ? lu : idm)(u, f, 0); R[who].push(r.s); if (r.k) R.k.push(r.k); same.add(r.h); console.log(`${host} | ${who} | ${r.s.toFixed(2)} sn${r.k ? ` (bıraktığı an ${r.k.toFixed(2)})` : ''} | ${(r.h || '').slice(0, 12)}`); }
-    sum.push(`${host}: Lu ${med(R.lu).toFixed(2)} IDM ${med(R.idm).toFixed(2)} (${med(R.k).toFixed(2)}) sn, Lu ${best(R)}/${rounds} turda önde${same.size > 1 ? ', DOSYALAR FARKLI' : ''}`);
+    for (let i = 0; i < rounds; i++) for (const who of i % 2 ? ['idm', 'lu'] : ['lu', 'idm']) { const u = `${real}?${who}${n}${i}`, f = `g${who}${n}${i}.zip`; size = 0; for await (const c of (await fetch(u)).body) size += c.length; /* sunucunun önbelleği iki program için de dolu olsun */ const r = await (who === 'lu' ? lu : idm)(u, f, 0); R[who].push(r.s); if (r.k) R.k.push(r.k); if (r.h) same.add(r.h); console.log(`${host} | ${who} | ${r.s.toFixed(2)} sn${r.k ? ` (bıraktığı an ${r.k.toFixed(2)})` : ''} | ${(r.h || '').slice(0, 12)}`); }
+    sum.push(`${host}: Lu ${med(R.lu).toFixed(2)} IDM ${med(R.idm).toFixed(2)} (${med(R.k).toFixed(2)}) sn, Lu ${best(R)} turda önde${same.size > 1 ? ', DOSYALAR FARKLI' : ''}`);
   }
   console.log('ORTANCA\n' + sum.join('\n')); process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

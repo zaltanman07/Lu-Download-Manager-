@@ -67,7 +67,7 @@ t('ayna sunucu birlikte kullanılır, bozuk ayna elenir', { delay: 3 }, { connec
 });
 t('404 hemen hata verir', { route: (q, r) => { r.writeHead(404); r.end(); return true; } }, {}, async (s, m) => { const it = await settle(m, m.add({ url: s.url + '/a.zip' })); assert.equal(it.error.status, 404); });
 t('boş dosya', { route: (q, r) => { if (q.headers.range) { r.writeHead(416); } else r.writeHead(200, { 'Content-Length': 0 }); r.end(); return true; } }, {}, async (s, m) => { const it = await settle(m, m.add({ url: s.url + '/bos.txt' })); assert.equal(it.status, 'completed'); assert.equal(it.size, 0); });
-t('eşzamanlı indirme sınırı ve silme', { delay: 10 }, { maxConcurrent: 2 }, async (s, m) => {
+t('eşzamanlı indirme sınırı ve silme', { delay: 100 }, { maxConcurrent: 2 }, async (s, m) => {
   const ids = [1, 2, 3, 4].map((n) => m.add({ url: `${s.url}/${n}.zip` })); await until(() => m.items.get(ids[0]).downloaded > 1e5); assert.equal(m.tasks.size, 2);
   await m.remove([ids[0]]); assert.equal(m.tasks.size, 2); assert.ok(!fs.readdirSync(m.items.get(ids[1]).dir).includes('1.zip.lupart'));
   assert.throws(() => m.add({ url: s.url + '/2.zip' }), { code: 'duplicate' });
@@ -122,7 +122,7 @@ t('otomatik bağlantı: sunucu sınırı öğrenilir, dosya sağlam iner', { max
 /** Seyrek işaretini taklit eder; hangi yazmanın işaretten önce, nereye yapıldığını kaydeder. */
 async function ntfs(ok, fn) {
   const old = { ...sparse }, open = fs.promises.open, log = { calls: [], writes: [], on: false };
-  Object.assign(sparse, { on: true, min: 1 << 20, disks: new Map(), block: 1 << 20, run: async (f, on) => { log.calls.push([path.basename(f), on]); await new Promise((r) => setTimeout(r, 80)); log.on = on && ok; return ok; } });
+  Object.assign(sparse, { on: true, min: 1 << 20, disks: new Map(), block: 1 << 20, run: async (f, on) => { log.calls.push([path.basename(f), on]); await new Promise((r) => setTimeout(r, 250)); log.on = on && ok; return ok; } });
   fs.promises.open = async (...a) => { const h = await open(...a), w = h.write; if (/\.lupart$/.test(a[0])) h.write = (b, o, n, pos) => { log.writes.push({ pos, n, on: log.on }); return w.call(h, b, o, n, pos); }; return h; };
   const s = await server({ chunk: 16384 }), m = manager({ connections: 4 });
   try { await fn(s, m, log); } finally { Object.assign(sparse, old); fs.promises.open = open; await m.close(); s.close(); }
@@ -130,7 +130,7 @@ async function ntfs(ok, fn) {
 test('Windows: uzak konuma yazma seyrek işaretini bekler, işaret bitince kalkar', () => ntfs(true, async (s, m, log) => {
   for (const name of ['a.zip', 'b.zip']) { // ilki diski dener, ikincisi bildiği için beklemeden başlar
     log.writes = []; log.calls = []; log.on = false; const it = await settle(m, m.add({ url: s.url + '/' + name })); good(it);
-    const far = log.writes.filter((w) => w.pos >= DATA.length / 4), early = log.writes.filter((w) => !w.on);
+    let top = 0; const early = log.writes.filter((w) => !w.on), far = log.writes.filter((w) => { const gap = w.pos > top; top = Math.max(top, w.pos + w.n); return gap; }); // far: arada boşluk bırakan yazmalar
     assert.ok(far.length && far.every((w) => w.on), 'uzak yazma işareti beklemedi'); assert.equal(early.length > 0, name === 'b.zip', `işaretten önce ${early.length} yazma`);
     await m.settled(it.id); assert.deepEqual(log.calls, [[name + '.lupart', true], [name, false]]); assert.equal(m.settled(it.id), undefined);
   }
@@ -146,19 +146,29 @@ t('birlikte açılan bağlantılar tam kendi parçasını ister', { delay: 3 }, 
   const id = m.add({ url: s.url + '/a.zip' }); await until(() => s.ranges.length >= 8); const r = s.ranges.slice(1, 8).map((x) => x.match(/\d+/g).map(Number)).sort((a, b) => a[0] - b[0]);
   r.forEach(([, e], i) => assert.equal(e + 1, i < 6 ? r[i + 1][0] : DATA.length)); good(await settle(m, id));
 });
-for (const [connections, wait] of [[6, 30], [16, 400]]) test(`yavaş disk (${wait} ms): okuma sürerken bellek taşmıyor, duraklatınca alınanlar yazılıyor, hiçbir bayt iki kez inmiyor`, async () => {
-  const { HttpTask } = require('../src/core/http-task'), { feed } = HttpTask.prototype, { open } = fs.promises, s = await server({ delay: wait / 40 }), m = manager({ connections }); let got = 0, top = 0, writes = 0;
+for (const [connections, wait, mb] of [[6, 30, 60], [16, 400, 12]]) test(`yavaş disk (${wait} ms): okuma sürerken bellek taşmıyor, duraklatınca alınanlar yazılıyor, hiçbir bayt iki kez inmiyor`, async () => {
+  const { HttpTask } = require('../src/core/http-task'), { feed } = HttpTask.prototype, { open } = fs.promises, data = require('crypto').randomBytes(mb * 2 ** 20 + 77), s = await server({ data, delay: wait / 40 }), m = manager({ connections }); let got = 0, top = 0, writes = 0;
   HttpTask.prototype.feed = function (w, c) { const rest = feed.call(this, w, c); got += c.length - (rest ? rest.length : 0); top = Math.max(top, w.held); return rest; };
   fs.promises.open = async (...a) => { const h = await open(...a), w = h.write; if (/\.lupart$/.test(a[0])) h.write = async (...x) => { writes++; await new Promise((r) => setTimeout(r, 5 + Math.random() * wait)); return w.apply(h, x); }; return h; };
   try {
     const id = m.add({ url: s.url + '/a.zip' }), it = m.items.get(id);
-    for (let i = 1; i < 4; i++) { await until(() => it.downloaded > i * 2e6); m.pause(id); await until(() => !m.tasks.size); assert.equal(it.downloaded, got); assert.ok(got < DATA.length); m.resume(id); }
-    good(await settle(m, id)); assert.equal(got, DATA.length); assert.ok(top <= 2 ** 19, `bir bağlantıda ${top} bayt bekledi`); assert.ok(writes < DATA.length / 65536, `${writes} yazma`);
+    for (let i = 1; i < 4; i++) { await until(() => it.downloaded > i * 2e6); m.pause(id); await until(() => !m.tasks.size); assert.equal(it.downloaded, got); assert.ok(got < data.length); m.resume(id); }
+    good(await settle(m, id), data); assert.equal(got, data.length); assert.ok(top <= 2 ** 21, `bir bağlantıda ${top} bayt bekledi`); assert.ok(writes < data.length / 65536, `${writes} yazma`);
   } finally { HttpTask.prototype.feed = feed; fs.promises.open = open; await m.close(); s.close(); }
 });
 test('parça bölünürken alınmış ama henüz yazılmamış bölüm başkasına verilmiyor', () => {
-  const { HttpTask } = require('../src/core/http-task'), KB = 1024, make = (held) => { const seg = { s: 0, e: 1024 * KB - 1, p: 0 }, task = new HttpTask({ size: 1024 * KB, segments: [seg] }, {}); task.makeWorker(seg, null).held = held; return [task.nextSegment(0), seg]; };
+  const { HttpTask } = require('../src/core/http-task'), KB = 1024, make = (held) => { const seg = { s: 0, e: 1024 * KB - 1, p: 0 }, task = new HttpTask({ size: 1024 * KB, segments: [seg] }, { limiters: [] }); task.makeWorker(seg, null).held = held; return [task.nextSegment(0), seg]; };
   const [g, seg] = make(600 * KB); assert.ok(g.s >= 728 * KB, `${g.s / KB} KB`); assert.equal(seg.e, g.s - 1); assert.equal(g.e, 1024 * KB - 1); assert.equal(make(800 * KB)[0], null, 'kalan çok az, bölmeye değmez');
+});
+/** Belirli bağlantıları belli bir yerden sonra susturan sunucu: kapanmaz ama veri de gelmez. */
+for (const [name, stall, slow] of [['susan', true, 0], ['çok yavaş', false, 4000]]) test(`sonda ${name} bağlantının kalanını boştaki devralıyor`, async () => {
+  let bad = 0; const s = await server({ delay: 4, route: (q, r, st) => {
+    const m = /bytes=(\d+)-(\d*)/.exec(q.headers.range || ''); if (!m || +m[1] < 4e6 || bad >= 3) return false;
+    const a = +m[1], b = m[2] ? +m[2] : DATA.length - 1, n = b - a + 1; bad++; st.ranges.push(m[0]);
+    r.writeHead(206, { ETag: st.etag, 'Content-Range': `bytes ${a}-${b}/${DATA.length}`, 'Content-Length': n }); const k = Math.max(0, n - 200000); r.write(DATA.subarray(a, a + k));
+    if (slow) { let p = a + k; const t = setInterval(() => { if (r.destroyed || p > b) { clearInterval(t); return r.end(); } r.write(DATA.subarray(p, Math.min(b + 1, p + slow))); p += slow; }, 100); } return true;
+  } }), m = manager({ connections: 6 });
+  try { const t = Date.now(), it = await settle(m, m.add({ url: s.url + '/a.zip' })), ms = Date.now() - t; good(it); assert.equal(bad, 3); assert.ok(ms < 3000, `${ms} ms sürdü`); } finally { await m.close(); s.close(); }
 });
 t('inen program hemen açılabiliyor', { data: fs.readFileSync(process.execPath) }, { connections: 8 }, async (s, m) => {
   const it = await settle(m, m.add({ url: s.url + (process.platform === 'win32' ? '/a.exe' : '/a.bin') })); assert.ok(m.settled(it.id)); await m.settled(it.id); fs.chmodSync(it.path, 0o755);
