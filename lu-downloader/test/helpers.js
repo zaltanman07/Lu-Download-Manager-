@@ -59,4 +59,16 @@ function zipOf(list, text) {
   return Buffer.concat([...body, ...dir, e]);
 }
 const settle = (m, id) => until(() => ['completed', 'error'].includes(m.items.get(id).status) && !m.items.get(id).phase).then(() => m.items.get(id));
-module.exports = { DATA, sha, server, manager, until, settle, zipOf };
+/** Tek dosyalık küçük bir ISO 9660 kalıbı. */
+function iso(name, data) {
+  const S = 2048, total = 21 + Math.ceil(data.length / S), out = Buffer.alloc(total * S), at = (n) => out.subarray(n * S, (n + 1) * S);
+  const b16 = (b, o, v) => { b.writeUInt16LE(v, o); b.writeUInt16BE(v, o + 2); }, b32 = (b, o, v) => { b.writeUInt32LE(v, o); b.writeUInt32BE(v, o + 4); };
+  const rec = (id, lba, len, dir) => { const n = id.length, b = Buffer.alloc(33 + n + (n % 2 ? 0 : 1)); b[0] = b.length; b32(b, 2, lba); b32(b, 10, len); b.set([126, 12, 22], 18); b[25] = dir ? 2 : 0; b16(b, 28, 1); b[32] = n; b.set(id, 33); return b; };
+  const v = at(16); v.fill(32, 8, 72); v.fill(32, 190, 813); v.fill(48, 813, 881); for (const o of [829, 846, 863, 880]) v[o] = 0; v[0] = v[6] = v[881] = 1; v.write('CD001', 1); v.write('LU', 40);
+  b32(v, 80, total); b16(v, 120, 1); b16(v, 124, 1); b16(v, 128, S); b32(v, 132, 10); v.writeUInt32LE(18, 140); v.writeUInt32BE(19, 148); v.set(rec([0], 20, S, true), 156);
+  at(17).set([255, ...Buffer.from('CD001'), 1]); at(18).set([1, 0, 20, 0, 0, 0, 1, 0]); at(19).set([1, 0, 0, 0, 0, 20, 0, 1]);
+  at(20).set(Buffer.concat([rec([0], 20, S, true), rec([1], 20, S, true), rec(Buffer.from(name + ';1'), 21, data.length)])); data.copy(out, 21 * S);
+  return out;
+}
+
+module.exports = { iso, DATA, sha, server, manager, until, settle, zipOf };

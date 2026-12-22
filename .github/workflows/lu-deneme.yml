@@ -19,11 +19,20 @@ jobs:
         with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
       - run: npm ci --omit=dev
       - run: node test/hiz.js disk
+      - run: node test/hiz.js iso
+      - name: Yönetici olmayan kullanıcı
+        shell: pwsh
+        run: |
+          $p = ConvertTo-SecureString ('aA1!' + [guid]::NewGuid()) -AsPlainText -Force
+          New-LocalUser -Name dene -Password $p | Out-Null; Add-LocalGroupMember -Group Users -Member dene
+          New-Item -ItemType Directory C:\dene | Out-Null; icacls C:\dene /grant 'dene:(OI)(CI)F' | Out-Null; Copy-Item test\hiz.js C:\dene
+          Start-Process -FilePath (Get-Command node).Source -ArgumentList 'C:\dene\hiz.js', 'disk', 'C:\dene' -Credential ([PSCredential]::new('dene', $p)) -WorkingDirectory C:\dene -RedirectStandardOutput C:\dene\o.txt -RedirectStandardError C:\dene\e.txt -Wait
+          Get-Content C:\dene\o.txt, C:\dene\e.txt -Encoding utf8
       - run: |
-          for u in https://nodejs.org/dist/v22.12.0/node-v22.12.0-win-x64.zip https://dl.google.com/go/go1.23.4.windows-amd64.zip; do node test/hiz.js ag $u 5; node test/hiz.js ag $u 5 32; node test/hiz.js ag $u 3 8; done
+          for u in https://nodejs.org/dist/v22.12.0/node-v22.12.0-win-x64.zip https://dl.google.com/go/go1.23.4.windows-amd64.zip; do node test/hiz.js ag $u 5; node test/hiz.js ag $u 5 32; done; node test/hiz.js ag https://redirector.gvt1.com/edgedl/android/studio/ide-zips/2024.2.1.11/android-studio-2024.2.1.11-windows.zip 2
       - run: node test/hiz.js profil https://dl.google.com/go/go1.23.4.windows-amd64.zip
   kurulum:
-    if: ${{ contains(github.event.head_commit.message, '[deneme]') }}
+    if: ${{ contains(github.event.head_commit.message, '[deneme]') && contains(github.event.head_commit.message, '[kurulum]') }}
     runs-on: windows-latest
     timeout-minutes: 20
     env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
