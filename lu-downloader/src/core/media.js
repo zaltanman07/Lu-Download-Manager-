@@ -5,7 +5,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { MEDIA_HOSTS } = require('./links');
-const { LuError, sanitizeName, trimEnd } = require('./util');
+const subs = require('./subs');
+const { LuError, sanitizeName, trimEnd, moveFile } = require('./util');
 
 async function baseArgs(ctx, item, url) {
   // Kodlama verilmezse yt-dlp Windows'ta yerel kod sayfasıyla yazar: Türkçe harfli klasör ve başlık bozulur.
@@ -26,8 +27,8 @@ async function baseArgs(ctx, item, url) {
 }
 let runs = 0;
 /** yt-dlp'yi kendi geçici klasörüyle başlatır: tek dosyalık program oraya 85 MB açar ve zorla kapatılırsa silmez. */
-function launch(ctx, args) {
-  const tmp = path.join(os.tmpdir(), `lu-yt-${process.pid}-${++runs}`), env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' };
+function launch(ctx, args, more) {
+  const tmp = path.join(os.tmpdir(), `lu-yt-${process.pid}-${++runs}`), env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1', ...more };
   try { fs.mkdirSync(tmp); Object.assign(env, { TMP: tmp, TEMP: tmp, TMPDIR: tmp }); } catch {}
   const clean = () => fs.rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }, () => {});
   return spawn(ctx.tools.ytdlp, args, { env, windowsHide: true, detached: process.platform !== 'win32' }).on('close', clean).on('error', clean);
@@ -92,7 +93,7 @@ async function inspect(ctx, { url, headers, jar }) {
   const at = new URL(url), one = /(^|\.)youtube\.com$/.test(at.hostname) && at.searchParams.get('v') && at.searchParams.get('list');
   const base = await baseArgs(ctx, { headers }, url);
   const out = await withSession(ctx, { jar }, url, (session) => new Promise((resolve, reject) => {
-    const c = launch(ctx, [...base, ...session, '-J', one ? '--no-playlist' : '--yes-playlist', '--flat-playlist', '--playlist-end', '500', '--', url]);
+    const c = launch(ctx, [...base, ...session, '-J', '--write-subs', one ? '--no-playlist' : '--yes-playlist', '--flat-playlist', '--playlist-end', '500', '--', url]);
     let o = '', e = '';
     const t = setTimeout(() => { killTree(c); reject(new LuError('timeout')); }, 90000);
     c.stdout.setEncoding('utf8').on('data', (d) => { o += d; });
@@ -139,7 +140,9 @@ function formatArgs(q = 'best', url = '') {
     '--merge-output-format', /(^|\.)(youtube(-nocookie)?\.com|youtu\.be)$/.test(hostOf(url)) ? 'mp4/mkv' : 'mp4'];
 }
 
-const FRAG = /-Frag(\d+)(\.part)?$/;
+const FRAG = /-Frag(\d+)(\.part)?$/, stem = (p) => path.basename(p, path.extname(p));
+/** "1:30" ya da "90" -> milisaniye */
+const span = (t, or) => { const p = String(t || '').trim().split(':').map(Number); return t && p.every(Number.isFinite) ? p.reduce((a, b) => a * 60 + b, 0) * 1000 : or; };
 const KEPT = '.eski'; // bağlantısı değişen videoda dosyanın ayrılan son bölümü; yenisi bununla aynı değilse eklenti (parca.py) durdurur
 /** Eklentinin (parca.py) günlüğü: dosyaya eklenen parçaların [sırası, eklenince dosyanın boyu]. Yarım satır sayılmaz. */
 function journal(part) {
@@ -160,7 +163,8 @@ class MediaTask {
    * Arada bilgisayar kapandıysa yalnızca diske işlendiği bilinen bölümler (item.mark) kalır.
    */
   async repair(dir) {
-    const it = this.item, old = it.mark || {}, sure = Math.abs(old.boot - this.ctx.boot) < 10, files = old.files || {}, names = await fs.promises.readdir(dir), at = (f) => path.join(dir, f);
+    const it = this.item, old = it.mark || {}, sure = Math.abs(old.boot - this.ctx.boot) < 10, files = old.files || {}, all = await fs.promises.readdir(dir), at = (f) => path.join(dir, f);
+    const half = (f) => /^ham-.*\.tmp/.test(f), names = all.filter((f) => !half(f)); for (const f of all.filter(half)) await fs.promises.rm(at(f), { force: true, maxRetries: 5 }); // yarım altyazı baştan iner
     const size = (f) => fs.promises.stat(at(f)).then((s) => s.size, () => 0);
     const rm = async (f) => { delete files[f]; await fs.promises.rm(at(f), { force: true, maxRetries: 5 }); };
     const cut = async (f, n) => { if (n < 1) return rm(f); await fs.promises.truncate(at(f), n); if (files[f]) files[f][1] = Math.min(files[f][1], n); };
@@ -194,7 +198,7 @@ class MediaTask {
     const { partPath: dir, mark } = this.item; if (!dir || !mark) return [];
     const names = fs.readdirSync(dir), out = [];
     for (const f of names) {
-      if (FRAG.test(f) || /\.(ytdl|lu|eski)$|\.temp\./.test(f)) continue;
+      if (FRAG.test(f) || /\.(ytdl|lu|eski)$|\.temp\.|\.tmp\b/.test(f)) continue;
       const p = path.join(dir, f), parts = names.includes(f + '.lu');
       if (!parts && f.endsWith('.part') && names.includes(f.slice(0, -5) + '.ytdl')) continue; // eklentisiz parçalı dosyanın nereye dek sağlam olduğu bilinemez
       let end; try { const j = parts && journal(p); end = !j ? [0, fs.statSync(p).size] : j.length > 1 ? [...j.pop(), j.pop()[1]] : j.pop(); } catch {} // o sırada adı değişmiş olabilir
@@ -218,7 +222,6 @@ class MediaTask {
       '--progress-template', 'download:LU|%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes,progress.total_bytes_estimate)s|%(info.format_id)s',
       '--print', 'before_dl:LUNAME|%(filesize,filesize_approx)s|%(duration)s|%(title)s', '--print', 'after_move:LUFILE|%(filepath)s',
       '-P', work, '-o', 'v-%(format_id).60B.%(ext)s'];
-    if (m.subs && !audio) args.push('--sub-langs', m.subs, '--embed-subs');
     if (m.chapters) args.push('--embed-chapters');
     if (m.thumbnail) args.push('--embed-thumbnail');
     if (part) args.push('--download-sections', `*${m.from || '0'}-${m.to || 'inf'}`);
@@ -226,18 +229,66 @@ class MediaTask {
     const rate = Math.min(...ctx.limiters.map((l) => l.rate || Infinity));
     if (Number.isFinite(rate)) args.push('--limit-rate', String(Math.max(1024, Math.floor(rate))));
 
+    const langs = audio ? [] : ctx.subLangs(it), { subsAuto, subsMode } = ctx.settings();
+    // Altyazıyı eklenti (parca.py) seçip arka planda indirir. Eklenti çalışmazsa yt-dlp kendisi iner; o zaman altyazı hatası videoyu düşürebildiğinden altyazısız yinelenir.
+    const env = langs.length ? { LU_ALTYAZI: JSON.stringify({ langs: langs.map(subs.aliases), known: [...subs.KNOWN.keys()], auto: subsAuto }) } : {};
+    const want = langs.length ? ['--write-subs', ...(subsAuto ? ['--write-auto-subs'] : []), '--sub-langs', langs.map((l) => l.replace(/[^\w-]/g, '.') + '.*').join(',')] : [];
     let title = '';
-    const file = await withSession(ctx, it, it.url, (session) => this.once([...args, ...session, '--', it.url], (t) => { title = t; })).catch(async (e) => { await this.checkpoint().catch(() => {}); throw e; });
-    const st = await fs.promises.stat(file).catch(() => null);
-    if (!st) throw new LuError('media', 'dosya bulunamadı', { fatal: true });
-    const ext = path.extname(file), stem = (p) => path.basename(p, path.extname(p));
+    const go = (more) => withSession(ctx, it, it.url, (session) => this.once([...args, ...more, ...session, '--', it.url], (t) => { title = t; }, env));
+    const file = await go(want).catch((e) => { if (want.length && /subtitle/i.test(e.message) && !this.stopped) return go([]); throw e; }).catch(async (e) => { await this.checkpoint().catch(() => {}); throw e; });
+    if (!fs.existsSync(file)) throw new LuError('media', 'dosya bulunamadı', { fatal: true });
+    let extras = langs.length ? await this.subtitles(work, file, langs) : [];
+    if (extras.length && subsMode !== 'file' && await this.embed(file, extras) && subsMode === 'embed') extras = [];
+    if (this.stopped) throw new LuError('aborted');
+    const st = await fs.promises.stat(file), ext = path.extname(file);
     const own = it.nameFixed ? it.name.replace(new RegExp(`\\${ext}$`, 'i'), '') : title || stem(file);
     it.name = sanitizeName(tidy(own) + ext); it.size = it.downloaded = st.size; for (const k of ['mark', 'renewed', 'len']) delete it[k];
-    this.outputs = [file, ...(await fs.promises.readdir(work)).filter((f) => /\.(vtt|srt|ass|lrc|ttml)$/i.test(f) && f.startsWith(stem(file))).map((f) => path.join(work, f))];
+    this.outputs = [file, ...extras];
+  }
+
+  /** İnen altyazılardan istenen dillerdekileri seçip .srt olarak yazar: [{ file, tail, lang, auto }]. Site altyazısı > sayfada görülen > otomatik oluşturulan. */
+  async subtitles(work, main, langs) {
+    const it = this.item, m = it.media || {}, from = span(m.from, 0), to = span(m.to, Infinity), found = [], came = new Set(), code = (l) => subs.langOf(l) || l;
+    for (const f of await fs.promises.readdir(work)) {
+      const raw = /^ham-(\d+|x)-([ma])-\d+$/.exec(f), own = !raw && f.startsWith(stem(main) + '.') && /\.([\w-]+)\.(vtt|srt|ass|ssa)$/i.exec(f); if (!raw && !own) continue;
+      const cues = subs.parse(subs.decode(await fs.promises.readFile(path.join(work, f)))), said = raw ? langs[raw[1]] || '' : own[1];
+      if (cues.length && !subs.images(cues)) { found.push({ lang: subs.settle(code(said), cues), auto: !!raw && raw[2] === 'a', rank: raw && raw[2] === 'a' ? 2 : 0, cues }); if (raw) came.add(raw[1]); }
+    }
+    for (const t of await this.ctx.tracks(it)) found.push({ lang: t.lang, auto: false, rank: 1, cues: subs.parse(t.text) });
+    found.sort((a, b) => a.rank - b.rank || b.cues.length - a.cues.length);
+    let list = langs.map((l) => found.find((x) => x.lang === code(l))).filter(Boolean);
+    if (!list.length) { const free = found.filter((x) => !x.lang); if (free.length === 1) list = free; } // dili anlaşılmayan tek altyazı
+    const out = [];
+    for (const x of list) {
+      const cues = m.from || m.to ? subs.cut(x.cues, from, to) : x.cues, file = path.join(work, `altyazi-${out.length}.srt`); if (!cues.length) continue;
+      await fs.promises.writeFile(file, subs.write(cues)); out.push({ file, tail: (out.length ? '.' + x.lang : '') + '.srt', lang: x.lang, auto: x.auto });
+    }
+    // Sitede olduğu halde inmeyen altyazı kullanıcıya söylenir.
+    const lost = [...new Set((this.offered || []).map((k) => k.split('-')[0]))].filter((i) => langs[i] && !came.has(i)).map((i) => langs[i]).filter((l) => !list.some((x) => x.lang === code(l)));
+    it.subs = [...out.map(({ lang, auto }) => ({ lang, auto })), ...lost.map((l) => ({ lang: code(l), bad: true }))];
+    return out;
+  }
+
+  /** Altyazıları videonun içine koyar. Olmazsa video olduğu gibi kalır, altyazı yanına ayrı dosya olarak konur. */
+  async embed(file, list) {
+    const ext = path.extname(file); if (!/^\.(mp4|m4v|mov|mkv)$/i.test(ext) || this.stopped) return false;
+    const out = file.slice(0, -ext.length) + '.temp' + ext, codec = /mkv/i.test(ext) ? 'srt' : 'mov_text';
+    const args = ['-y', '-nostdin', '-v', 'error', '-i', file, ...list.flatMap((x) => ['-i', x.file]), '-map', '0:v', '-map', '0:a?', ...list.flatMap((x, i) => ['-map', `${i + 1}:0`]), '-map', '0:s?', '-map', '0:t?', '-c', 'copy',
+      ...list.flatMap(({ lang, auto }, i) => { const three = lang && Object.hasOwn(subs.CODES, lang) ? subs.CODES[lang].split(' ').pop() : 'und', name = (lang ? subs.nameIn(lang, lang) : '') + (auto ? ' (auto)' : ''); return [`-c:s:${i}`, codec, `-metadata:s:s:${i}`, `language=${three}`, ...(name ? [`-metadata:s:s:${i}`, `title=${name}`, `-metadata:s:s:${i}`, `handler_name=${name}`] : [])]; }),
+      ...(codec === 'mov_text' ? ['-movflags', '+faststart'] : []), out];
+    this.item.phase = 'merging';
+    const done = await new Promise((ok) => {
+      const c = (this.child = spawn(this.ctx.tools.ffmpeg, args, { windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'ignore'] }));
+      c.on('error', () => ok(false)); c.on('close', (code) => ok(code === 0 && !this.stopped));
+    });
+    this.item.phase = null;
+    if (done) { try { await moveFile(out, file); return true; } catch {} }
+    await fs.promises.rm(out, { force: true, maxRetries: 5 }).catch(() => {});
+    return false;
   }
 
   /** yt-dlp'yi çalıştırır, ilerlemesini izler, çıkan dosyanın yolunu döndürür. */
-  once(args, named) {
+  once(args, named, env) {
     const it = this.item, ctx = this.ctx;
     let base = 0, last = 0, total = 0, expected = 0, fmt = null, file = '', err = '', buf = '';
     const line = (l) => {
@@ -259,10 +310,11 @@ class MediaTask {
         if (expected) it.size = expected;
         ctx.onBytes(it, 0);
       } else if (l.startsWith('LUFILE|')) file = l.slice(7).trim();
+      else if (l.startsWith('LUSUBS|')) this.offered = l.slice(7).trim().split(',').filter(Boolean);
     };
     return new Promise((resolve, reject) => {
       if (this.stopped) return reject(new LuError('aborted'));
-      const c = (this.child = launch(ctx, args));
+      const c = (this.child = launch(ctx, args, env));
       c.stdout.setEncoding('utf8').on('data', (d) => { buf += d; const ls = buf.split(/\r?\n/); buf = ls.pop(); ls.forEach(line); });
       c.stderr.setEncoding('utf8').on('data', (d) => { err = (err + d).slice(-8000); });
       c.on('error', (x) => reject(new LuError('tools', x.message)));

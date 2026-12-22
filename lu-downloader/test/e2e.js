@@ -64,7 +64,7 @@ if (out) fs.mkdirSync(out, { recursive: true });
   assert.match(execFileSync(probeBin, ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', v.path]).toString(), /video[\s\S]*audio/); step('HLS video birleştirildi: ' + path.basename(v.path)); await b.close();
   }
   if (part === 'arayuz') {
-  await w.click('.rail [data-a=settings]'); for (const [i, n] of ['Genel', 'İndirme', 'Kategoriler', 'Tarayıcı', 'Ağ'].entries()) { await w.click(`[data-p="${n}"]`); await w.waitForTimeout(150); await pic('7-ayar-' + (i + 1)); } await w.keyboard.press('Escape');
+  await w.click('.rail [data-a=settings]'); for (const [i, n] of ['Genel', 'İndirme', 'Kategoriler', 'Tarayıcı', 'Video', 'Ağ'].entries()) { await w.click(`[data-p="${n}"]`); await w.waitForTimeout(150); await pic('7-ayar-' + (i + 1)); } await w.keyboard.press('Escape');
   await w.click('.rail [data-a=stats]'); await pic('8-istatistik'); await w.keyboard.press('Escape'); await w.keyboard.press('Control+k'); await pic('9-palet'); await w.keyboard.press('Escape');
   await w.locator('.row').first().click({ button: 'right' }); await pic('10-menu'); await w.keyboard.press('Escape');
   await w.evaluate(() => lu.call('setSettings', { language: 'en' })); await w.waitForTimeout(900); await pic('11-en'); assert.equal(await w.locator('.bar .red').innerText(), 'New download'); step('dil değişimi');

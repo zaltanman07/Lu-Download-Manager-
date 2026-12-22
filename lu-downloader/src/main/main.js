@@ -12,6 +12,7 @@ const { Updater } = require('./updater');
 const QR = require('qrcode');
 const { extractLinks, kindOf, patternIn, withScheme } = require('../core/links');
 const { extOf } = require('../core/categories');
+const { CODES } = require('../core/subs');
 const { readJson, writeJsonAtomic } = require('../core/util');
 
 app.setName('Lu Downloader');
@@ -39,7 +40,7 @@ const tr = () => (m.settings.language === 'auto' ? app.getLocale().startsWith('t
 const L = (a, b) => (tr() ? a : b);
 
 function view(it) {
-  const { headers, secret, jar, finalUrl, etag, lastModified, partPath, unpackTo, segments = [], ...v } = it;
+  const { headers, secret, jar, tracks, texts, extras, finalUrl, etag, lastModified, partPath, unpackTo, segments = [], ...v } = it;
   v.referer = headers.Referer || '';
   const total = it.size > 0 ? it.size : 0;
   if (it.status === 'completed') v.seg = [[0, 1]];
@@ -59,7 +60,7 @@ function view(it) {
 function meta() {
   return {
     settings: m.settings, categories: m.categories.map((c) => ({ ...c, path: m.catDir(c) })), queues: m.queues, stats: m.stats, logins: m.logins.map(({ pass, ...l }) => ({ ...l, hasPass: !!pass })),
-    toolsReady: m.tools.ready, whenDone, bridge: { error: bridge.error, connected: Date.now() - bridge.lastSeen < 90000 }, version: app.getVersion(), locale: tr() ? 'tr' : 'en', scheduledLimit: m.scheduledLimit, quotaUntil: m.quotaUntil, update: updater.state, updateKey: !!updateToken(), phone: { on: !!phone.server, error: phone.error }, projects: m.projects.map(({ seen, ...p }) => p),
+    toolsReady: m.tools.ready, subLangs: Object.keys(CODES), whenDone, bridge: { error: bridge.error, connected: Date.now() - bridge.lastSeen < 90000 }, version: app.getVersion(), locale: tr() ? 'tr' : 'en', scheduledLimit: m.scheduledLimit, quotaUntil: m.quotaUntil, update: updater.state, updateKey: !!updateToken(), phone: { on: !!phone.server, error: phone.error }, projects: m.projects.map(({ seen, ...p }) => p),
   };
 }
 const send = (type, data) => { if (win && !win.isDestroyed()) win.webContents.send('lu', type, data); };
@@ -212,17 +213,17 @@ function writeExtension() {
   fs.writeFileSync(path.join(to, 'config.json'), JSON.stringify({ port: m.settings.bridgePort, token: bridge.token }), { mode: 0o600 });
   return to;
 }
-/** Tarayıcıdan gelen oturum bilgisi: url -> { cookie, jar, title, at }. Yalnızca geldiği adrese gönderilir, arayüze hiç verilmez. */
+/** Tarayıcıdan gelen bilgi: url -> { cookie, jar, title, tracks (sayfadaki altyazılar), at }. Yalnızca geldiği adrese gönderilir, arayüze hiç verilmez. */
 const tickets = new Map(), kindIn = (url) => (tickets.get(url)?.file ? 'http' : kindOf(url));
 const PLAIN = /[\x00-\x08\x0a-\x1f\x7f]/;
-function keepTicket(url, { cookie, jar, title, file } = {}) {
+function keepTicket(url, { cookie, jar, title, file, tracks } = {}) {
   tickets.delete(url);
-  tickets.set(url, { file, cookie: typeof cookie === 'string' && !PLAIN.test(cookie) ? cookie : '', jar: Array.isArray(jar) ? jar.slice(0, 300) : [], title: String(title || '').replace(/^\(\d+\+?\)\s*/, '').trim().slice(0, 200), at: Date.now() });
+  tickets.set(url, { file, tracks: Array.isArray(tracks) ? tracks : [], cookie: typeof cookie === 'string' && !PLAIN.test(cookie) ? cookie : '', jar: Array.isArray(jar) ? jar.slice(0, 300) : [], title: String(title || '').replace(/^\(\d+\+?\)\s*/, '').trim().slice(0, 200), at: Date.now() });
   for (const [k, t] of tickets) { if (tickets.size <= 20000 && Date.now() - t.at < 72e5) break; tickets.delete(k); }
 }
 function withTicket(o) {
   const t = tickets.get(o.url); if (!t) return o;
-  return { ...o, headers: { ...o.headers, ...(t.cookie ? { Cookie: t.cookie } : {}) }, jar: t.jar };
+  return { ...o, headers: { ...o.headers, ...(t.cookie ? { Cookie: t.cookie } : {}) }, jar: t.jar, tracks: t.tracks };
 }
 /** Çıplak yayın adresinin adı "master" ya da "index" olur; onun yerine sayfanın başlığı kullanılır. */
 const stream = (u) => { try { return /\.(m3u8|mpd)$/i.test(new URL(u).pathname); } catch { return false; } };

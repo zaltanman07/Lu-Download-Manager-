@@ -7,6 +7,7 @@ const os = require('os');
 const { HttpTask, normalize, compare } = require('./http-task');
 const { FtpTask } = require('./ftp-task');
 const { MediaTask, inspect } = require('./media');
+const { CODES, cleanTracks, fetchTracks } = require('./subs');
 const { TorrentTask, shutdownTorrents, readTorrent, MAX_FILE } = require('./torrent');
 const { toMagnetURI } = require('parse-torrent');
 const { Tools } = require('./tools');
@@ -16,7 +17,7 @@ const { unzip } = require('./archive');
 const { grab } = require('./grabber');
 const { extractLinks, expandPattern, kindOf, cleanUrl, exactUrl } = require('./links');
 const { DEFAULT_CATEGORIES, categorize, extOf } = require('./categories');
-const { LuError, Limiter, sanitizeName, Names, markWeb, moveFile, writeJsonAtomic, writeJsonSafe, readJson, sparse } = require('./util');
+const { LuError, Limiter, sanitizeName, Names, markWeb, moveFile, exists, writeJsonAtomic, writeJsonSafe, readJson, sparse } = require('./util');
 
 const DEFAULT_SETTINGS = {
   language: 'auto', baseDir: '', maxConcurrent: 4, connections: 16, autoConnections: true, retries: 10,
@@ -26,6 +27,7 @@ const DEFAULT_SETTINGS = {
   proxyMode: 'system', proxy: '', userAgent: '', conflict: 'rename', subfolder: 'none',
   clipboardWatch: true, confirmAdd: true, extractZip: false,
   notifications: true, sound: true, startWithSystem: false, closeToTray: true, miniWindow: false,
+  subs: true, subLang: 'tr', subLang2: 'en', subsAuto: true, subsMode: 'file', // file: videonun yanında .srt, embed: videonun içinde, both: ikisi de
   cookiesBrowser: '', browserMinKB: 100, browserSkip: '', bridgePort: 17845,
   phoneOn: false, phonePort: 17846,
 };
@@ -63,6 +65,9 @@ function cleanSettings(s, baseDir) {
   o.proxyMode = oneOf(o.proxyMode, ['system', 'none', 'manual']);
   o.conflict = oneOf(o.conflict, ['rename', 'overwrite']);
   o.subfolder = oneOf(o.subfolder, ['none', 'host', 'date']);
+  o.subLang = oneOf(o.subLang, Object.keys(CODES));
+  o.subLang2 = oneOf(o.subLang2, ['', ...Object.keys(CODES)]);
+  o.subsMode = oneOf(o.subsMode, ['file', 'embed', 'both']);
   o.proxy = o.proxy.trim();
   o.userAgent = o.userAgent.replace(/[^\x20-\x7e]/g, '').trim();
   o.quota = { on: !!o.quota.on, mb: int(o.quota.mb, 1, 1e8, 1000), hours: int(o.quota.hours, 1, 720, 1) };
@@ -104,6 +109,8 @@ function cleanItem(raw) {
   if (ACTIVE.has(it.status)) it.status = 'queued'; else if (!['queued', 'paused', 'completed', 'error'].includes(it.status)) it.status = 'paused';
   if (it.status === 'error' && !obj(it.error).code) it.error = { code: 'unknown' };
   if (!HASH.test(it.infoHash)) delete it.infoHash; // dosya yolunda kullanılıyor
+  delete it.tracks; for (const k of ['texts', 'subs']) if (it[k]) it[k] = rows(it[k]);
+  if (it.extras) it.extras = Array.isArray(it.extras) && typeof it.path === 'string' ? it.extras.filter((f) => typeof f === 'string' && path.dirname(f) === path.dirname(it.path)) : []; // silinecek dosyalar: yalnızca videonun yanındakiler
   if (it.unpackTo && (typeof it.path !== 'string' || typeof it.unpackTo !== 'string' || path.dirname(it.unpackTo) !== path.dirname(it.path))) delete it.unpackTo;
   return Object.assign(it, { name: it.name || it.url, speed: 0, phase: null, retryAt: 0, autoRetry: 0, rerun: false });
 }
@@ -146,7 +153,7 @@ class Manager extends EventEmitter {
       const it = cleanItem(same && live ? { ...raw, ...obj(live) } : raw);
       if (!it) continue;
       if (it.secret) {
-        try { const { jar, ...h } = JSON.parse(this.open(it.secret) || '{}'); Object.assign(it.headers, h); if (rows(jar).length) it.jar = rows(jar); } catch {}
+        try { const { jar, tracks, ...h } = JSON.parse(this.open(it.secret) || '{}'); Object.assign(it.headers, h); if (rows(jar).length) it.jar = rows(jar); if (cleanTracks(tracks).length) it.tracks = cleanTracks(tracks); } catch {}
         delete it.secret;
       }
       if (!path.isAbsolute(it.dir)) it.dir = this.dirFor(it.category, it.url);
@@ -156,7 +163,7 @@ class Manager extends EventEmitter {
     }
     this.tasks = new Map();
     this.settling = new Map(); // yeni biten, hâlâ diske işlenen dosyalar
-    this.renewing = new Set();
+    this.renewing = new Set(); this.reading = new Map(); // öğe -> inmekte olan sayfa altyazıları
     this.global = new Limiter();
     this.itemLimiters = new Map();
     this.counters = new Map();
@@ -169,6 +176,7 @@ class Manager extends EventEmitter {
     this.clock();
     this.pump();
     for (const it of this.items.values()) if (it.status === 'completed' && it.unpackTo) { this.names.hold(it.unpackTo); this.unpack(it); }
+    for (const it of this.items.values()) if (it.status === 'completed' && (it.tracks || it.texts)) this.addTexts(it).catch(() => {});
   }
 
   // ── Kayıt ──────────────────────────────────────────────
@@ -191,8 +199,8 @@ class Manager extends EventEmitter {
       const t = this.tasks.get(it.id);
       if (t && t.written && it.status !== 'completed') Object.assign(rest, t.safe || { segments: [], downloaded: 0 }, { live: { segments: it.segments, downloaded: it.downloaded } });
       // Çerez ve kimlik bilgisi diske yalnızca işletim sisteminin anahtarıyla şifreli yazılır.
-      const { Cookie, Authorization, ...open } = headers, { jar, ...plain } = rest;
-      const secret = Cookie || Authorization || jar ? this.seal(JSON.stringify({ Cookie, Authorization, jar })) : '';
+      const { Cookie, Authorization, ...open } = headers, { jar, tracks, ...plain } = rest;
+      const secret = Cookie || Authorization || jar || tracks ? this.seal(JSON.stringify({ Cookie, Authorization, jar, tracks })) : '';
       return { ...plain, headers: open, ...(secret ? { secret } : {}) };
     });
     return {
@@ -332,11 +340,13 @@ class Manager extends EventEmitter {
       connections: o.connections ? int(o.connections, 1, 32, 16) : 0, limitKB: o.limitKB ? int(o.limitKB, 1, 10485760, 0) : 0,
       checksum: normalizeSum(o.checksum), media: o.media || null, order: ++ix.order,
       ...(kind === 'media' && rows(o.jar).length ? { jar: rows(o.jar).slice(0, 300) } : {}),
+      ...(['media', 'http'].includes(kind) && cleanTracks(o.tracks).length ? { tracks: cleanTracks(o.tracks) } : {}),
       ...(kind === 'torrent' && HASH.test(magnetHash(url)) ? { infoHash: magnetHash(url) } : {}),
     };
     ix.urls.set(key, it);
     this.items.set(it.id, it);
     this.changed(it);
+    if (it.tracks) this.texts(it); // adreslerin süresi dolmadan
     if (o.now) this.start(it.id); else this.pump();
     return it.id;
   }
@@ -430,6 +440,7 @@ class Manager extends EventEmitter {
       httpOptions: (i) => this.httpOptions(i),
       onMeta: (i, head) => this.onMeta(i, head),
       workDir: (i) => this.workDir(i), boot: BOOT,
+      subLangs: (i) => this.subLangs(i), tracks: (i) => Promise.race([this.texts(i), new Promise((r) => setTimeout(r, 10000, []).unref())]), // inmeyen altyazı biten videoyu bekletmez
       room: (dir, size) => this.room(dir, size),
       torrentFile: (hash) => this.torrentFile(hash), keepTorrent: (hash, data) => this.keepTorrent(hash, data),
       // Torrentin yazacağı dosya ya da klasör. Var olanın üstüne yazılmaz; ownPath: bu indirme oluşturdu, yarım kalırsa silinebilir.
@@ -440,6 +451,36 @@ class Manager extends EventEmitter {
       onBytes: (i, n) => { this.counters.set(i.id, (this.counters.get(i.id) || 0) + n); if (n) this.countQuota(n); },
       applyTorrentLimits: (c) => this.torrentLimits(c),
     };
+  }
+
+  // ── Altyazı ────────────────────────────────────────────
+  /** Bu videoda istenen altyazı dilleri, önem sırasıyla. media.subs: tek dil, '' = istemiyor, yoksa ayarlardaki diller. */
+  subLangs(it) {
+    const s = this.settings, one = obj(it.media).subs;
+    if (one === '') return [];
+    return one && one !== 'auto' ? [String(one).slice(0, 60)] : s.subs ? [...new Set([s.subLang, s.subLang2])].filter(Boolean) : [];
+  }
+  /** Tarayıcının sayfada gördüğü altyazılardan istenen dillerdekiler. Bir kez iner, video bitene dek kayıtta durur. */
+  texts(it) {
+    const langs = this.subLangs(it); if (!it.tracks || !langs.length) return Promise.resolve(it.texts || []);
+    if (!this.reading.has(it.id)) this.reading.set(it.id, fetchTracks(it.tracks, langs, this.httpOptions({ headers: { Referer: it.headers.Referer, 'User-Agent': it.headers['User-Agent'] } })).catch(() => []).then((list) => {
+      this.reading.delete(it.id); if (list.length) { it.texts = list; delete it.tracks; this.touch(); }
+      return list;
+    }));
+    return this.reading.get(it.id);
+  }
+  /** Düz video dosyasının sayfadaki altyazısı videonun yanına yazılır. Videoyu bekletmez. */
+  async addTexts(it) {
+    const langs = this.subLangs(it), list = langs.length ? await this.texts(it) : []; delete it.tracks; delete it.texts;
+    if (!langs.length || !this.items.has(it.id) || !it.path) return;
+    it.subs = []; it.extras = [];
+    for (const t of list) { const f = await this.beside(it.path, (it.extras.length ? '.' + t.lang : '') + '.srt'); await fs.promises.writeFile(f, t.text).then(() => { it.extras.push(f); it.subs.push({ lang: t.lang }); }, () => {}); this.names.release(f); }
+    this.changed(it);
+  }
+  /** Videonun yanına konacak dosyanın yolu: "Film.mp4" -> "Film.srt". Oynatıcı aynı adlı altyazıyı kendisi açar. */
+  async beside(main, tail) {
+    const f = main.slice(0, main.length - path.extname(main).length) + tail;
+    return this.settings.conflict !== 'overwrite' && await exists(f) ? this.names.claim(path.dirname(f), path.basename(f)) : f;
   }
 
   /** Sunucu yanıtı gelince gerçek ad, kategori ve klasör kesinleşir. */
@@ -512,6 +553,7 @@ class Manager extends EventEmitter {
     try { await this.dropPart(it); } finally { this.renewing.delete(id); }
     if (!this.items.has(id)) return;
     Object.assign(it, { status: 'queued', downloaded: 0, segments: [], size: -1, resumable: null, path: null, error: null, finished: 0, autoRetry: 0, retryAt: 0, extracted: null, checksumOk: null });
+    delete it.subs; delete it.extras;
     this.changed(it); this.pump();
   }
 
@@ -527,7 +569,7 @@ class Manager extends EventEmitter {
       if (it.status !== 'completed') await this.dropPart(it);
       this.itemLimiters.delete(it.id); this.counters.delete(it.id);
       const file = it.path || it.replacePath, junk = it.kind === 'torrent' && it.ownPath && it.status !== 'completed'; // yarım torrent dosyaları tamamlanmış gibi görünür
-      if (file && (deleteFiles || junk)) this.emit('trash', file);
+      if (file && (deleteFiles || junk)) for (const f of [file, ...(it.extras || [])]) this.emit('trash', f);
       if (it.kind === 'torrent') {
         this.names.release(it.path);
         if (it.infoHash && ![...this.items.values()].some((o) => o.infoHash === it.infoHash)) await fs.promises.rm(this.torrentFile(it.infoHash), { force: true }).catch(() => {});
@@ -578,11 +620,12 @@ class Manager extends EventEmitter {
     try { return await compare(it, u, this.httpOptions({ headers: this.headersFor(it, u, headers) })); } catch (e) { throw normalize(e); }
   }
   /** Bağlantıyı değiştirip kaldığı yerden sürdürür. fresh: dosya başka, inen kısmı bırakıp baştan indir. */
-  async renew(id, { url, headers, jar, fresh }) {
+  async renew(id, { url, headers, jar, tracks, fresh }) {
     const it = this.items.get(id), t = this.tasks.get(id); if (!it || it.status === 'completed') throw new LuError('notfound');
     this.newUrl(it, url); // geçersizse hiçbir şeye dokunmadan
     if (fresh && t) { this.pause(id); await t.finished; }
     this.update(id, { url, headers, jar });
+    if (cleanTracks(tracks).length && !it.texts) { it.tracks = cleanTracks(tracks); this.texts(it); }
     if (fresh) await this.redownload(id); else this.resume(id);
   }
   async rename(id, name) {
@@ -593,7 +636,11 @@ class Manager extends EventEmitter {
       if (to !== it.path) {
         const caseOnly = to.toUpperCase() === it.path.toUpperCase();
         if (!caseOnly && fs.existsSync(to)) throw new LuError('exists');
-        await moveFile(it.path, to).catch((e) => { throw normalize(e); }); it.path = to;
+        await moveFile(it.path, to).catch((e) => { throw normalize(e); });
+        // Yanındaki altyazı da aynı adı alır, yoksa oynatıcı bulamaz.
+        const stem = (p) => p.slice(0, p.length - path.extname(p).length), old = stem(it.path);
+        if (it.extras) for (const [i, f] of it.extras.entries()) if (f.startsWith(old + '.')) { const x = stem(to) + f.slice(old.length); if (!(await exists(x))) await moveFile(f, x).then(() => { it.extras[i] = x; }, () => {}); }
+        it.path = to;
       }
     }
     it.name = n; it.nameFixed = true; this.changed(it);
@@ -773,6 +820,7 @@ class Manager extends EventEmitter {
     Object.assign(it, { status: 'completed', finished: Date.now(), segments: [], finalUrl: null, syncAt: Date.now(), error: null, autoRetry: 0 });
     for (const k of ['Cookie', 'Authorization']) delete it.headers[k];
     delete it.jar;
+    if (it.kind === 'http' && (it.tracks || it.texts)) this.addTexts(it).catch(() => {}); else { delete it.tracks; delete it.texts; }
     if (this.settings.extractZip && it.path && extOf(it.path) === 'zip') await this.unpack(it);
     this.stats.count++; const c = (this.stats.cats[it.category] ||= { n: 0, b: 0 }); c.n++; c.b += Math.max(0, it.size);
     this.tell('done', it);
@@ -788,7 +836,7 @@ class Manager extends EventEmitter {
     delete it.unpackTo; this.changed(it);
   }
 
-  /** İnen dosyayı kalıcı adına taşır. outputs: çalışma klasöründeki dosyalar, ilki asıl dosya, ötekiler altyazı gibi ekler. */
+  /** İnen dosyayı kalıcı adına taşır. outputs: çalışma klasöründeki dosyalar; ilki asıl dosya, ötekiler altyazılar ({ file, tail }). */
   async place(it, outputs) {
     const part = it.partPath, main = outputs ? outputs[0] : part;
     const replace = it.replacePath && ![...this.items.values()].some((o) => o !== it && o.path === it.replacePath) ? it.replacePath : null;
@@ -796,8 +844,8 @@ class Manager extends EventEmitter {
     this.names.hold(to);
     try {
       await moveFile(main, to);
-      const stem = (p) => p.slice(0, p.length - path.extname(p).length);
-      for (const f of (outputs || []).slice(1)) await moveFile(f, stem(to) + f.slice(stem(main).length)).catch(() => {});
+      if (outputs && outputs.length > 1) it.extras = [];
+      for (const { file, tail } of (outputs || []).slice(1)) { const f = await this.beside(to, tail); await moveFile(file, f).then(() => it.extras.push(f), () => {}); this.names.release(f); }
     } finally { this.names.release(to); }
     it.path = to; it.name = path.basename(to); it.replacePath = null;
     if (outputs) await this.dropPart(it); else { it.partPath = null; this.names.release(part); }

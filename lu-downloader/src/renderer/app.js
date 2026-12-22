@@ -106,6 +106,7 @@ function paintDetail() {
   if (p.dataset.id !== i.id || p.hidden) { p.hidden = false; p.dataset.id = i.id; p.innerHTML = '<div style="min-width:0"><h2></h2><canvas class="map"></canvas><dl></dl></div><div class="gr"><div class="gh"><span></span><span></span></div><canvas class="g"></canvas></div>'; }
   $('h2', p).textContent = i.name; paintSegs($('.map', p), i, 22);
   const rowsD = [['Durum', statusText(i)], ['Boyut', i.size >= 0 ? (i.status === 'completed' ? fmtSize(i.size) : `${fmtSize(i.downloaded)} / ${fmtSize(i.size)}`) : fmtSize(i.downloaded)], ['Etkin bağlantı', i.kind === 'http' ? `${i.live || 0}` : i.kind === 'torrent' ? `${i.peers || 0} ${T('Eş').toLowerCase()}` : '—'], ['Kalan süre', fmtTime(eta(i))], ['Konum', i.path || i.dir], ['Kaynak', i.url]];
+  if (i.subs) rowsD.splice(2, 0, ['Altyazı', i.subs.map((s) => langName(s.lang) + (s.bad ? ` (${T('alınamadı')})` : s.auto ? ` (${T('otomatik')})` : '')).join(', ') || T('Bulunamadı')]);
   const why = i.error || {}; if (why.message && why.message !== why.code && why.code !== 'http') rowsD[0][1] = `${errText(why)}: ${why.message}`; // ayrıntısı da görünsün
   if (i.checksumOk) rowsD[0][1] += ` · ${T('Doğrulandı')}`; if (i.extracted) rowsD[0][1] += ` · ${T('Arşiv açıldı')}`; if (i.extracted === false) rowsD[0][1] += ` · ${T('Arşiv açılamadı')}`;
   const html = rowsD.map(([a, b]) => `<dt>${T(a)}</dt><dd title="${esc(b)}">${esc(b)}</dd>`).join(''), dl = $('dl', p); if (dl._h !== html && !(getSelection().toString() && dl.contains(getSelection().anchorNode))) { dl.innerHTML = html; dl._h = html; }

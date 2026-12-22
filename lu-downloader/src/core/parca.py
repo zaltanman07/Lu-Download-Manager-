@@ -2,7 +2,12 @@
 # 1. Dosyaya eklenen her parçadan sonra yanına "sıra boy" satırı yazar. yt-dlp birkaç parçayı aynı anda indirirken kendi
 #    kaydına (.ytdl) henüz eklenmemiş bir parçanın sırasını yazabiliyor; o kayıtla sürdürülen videoda parça eksik ya da çift kalıyor.
 # 2. Bağlantısı değişen videoda, ayrılan son bölüm (.eski) yeni bağlantıdan gelenle aynı değilse hiçbir şey yazmadan durur.
+# 3. LU_ALTYAZI verilmişse istenen dillerin altyazısını video inerken arka planda indirir; dosyaları uygulama işler (subs.js).
+#    Altyazı videoyu ne bekletir ne düşürür: bulunamayan, inmeyen ya da takılan altyazı atlanır.
+# 4. Sitenin altyazı listesi okunamazsa video yine açılır.
+import json
 import os
+import re
 import sys
 
 
@@ -68,3 +73,175 @@ try:
     HttpFD.real_download = real_download
 except Exception:
     pass
+
+try:
+    from yt_dlp.extractor.common import InfoExtractor
+
+    def forgiving(real):
+        def extract(self, *args, **kwargs):
+            try:
+                return real(self, *args, **kwargs)
+            except Exception as e:
+                self.report_warning(f'LUSUBS: {e}')
+                return {}
+        return extract
+
+    InfoExtractor.extract_subtitles = forgiving(InfoExtractor.extract_subtitles)
+    InfoExtractor.extract_automatic_captions = forgiving(InfoExtractor.extract_automatic_captions)
+except Exception:
+    pass
+
+WANT = json.loads(os.environ.get('LU_ALTYAZI') or 'null')  # {langs: [[kod, öbür yazılışları...]], known: bilinen dil adları, auto: konuşmadan çıkarılan da olur mu}
+if WANT:
+    try:
+        import concurrent.futures.thread as pools
+        import threading
+        import time
+
+        from yt_dlp import YoutubeDL
+        from yt_dlp.downloader import get_suitable_downloader
+        from yt_dlp.networking import Request
+        from yt_dlp.utils import DownloadError, dfxp2srt
+
+        SKIP = ('json', 'json3', 'srv1', 'srv2', 'srv3', 'mhtml')
+
+        def norm(key):
+            return str(key or '').lower().replace('_', '-')
+
+        def words(key):
+            return {w for w in re.split(r'[\W\d_]+', norm(key)) if w}
+
+        def texts(formats):
+            """Aynı altyazının okunabilen biçimlerinden en uygunu. Yayın listesinde aynı dilden iki tane olabilir: biri yalnızca yabancı konuşmaların çevirisidir."""
+            usable = [f for f in formats or [] if (f.get('url') or f.get('data')) and f.get('ext') not in SKIP]
+            live = [f for f in usable if str(f.get('protocol')).startswith('m3u8')]
+            if live:
+                return list({f['url']: f for f in live}.values())[:2]
+            return [max(usable, key=lambda f: ('ttml', 'ass', 'vtt', 'srt').index(f['ext']) if f.get('ext') in ('ttml', 'ass', 'vtt', 'srt') else -1)] if usable else []
+
+        def best(subs, names, human=()):
+            """Dile en uygun altyazı ve sırası. human: insan yapımı altyazıların dilleri; onlardan çevrilen, konuşmadan çıkarılıp çevrilenden iyidir."""
+            found = 9, []
+            for key, formats in (subs or {}).items():
+                k = norm(key)
+                base, _, rest = k.partition('-')
+                rank = (0 if k == names[0] + '-orig' else 1 if base == names[0] and rest in human else 2 if k == names[0]
+                        else 3 if base == names[0] else 4 if words(k) & set(names) else 9)
+                if rank < found[0] and texts(formats):
+                    found = rank, texts(formats)
+            return found
+
+        def choose(manual, auto):
+            human, out = {norm(k) for k in manual or {}}, {}
+            for i, names in enumerate(WANT['langs']):
+                _, subs = best(manual, names)
+                kind = 'm'
+                if not subs and WANT.get('auto'):
+                    rank, subs = best(auto, names, human)
+                    kind = 'a'
+                    if rank and out:
+                        subs = []  # ikinci dilin çevirisi, ilki varken gereksiz; konuşulan dilin kendisi (-orig) alınır
+                out.update({f'{i}-{kind}-{n}': f for n, f in enumerate(subs)})
+            if sum(1 for k in out if k.endswith('-m-0')) < len(WANT['langs']):  # dili anlaşılmayanlar: içeriğine bakılır
+                known = set(WANT.get('known') or ())
+                free = [v for k, v in (manual or {}).items() if k != 'live_chat' and not words(k) & known and not re.match(r'[a-z]{2,3}(-|$)', norm(k).replace('und', ''))]
+                each = [f for v in free for f in ([x for y in v for x in texts([y])] if str(v[0].get('protocol')).startswith('m3u8') else texts(v))]
+                out.update({f'x-m-{n}': f for n, f in enumerate(each[:4])})
+            return out
+
+        class Side:
+            """Altyazı indiricisinin gördüğü ydl: ekrana yazmaz, hatada yalnızca o altyazıyı bırakır."""
+
+            def __init__(self, ydl):
+                self.ydl, self.gone, self.beat, self.seen = ydl, False, time.monotonic(), set()
+                self.params = {**ydl.params, 'noprogress': True, 'quiet': True, 'ratelimit': None, 'throttledratelimit': None, 'retries': 3, 'fragment_retries': 3, 'extractor_retries': 1,
+                               'concurrent_fragment_downloads': 6, 'skip_unavailable_fragments': True, 'continuedl': False, '_no_ytdl_file': True, 'external_downloader': None}
+
+            def __getattr__(self, name):
+                return getattr(self.ydl, name)
+
+            def urlopen(self, req):
+                if self.gone:
+                    raise DownloadError('bitti')
+                req = Request(req) if isinstance(req, str) else req
+                req.extensions.setdefault('timeout', 15)
+                res = self.ydl.urlopen(req)
+                if req.url not in self.seen:  # yinelenen istek ilerleme sayılmaz
+                    self.seen.add(req.url)
+                    self.beat = time.monotonic()
+                return res
+
+            def report_error(self, message=None, *args, is_error=True, **kwargs):
+                if is_error:
+                    raise DownloadError(str(message))
+
+            trouble = report_error
+
+            def to_screen(self, *args, **kwargs):
+                pass
+
+            to_stderr = report_warning = write_debug = report_file_already_downloaded = to_screen
+
+        def fetch(side, info, sub, path):
+            def get(sub):
+                sub.setdefault('http_headers', info.get('http_headers'))
+                if sub['http_headers'] is None:
+                    sub['http_headers'] = side._calc_headers(sub)
+                part = path + '.tmp'
+                get_suitable_downloader(sub, side.params)(side, side.params).download(part, sub, True)
+                with open(part, 'rb') as f:
+                    return f.read()
+            try:
+                raw = sub['data'].encode() if sub.get('data') else get({**sub})
+                if raw.lstrip()[:7] == b'#EXTM3U':
+                    raw = get({**sub, 'ext': 'vtt', 'protocol': 'm3u8_native'})
+                if b'<tt' in raw[:4000]:
+                    raw = dfxp2srt(raw).encode()
+                with open(path + '.tmp', 'wb') as f:
+                    f.write(raw)
+                os.replace(path + '.tmp', path)
+            except Exception:
+                pass
+
+        def process_subtitles(self, video_id, manual, auto):
+            return choose(manual, auto) or None
+
+        def _write_subtitles(self, info, filename):
+            subs = info.get('requested_subtitles') or {}
+            if info.get('is_live'):
+                subs = {}
+            sys.stdout.write(f"LUSUBS|{','.join(subs)}\n")
+            sys.stdout.flush()
+            side, folder = Side(self), os.path.dirname(filename)
+            jobs = []
+            for name, sub in subs.items():
+                path = os.path.join(folder, 'ham-' + name)
+                if not os.path.exists(path):
+                    jobs.append(threading.Thread(target=fetch, args=(side, info, sub, path), daemon=True))
+                    jobs[-1].start()
+            self._lu_subs = side, jobs
+            return []
+
+        _post, _close = YoutubeDL.post_process, YoutubeDL.close
+
+        def post_process(self, filename, info, files_to_move=None):
+            result = _post(self, filename, info, files_to_move)
+            side, jobs = getattr(self, '_lu_subs', (None, []))
+            start = time.monotonic()
+            while any(j.is_alive() for j in jobs) and time.monotonic() < min(start + 120, max(side.beat, start) + 10):  # video bitti: ilerlemeyen altyazı 10 saniyeden çok beklenmez
+                time.sleep(0.05)
+            return result
+
+        def close(self):
+            side, _ = getattr(self, '_lu_subs', (None, []))
+            if side:
+                side.gone = True
+                pools._threads_queues.clear()  # program kapanırken takılan altyazı isteğini beklemesin
+            return _close(self)
+
+        YoutubeDL.process_subtitles = process_subtitles
+        YoutubeDL._write_subtitles = _write_subtitles
+        YoutubeDL.post_process = post_process
+        YoutubeDL.close = close
+    except Exception:
+        pass

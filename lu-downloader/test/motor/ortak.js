@@ -11,7 +11,7 @@ async function go(par = 6) {
   await Promise.all(Array.from({ length: Math.max(1, Math.ceil(par / (SLOW > 1 ? 2 : 1))) }, async () => { while (q.length) {
     const [name, fn, ms] = q.shift(), t0 = Date.now(), clean = []; let to;
     try { await Promise.race([fn((c) => clean.push(c)), new Promise((_, no) => { to = setTimeout(() => no(new Error('zaman aşımı')), ms); })]); console.log(`✓ ${name} (${((Date.now() - t0) / 1000).toFixed(1)} sn)`); }
-    catch (e) { bad.push(name); console.log(`✗ ${name}\n    ${String(e.stack || e).split('\n').slice(0, 5).join('\n    ')}`); }
+    catch (e) { bad.push(name); console.log(`✗ ${name}\n    ${String(e.stack || e).split('\n').slice(0, 24).join('\n    ')}`); }
     clearTimeout(to); for (const c of clean.reverse()) { try { await c(); } catch {} } // son açılan ilk kapanır
   } }));
   for (const s of skipped) console.log('ATLANDI:', s);

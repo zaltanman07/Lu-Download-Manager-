@@ -14,7 +14,7 @@
   const size = (b) => (b > 0 ? (b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : Math.max(1, Math.round(b / 1048576)) + ' MB') : '');
   const alive = () => { try { return !!chrome.runtime.id; } catch { return false; } }; // eklenti kaldırılınca ya da yenilenince false
   const ask = async (m) => { try { return await chrome.runtime.sendMessage(m); } catch { return null; } };
-  function destroy() { end.abort(); clearTimeout(hide); if (host) host.remove(); host = null; }
+  function destroy() { end.abort(); try { chrome.runtime.onMessage.removeListener(tell); } catch {} clearTimeout(hide); if (host) host.remove(); host = null; }
   on('lu-downloader-yeni', destroy);
 
   // Akış sayfasında (Instagram, X, TikTok…) adres çubuğundaki sayfa değil, videonun kendi gönderisi indirilmeli.
@@ -30,6 +30,20 @@
     for (let n = v, i = 0; n && i < 30; n = n.parentElement || n.getRootNode().host, i++) for (const a of n.querySelectorAll('a[href]')) { const u = fit(a.href); if (u) return u; }
     return '';
   }
+
+  /** Videonun sayfadaki altyazıları. Yalnızca bu sayfada geçerli adresi (blob:) olanın metni okunup gönderilir. */
+  async function tracks(v) {
+    const out = []; let room = 3e6;
+    for (const t of v ? [...v.querySelectorAll('track[src]')].slice(0, 12) : []) {
+      if (!/^(subtitles|captions)$/.test(t.kind)) continue;
+      const x = { lang: t.srclang, name: t.label }; if (/^https?:/.test(t.src)) { out.push({ ...x, url: t.src }); continue; }
+      try { const text = await (await fetch(t.src)).text(); if ((room -= text.length) > 0) out.push({ ...x, text }); } catch {}
+    }
+    return out;
+  }
+  const area = (v) => { const b = v.getBoundingClientRect(); return b.width * b.height; };
+  const tell = (m, sender, reply) => { if (m.t !== 'tracks') return; tracks([...document.getElementsByTagName('video')].sort((a, b) => area(b) - area(a))[0]).then(reply); return true; }; // araç çubuğundan ya da sağ tıktan istendi
+  chrome.runtime.onMessage.addListener(tell);
 
   function make() {
     host = document.createElement('div'); host.style.cssText = 'all:initial;position:fixed;z-index:2147483647;display:none';
@@ -68,7 +82,7 @@
       : [...(o.heights.length ? o.heights.map((h) => [String(h.height), h.height + 'p', size(h.size)]) : [['best', T('En iyi kalite'), '']]), ['mp3', T('Yalnızca ses (MP3)'), size(o.audioSize)], ['more', T('Diğer seçenekler…'), '']];
     menu.replaceChildren(...rows.map(([q, t, s]) => {
       const b = el('button', '', t); b.setAttribute('role', 'menuitem'); if (s) b.append(el('small', '', s));
-      b.addEventListener('click', async (e) => { if (!e.isTrusted) return; say('Gönderiliyor…'); const r = await ask({ t: 'pick', ...what, quality: q, title: o.title }); say(!r ? 'Gönderilemedi. Lu Downloader açık mı?' : r.error ? MSG[r.error] || 'Video okunamadı.' : r.duplicate ? 'Bu video zaten listende.' : 'Lu Downloader’a gönderildi.'); setTimeout(() => { if (my === run) close(); }, 1800); });
+      b.addEventListener('click', async (e) => { if (!e.isTrusted) return; say('Gönderiliyor…'); const r = await ask({ t: 'pick', ...what, quality: q, title: o.title, tracks: await tracks(v) }); say(!r ? 'Gönderilemedi. Lu Downloader açık mı?' : r.error ? MSG[r.error] || 'Video okunamadı.' : r.duplicate ? 'Bu video zaten listende.' : 'Lu Downloader’a gönderildi.'); setTimeout(() => { if (my === run) close(); }, 1800); });
       return b;
     }));
     menu.querySelector('button').focus();
