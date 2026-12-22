@@ -13,7 +13,7 @@ const QR = require('qrcode');
 const { extractLinks, kindOf, patternIn, withScheme } = require('../core/links');
 const { extOf } = require('../core/categories');
 const { CODES } = require('../core/subs');
-const { readJson, writeJsonAtomic } = require('../core/util');
+const { readJson, writeJsonAtomic, steady } = require('../core/util');
 
 app.setName('Lu Downloader');
 if (process.env.PORTABLE_EXECUTABLE_DIR) app.setPath('userData', path.join(process.env.PORTABLE_EXECUTABLE_DIR, 'Lu Downloader Veri')); // taşınabilir sürüm
@@ -60,7 +60,7 @@ function view(it) {
 function meta() {
   return {
     settings: m.settings, categories: m.categories.map((c) => ({ ...c, path: m.catDir(c) })), queues: m.queues, stats: m.stats, logins: m.logins.map(({ pass, ...l }) => ({ ...l, hasPass: !!pass })),
-    toolsReady: m.tools.ready, subLangs: Object.keys(CODES), whenDone, bridge: { error: bridge.error, connected: Date.now() - bridge.lastSeen < 90000 }, version: app.getVersion(), locale: tr() ? 'tr' : 'en', scheduledLimit: m.scheduledLimit, quotaUntil: m.quotaUntil, update: updater.state, updateKey: !!updateToken(), phone: { on: !!phone.server, error: phone.error }, projects: m.projects.map(({ seen, ...p }) => p),
+    toolsReady: m.tools.ready, subLangs: Object.keys(CODES), whenDone, bridge: { error: bridge.error, connected: steady() - bridge.lastSeen < 90000 }, version: app.getVersion(), locale: tr() ? 'tr' : 'en', scheduledLimit: m.scheduledLimit, quotaUntil: m.quotaUntil, update: updater.state, updateKey: !!updateToken(), phone: { on: !!phone.server, error: phone.error }, projects: m.projects.map(({ seen, ...p }) => p),
   };
 }
 const send = (type, data) => { if (win && !win.isDestroyed()) win.webContents.send('lu', type, data); };
@@ -222,8 +222,8 @@ const tickets = new Map(), kindIn = (url) => (tickets.get(url)?.file ? 'http' : 
 const PLAIN = /[\x00-\x08\x0a-\x1f\x7f]/;
 function keepTicket(url, { cookie, jar, title, file, tracks } = {}) {
   tickets.delete(url);
-  tickets.set(url, { file, tracks: Array.isArray(tracks) ? tracks : [], cookie: typeof cookie === 'string' && !PLAIN.test(cookie) ? cookie : '', jar: Array.isArray(jar) ? jar.slice(0, 300) : [], title: String(title || '').replace(/^\(\d+\+?\)\s*/, '').trim().slice(0, 200), at: Date.now() });
-  for (const [k, t] of tickets) { if (tickets.size <= 20000 && Date.now() - t.at < 72e5) break; tickets.delete(k); }
+  tickets.set(url, { file, tracks: Array.isArray(tracks) ? tracks : [], cookie: typeof cookie === 'string' && !PLAIN.test(cookie) ? cookie : '', jar: Array.isArray(jar) ? jar.slice(0, 300) : [], title: String(title || '').replace(/^\(\d+\+?\)\s*/, '').trim().slice(0, 200), at: steady() });
+  for (const [k, t] of tickets) { if (tickets.size <= 20000 && steady() - t.at < 72e5) break; tickets.delete(k); }
 }
 function withTicket(o) {
   const t = tickets.get(o.url); if (!t) return o;
@@ -244,10 +244,10 @@ async function inspectVideo(o) {
 const inspected = new Map();
 async function inspectFor(b) {
   if (!/^https?:/i.test(b.url)) throw Object.assign(new Error(), { code: 'url' });
-  for (const [k, v] of inspected) if (Date.now() - v.at > 3e5) inspected.delete(k);
+  for (const [k, v] of inspected) if (steady() - v.at > 3e5) inspected.delete(k);
   let e = inspected.get(b.url);
   if (!e) {
-    e = { at: Date.now() }; inspected.set(b.url, e);
+    e = { at: steady() }; inspected.set(b.url, e);
     e.p = inspectVideo({ url: b.url, headers: headersOf(b) }).then((v) => ({ ok: true, title: v.title, playlist: v.playlist, count: v.entries ? v.entries.length : 0, heights: v.heights || [], audioSize: v.audioSize || 0 }), (x) => { inspected.delete(b.url); return { ok: true, error: x.code || 'media' }; });
   }
   return Promise.race([e.p, new Promise((r) => setTimeout(() => r({ ok: true, pending: true, setup: !m.tools.ready }), 20000))]);

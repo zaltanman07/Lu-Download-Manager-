@@ -27,6 +27,9 @@ function sleep(ms, signal) {
   });
 }
 
+/** Şu an (ms). Date.now() bilgisayarın saati düzeltilince geriye ya da ileriye sıçrar, bu sıçramaz; süre ölçen her yer bunu kullanır. */
+const steady = () => performance.timeOrigin + performance.now();
+
 /** Hız sınırlayıcı. rate = bayt/sn, 0 = sınırsız. */
 class Limiter {
   constructor(rate = 0) { this.rate = rate; this.next = 0; }
@@ -36,12 +39,12 @@ class Limiter {
   }
   async take(bytes, signal) {
     if (!this.rate) return;
-    const now = Date.now();
+    const now = steady();
     this.next = Math.max(this.next, now - 100) + (bytes / this.rate) * 1000;
     // Kısa dilimlerle bekle ki sınır kaldırıldığında indirme hemen hızlansın.
     const until = this.next;
     while (this.rate && this.next >= until) {
-      const left = until - Date.now();
+      const left = until - steady();
       if (left <= 4) return;
       await sleep(Math.min(left, 250), signal);
     }
@@ -191,4 +194,4 @@ const sparse = {
   clear(file) { return this.run(file, false); },
 };
 
-module.exports = { sparse, LuError, sleep, Limiter, trimEnd, sanitizeName, fitName, splitExt, Names, Unique, markWeb, moveFile, exists, writeJsonAtomic, writeJsonSafe, readJson };
+module.exports = { sparse, LuError, sleep, Limiter, steady, trimEnd, sanitizeName, fitName, splitExt, Names, Unique, markWeb, moveFile, exists, writeJsonAtomic, writeJsonSafe, readJson };

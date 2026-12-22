@@ -8,7 +8,7 @@ const crypto = require('crypto');
 const { pipeline } = require('stream/promises');
 const { Transform } = require('stream');
 const { request, readBody } = require('./http');
-const { LuError } = require('./util');
+const { LuError, steady } = require('./util');
 
 const YT_BASE = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/';
 const YT_FILE = {
@@ -92,9 +92,9 @@ class Tools {
    * yenisine bakar; yeni sürüm kurulduysa true döner.
    */
   async freshen(hours) {
-    const at = await fs.promises.stat(this.ytdlp).then((s) => s.mtimeMs, () => 0), now = Date.now();
-    if (!this.updating && (now - at < hours * 36e5 || now - this.tried < 36e5)) return false;
-    this.tried = now; return this.updateYtdlp();
+    const age = Date.now() - await fs.promises.stat(this.ytdlp).then((s) => s.mtimeMs, () => 0); // eksiyse saat o zaman ileriymiş
+    if (!this.updating && ((age >= 0 && age < hours * 36e5) || steady() - this.tried < 36e5)) return false;
+    this.tried = steady(); return this.updateYtdlp();
   }
   /** Son sürüm zaten kuruluysa false döner. */
   updateYtdlp() { return (this.updating ||= this.latest().finally(() => { this.updating = null; })); }

@@ -9,7 +9,7 @@ const crypto = require('crypto');
 const { HttpProxyAgent } = require('http-proxy-agent');
 const { HttpsProxyAgent } = require('https-proxy-agent');
 const { SocksProxyAgent } = require('socks-proxy-agent');
-const { LuError, sanitizeName } = require('./util');
+const { LuError, sanitizeName, steady } = require('./util');
 const { FILE_EXTS } = require('./categories'); const { EXT_BY_TYPE, extension, withExt } = require('./filetype');
 
 const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
@@ -23,11 +23,11 @@ const reachable = new Map(), names = new Map(), NAME_MS = 30000;
 function lookup(host, opts, cb) {
   const key = `${host}|${opts.family || 0}|${opts.hints || 0}`, hit = opts.all && names.get(key), good = reachable.get(host);
   const give = (list) => cb(null, good ? [...list].sort((a, b) => (b.address === good) - (a.address === good)) : list);
-  if (hit && Date.now() - hit.at < NAME_MS) return process.nextTick(give, hit.list);
+  if (hit && steady() - hit.at < NAME_MS) return process.nextTick(give, hit.list);
   dns.lookup(host, opts, (e, list, family) => {
     if (e || !Array.isArray(list)) return cb(e, list, family);
     if (names.size > 500) names.clear();
-    names.set(key, { at: Date.now(), list }); give(list);
+    names.set(key, { at: steady(), list }); give(list);
   });
 }
 /** Bağlanılamayan sitenin adresi yeniden sorulur. */

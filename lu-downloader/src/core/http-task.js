@@ -2,7 +2,7 @@
 const fs = require('fs');
 const { request, readBody, parseHead, httpError, decompress, isPage } = require('./http');
 const { FILE_EXTS, extOf } = require('./categories');
-const { LuError, sleep, sparse, markWeb } = require('./util');
+const { LuError, sleep, sparse, markWeb, steady } = require('./util');
 
 const MIN_SPLIT = 128 * 1024; // bundan küçük parça bölünmez
 const RESCUE_MS = 250, RETRY_MS = 150; // sonlarda, susan bağlantının kalanı / yanıtsız istek en erken bu kadar sonra boştakine geçer
@@ -64,7 +64,7 @@ class HttpTask {
   get remaining() { return this.item.segments.reduce((n, g) => n + Math.max(0, g.e - g.p + 1), 0); }
   get live() { let n = 0; for (const w of this.workers) if (w.open) n++; return n; }
   /** Bir süredir hiçbir bağlantıdan veri gelmiyor mu? */
-  get dry() { return Date.now() - this.lastData > 1000; }
+  get dry() { return steady() - this.lastData > 1000; }
 
   async run() {
     const it = this.item;
@@ -101,7 +101,7 @@ class HttpTask {
 
   /** Takılan bağlantıyı koparır; bağlantı kaldığı yerden yeniden kurulur. */
   watch() {
-    const now = Date.now(), pooled = !!this.finish, others = now - this.lastData < 1500 || this.running < this.maxWorkers;
+    const now = steady(), pooled = !!this.finish, others = now - this.lastData < 1500 || this.running < this.maxWorkers;
     if (pooled && this.live) this.drop(SILENT_MS);
     for (const w of this.workers) {
       if (!w.waitingSince) continue;
@@ -113,7 +113,7 @@ class HttpTask {
   }
 
   /** Bağlantı isteği bu kadardır yanıtsız mı? Genelde geç yanıt veren sunucuya daha çok süre tanınır. */
-  silent(w, ms) { return !w.open && !w.resting && w.since && Date.now() - w.since > Math.max(ms, this.ttfb * 4); }
+  silent(w, ms) { return !w.open && !w.resting && w.since && steady() - w.since > Math.max(ms, this.ttfb * 4); }
   /** Bu kadardır yanıt vermeyen bağlantılardan vazgeçer; parçaları başkalarına kalır. */
   drop(ms) { for (const w of this.workers) if (this.silent(w, ms)) { w.seg = null; w.since = 0; this.refuse(w); w.ac.abort(); } }
 
@@ -179,8 +179,8 @@ class HttpTask {
         }
         o.headers = { ...o.headers, Range: `bytes=${seg ? seg.p : 0}-${seg ? seg.e : ''}` };
         if (seg && this.validator) o.headers['If-Range'] = this.validator;
-        const asked = Date.now(); let { res, url, cookie } = await request(it.url, o);
-        this.ttfb ||= Date.now() - asked;
+        const asked = steady(); let { res, url, cookie } = await request(it.url, o);
+        this.ttfb ||= steady() - asked;
         if (res.statusCode === 416 && !seg) {
           // Boş dosya ya da Range başlığını reddeden sunucu.
           res.destroy();
@@ -284,7 +284,7 @@ class HttpTask {
   pool(seg, res, skip) {
     this.maxWorkers = this.wanted();
     const known = (this.known = this.ctx.learned(this.item));
-    if (known && known.cap && known.n < this.maxWorkers) { this.cap = known.n; this.capAt = Date.now(); if (Date.now() - known.at > 6e5) this.capWait = 800; }
+    if (known && known.cap && known.n < this.maxWorkers) { this.cap = known.n; this.capAt = steady(); if (Date.now() - known.at > 6e5) this.capWait = 800; }
     this.running = 0;
     return new Promise((resolve) => {
       this.finish = resolve;
@@ -309,7 +309,7 @@ class HttpTask {
    * Artış karşılığını veriyorsa sürer, vermiyorsa önceki sayıya döner ve sonucu site için hatırlar.
    */
   tune() {
-    const p = this.probe, now = Date.now();
+    const p = this.probe, now = steady();
     if (this.error || this.abort.signal.aborted) return;
     // Sunucu bağlantı reddettiyse ölçüm değil, sınır belirler.
     if (this.cap < Infinity) { if (p) p.done = true; return this.regrow(now); }
@@ -334,7 +334,7 @@ class HttpTask {
     if (this.tail) this.before ??= this.cap; else if (this.capStep) this.before = null;
     if (this.capStep) this.capFails++;
     this.cap = Math.max(1, [...this.workers].filter((x) => !x.lost).length);
-    this.capAt = Date.now(); this.capStep = 0; this.capWait = Math.min(120000, 3000 * 2 ** this.capFails);
+    this.capAt = steady(); this.capStep = 0; this.capWait = Math.min(120000, 3000 * 2 ** this.capFails);
   }
   /** Sınırı ara ara yoklar: geçici yoğunluk bitince hız geri gelir. Her başarılı artış öncekinin iki katıdır. */
   regrow(now) {
@@ -414,7 +414,7 @@ class HttpTask {
    */
   rescue(busy) {
     if (this.ctx.limiters.some((l) => l.rate)) return null;
-    const now = Date.now(); let worst = 0, g = null;
+    const now = steady(); let worst = 0, g = null;
     for (const [x, w] of busy) {
       const left = x.e - x.p - w.held + 1, calm = 2 ** (this.turns.get(x) || 0), min = Math.max(RESCUE_MS, this.ttfb * 3), v = rateOf(w);
       if (w.since && now - w.since > calm * Math.max(RETRY_MS, this.ttfb * 4)) { worst = Infinity; g = x; }
@@ -484,7 +484,7 @@ class HttpTask {
       this.running--;
       if (this.abort.signal.aborted || this.error) { if (this.running === 0) this.end(); }
       else {
-        const rate = w.slow ? 0 : rateOf(w), v = rate || (!w.slow && w.t0 ? (w.sum / (Date.now() - w.t0 + 50)) * 1000 : 0);
+        const rate = w.slow ? 0 : rateOf(w), v = rate || (!w.slow && w.t0 ? (w.sum / (steady() - w.t0 + 50)) * 1000 : 0);
         if (v) this.pace = this.pace ? this.pace * 0.7 + v * 0.3 : v;
         this.fill(rate, w.sum > 0 && !w.lost);
       }
@@ -550,9 +550,9 @@ class HttpTask {
     while (w.seg && w.seg.p <= w.seg.e) {
       try {
         if (!w.res) {
-          w.since = Date.now();
+          w.since = steady();
           await this.connect(w, attempt);
-          this.ttfb = Math.max(this.ttfb * 0.8, Date.now() - w.since); w.since = 0;
+          this.ttfb = Math.max(this.ttfb * 0.8, steady() - w.since); w.since = 0;
           if (!w.seg) { w.res.destroy(); return; } // bu arada parçası başkasına verilmiş
           for (const x of this.workers) if (x !== w && x.seg === w.seg) this.release(x); // aynı parçayı isteyenlerden ilk yanıt alan kazanır
           w.debt = 0; if (this.dry) for (const x of this.workers) if (x.resting && !x.told) x.wake(); // internet ya da sunucu geri geldi
@@ -584,7 +584,7 @@ class HttpTask {
           if (attempt > this.ctx.retries || (attempt > (w.met ? 2 : 1) && this.running > 1 && this.live)) throw err;
         }
         // Beklerken parça boş durmasın: isteyen çalışan bağlantı alabilir.
-        w.resting = true; w.restAt = Date.now(); w.told = !!err.retryAfter;
+        w.resting = true; w.restAt = steady(); w.told = !!err.retryAfter;
         w.debt = await rest(w, wait);
         w.resting = false;
         if (this.abort.signal.aborted) throw new LuError('aborted');
@@ -604,16 +604,16 @@ class HttpTask {
     /** Veriyi bloğa koyar; sığmayan bölüm için akışı durdurur. */
     const take = (c) => {
       if ((rest = this.feed(w, c))) { if (!stream.isPaused()) stream.pause(); w.waitingSince = 0; }
-      else if (stream.isPaused()) { w.waitingSince = Date.now(); stream.resume(); }
+      else if (stream.isPaused()) { w.waitingSince = steady(); stream.resume(); }
       if (rest || full() || w.seg.p + w.held > w.seg.e) poke();
     };
     stream.on('data', (c) => {
-      w.got += c.length; w.waitingSince = this.lastData = Date.now();
+      w.got += c.length; w.waitingSince = this.lastData = steady();
       if (!this.ctx.limiters.some((l) => l.rate)) return take(c);
       stream.pause(); w.waitingSince = 0; rest = c;
       gate = this.throttle(c.length).catch((e) => { error ||= e; }).then(() => { gate = null; poke(); });
     }).on('end', () => { ended = true; poke(); }).on('error', (e) => { error ||= e; poke(); }).on('close', () => { if (!ended) error ||= new LuError('network'); poke(); });
-    w.waitingSince = Date.now();
+    w.waitingSince = steady();
     try {
       for (;;) {
         const g = w.seg, whole = g.p + w.held > g.e; // whole: parçanın tamamı alındı
@@ -707,12 +707,12 @@ function peek(res) {
 
 /** Bağlantının son birkaç saniyedeki hızı (bayt/sn). */
 function measure(w, n) {
-  const now = Date.now();
+  const now = steady();
   if (!w.t0) { w.t0 = now; w.n = 0; return; }
   w.n += n;
   if (now - w.t0 > 4000) { w.t0 += (now - w.t0) / 2; w.n /= 2; }
 }
-function rateOf(w) { const ms = w.t0 ? Date.now() - w.t0 : 0; return ms > 150 ? (w.n / ms) * 1000 : 0; }
+function rateOf(w) { const ms = w.t0 ? steady() - w.t0 : 0; return ms > 150 ? (w.n / ms) * 1000 : 0; }
 
 async function writeAll(fh, buf, len, pos) { for (let off = 0; off < len; ) off += (await fh.write(buf, off, len - off, pos + off)).bytesWritten; }
 
@@ -720,8 +720,8 @@ async function writeAll(fh, buf, len, pos) { for (let off = 0; off < len; ) off 
 function rest(w, ms) {
   return new Promise((resolve) => {
     const end = () => { clearTimeout(timer); w.signal.removeEventListener('abort', end); w.wake = () => {}; resolve(0); };
-    const timer = setTimeout(end, ms), from = Date.now();
-    w.wake = () => { resolve(Math.max(0, ms - (Date.now() - from))); end(); };
+    const timer = setTimeout(end, ms), from = steady();
+    w.wake = () => { resolve(Math.max(0, ms - (steady() - from))); end(); };
     if (w.signal.aborted) end(); else w.signal.addEventListener('abort', end);
   });
 }

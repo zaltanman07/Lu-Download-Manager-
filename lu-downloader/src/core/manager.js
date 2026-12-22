@@ -18,7 +18,7 @@ const { grab } = require('./grabber');
 const { extractLinks, expandPattern, kindOf, magnetName, cleanUrl, exactUrl } = require('./links');
 const { DEFAULT_CATEGORIES, addExts, categorize, extOf } = require('./categories');
 const { vague, withExt, sniff } = require('./filetype');
-const { LuError, Limiter, sanitizeName, Names, markWeb, moveFile, exists, writeJsonAtomic, writeJsonSafe, readJson, sparse } = require('./util');
+const { LuError, Limiter, steady, sanitizeName, Names, markWeb, moveFile, exists, writeJsonAtomic, writeJsonSafe, readJson, sparse } = require('./util');
 
 const DEFAULT_SETTINGS = {
   language: 'auto', baseDir: '', maxConcurrent: 4, connections: 16, autoConnections: true, retries: 10,
@@ -94,6 +94,8 @@ function cleanCategories(list, old = []) {
   return out;
 }
 const SYNC_MS = 10000;
+/** Kayıtlı bir ânın üstünden geçen süre. Saat o zaman ileriyse an gelecekte kalır; bir daha hiç dolmamasın diye çok eski sayılır. */
+const ago = (at, now = Date.now()) => (at > now ? Infinity : now - (at || 0));
 const BOOT = Math.round(Date.now() / 1000 - os.uptime()); // bilgisayarın açılış anı
 /** Yeni kaydın alanları; eski kayıtta eksik kalanlar da buradan tamamlanır. */
 const blank = () => ({
@@ -215,8 +217,8 @@ class Manager extends EventEmitter {
     };
   }
   saveFailed(e) {
-    if (Date.now() - (this.failedAt || 0) < 3e5) return; // disk doluyken aynı uyarıyı yineleme
-    this.failedAt = Date.now(); this.emit('saveError', e.message);
+    if (steady() - (this.failedAt || 0) < 3e5) return; // disk doluyken aynı uyarıyı yineleme
+    this.failedAt = steady(); this.emit('saveError', e.message);
   }
   /** Hemen yazar; kapanırken ve sınamalarda kullanılır. */
   save() {
@@ -228,29 +230,29 @@ class Manager extends EventEmitter {
    * Süren indirmeleri ara ara diske işler. Windows bu sırada o dosyaya yazmayı durdurur (512 MB'ta 3 sn ölçüldü);
    * bu yüzden kısa indirmelerde hiç yapılmaz, işlem uzadıkça da seyrekleşir.
    */
-  async sync(now = Date.now()) {
+  async sync(now = steady()) {
     if (this.flushing || this.closing) return;
     this.flushing = true; let done = 0;
     try {
       for (const t of [...this.tasks.values()]) {
         if (!t.checkpoint || now < (t.flushAt ||= now + SYNC_MS)) continue;
-        const t0 = Date.now(); await t.checkpoint().catch(() => {}); done++;
-        t.flushAt = Date.now() + Math.max(SYNC_MS, (Date.now() - t0) * 50);
+        const t0 = steady(); await t.checkpoint().catch(() => {}); done++;
+        t.flushAt = steady() + Math.max(SYNC_MS, (steady() - t0) * 50);
       }
     } finally { this.flushing = false; }
     if (done) this.touch();
   }
   /** Windows kapanırken uygulamaya birkaç saniye verir: inenler diske işlenir, ilerleme yazılır. */
   hurry() {
-    const end = Date.now() + 2500;
-    for (const t of this.tasks.values()) if (t.checkpointNow && Date.now() < end) { try { t.checkpointNow(); } catch {} }
+    const end = steady() + 2500;
+    for (const t of this.tasks.values()) if (t.checkpointNow && steady() < end) { try { t.checkpointNow(); } catch {} }
     this.save();
   }
   /** Çalışırken arka planda yazar. */
   async persist() {
     if (this.closing) return;
     if (this.persisting) { this.unsaved = true; return; }
-    clearTimeout(this.saveTimer); this.saveTimer = null; this.lastSave = Date.now();
+    clearTimeout(this.saveTimer); this.saveTimer = null; this.lastSave = steady();
     this.persisting = true; this.unsaved = false;
     try {
       const no = (this.saveNo = (this.saveNo || 0) + 1);
@@ -437,9 +439,9 @@ class Manager extends EventEmitter {
     if (proxyMode === 'manual') return proxy;
     if (proxyMode === 'none' || !this.systemProxy) return '';
     const key = new URL(url).origin, hit = this.proxyCache.get(key);
-    if (hit && Date.now() - hit.at < 30000) return hit.v;
+    if (hit && steady() - hit.at < 30000) return hit.v;
     const v = parsePac(await this.systemProxy(url).catch(() => ''));
-    this.proxyCache.set(key, { v, at: Date.now() });
+    this.proxyCache.set(key, { v, at: steady() });
     return v;
   }
   async zipList(url, headers = {}) {
@@ -484,7 +486,7 @@ class Manager extends EventEmitter {
     return {
       connections: (i) => i.connections || this.settings.connections,
       auto: (i) => this.settings.autoConnections && !i.connections,
-      learned: (i) => { const h = this.hostConns[hostKey(i.url)]; return h && Date.now() - h.at < 3 * 864e5 ? h : null; },
+      learned: (i) => { const h = this.hostConns[hostKey(i.url)]; return h && ago(h.at) < 3 * 864e5 ? h : null; },
       learn: (i, n, cap = false) => {
         if (n) this.hostConns[hostKey(i.url)] = { n, at: Date.now(), ...(cap ? { cap } : {}) }; else delete this.hostConns[hostKey(i.url)];
         const all = Object.entries(this.hostConns); if (all.length > 300) this.hostConns = Object.fromEntries(all.sort((a, b) => b[1].at - a[1].at).slice(0, 200));
@@ -817,7 +819,7 @@ class Manager extends EventEmitter {
   // ── Kota: belirli sürede en fazla bu kadar veri ─────────
   get quotaUntil() {
     const { on, mb, hours } = this.settings.quota, end = this.quotaUse.start + hours * 36e5;
-    return on && this.quotaUse.bytes >= mb * 1048576 && Date.now() < end ? end : 0;
+    return on && this.quotaUse.bytes >= mb * 1048576 && ago(this.quotaUse.start) < hours * 36e5 ? end : 0;
   }
   /** İnen baytları günün toplamına ekler. */
   count(n) {
@@ -827,7 +829,7 @@ class Manager extends EventEmitter {
   }
   countQuota(n) {
     const { on, hours } = this.settings.quota; if (!on) return;
-    if (Date.now() >= this.quotaUse.start + hours * 36e5) this.quotaUse = { start: Date.now(), bytes: 0 };
+    if (ago(this.quotaUse.start) >= hours * 36e5) this.quotaUse = { start: Date.now(), bytes: 0 };
     this.quotaUse.bytes += n;
     if (!this.quotaUntil) return;
     this.dropEarly(); for (const id of [...this.tasks.keys()]) this.pause(id, 'queued');
@@ -840,7 +842,7 @@ class Manager extends EventEmitter {
     this.syncing = true;
     try {
       for (const it of [...this.items.values()]) {
-        if (!it.syncHours || it.kind !== 'http' || it.status !== 'completed' || now - (it.syncAt || 0) < it.syncHours * 36e5) continue;
+        if (!it.syncHours || it.kind !== 'http' || it.status !== 'completed' || ago(it.syncAt, now) < it.syncHours * 36e5) continue;
         it.syncAt = now; this.touch();
         const h = await probe(it.url, this.httpOptions(it)).catch(() => null);
         if (!h || !this.items.has(it.id) || it.status !== 'completed') continue;
@@ -848,7 +850,7 @@ class Manager extends EventEmitter {
         const changed = it.etag && h.etag ? it.etag !== h.etag : it.lastModified && h.lastModified ? it.lastModified !== h.lastModified : h.size >= 0 && h.size !== it.size;
         if (changed) { await this.turns.get(it.id); it.replacePath = it.path; await this.redownload(it.id); }
       }
-      for (const p of [...this.projects]) if (p.every && now - (p.last || 0) >= p.every * 36e5) await this.runProject(p.id, now).catch(() => {});
+      for (const p of [...this.projects]) if (p.every && ago(p.last, now) >= p.every * 36e5) await this.runProject(p.id, now).catch(() => {});
     } finally { this.syncing = false; }
   }
 
@@ -875,7 +877,7 @@ class Manager extends EventEmitter {
     if (this.held || this.closing || this.quotaUntil) return;
     let running = this.tasks.size;
     if (running >= this.settings.maxConcurrent) return;
-    const per = new Map(), now = Date.now(), waiting = [];
+    const per = new Map(), now = steady(), waiting = [];
     for (const id of this.tasks.keys()) { const i = this.items.get(id); if (i) per.set(i.queue, (per.get(i.queue) || 0) + 1); }
     for (const i of this.items.values()) if (i.status === 'queued' && !this.tasks.has(i.id) && (i.behind || !(i.retryAt > now))) waiting.push(i);
     waiting.sort((a, b) => a.order - b.order);
@@ -915,7 +917,7 @@ class Manager extends EventEmitter {
   /** Giderek uzayan aralıklarla yeniden denenmek üzere sıraya koyar. */
   later(it) {
     const wait = Math.min(120, 15 * ++it.autoRetry) * 1000;
-    it.status = 'queued'; it.retryAt = Date.now() + wait;
+    it.status = 'queued'; it.retryAt = steady() + wait;
     setTimeout(() => this.pump(), wait + 50).unref();
   }
   /** Aynı siteden süren başka indirme var mı? Dosya siteleri indirmeyi numaralı sunuculara dağıttığı için geldiği sayfanın sitesine de bakılır. */
@@ -1007,7 +1009,7 @@ class Manager extends EventEmitter {
 
   // ── Ölçüm ──────────────────────────────────────────────
   sample() {
-    const now = Date.now(), dt = Math.max(0.1, (now - (this.lastSample || now - 500)) / 1000);
+    const now = steady(), dt = Math.max(0.1, (now - (this.lastSample || now - 500)) / 1000);
     this.lastSample = now;
     let sum = this.left; this.left = 0;
     for (const [id] of this.tasks) {

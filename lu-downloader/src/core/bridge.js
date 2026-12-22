@@ -1,6 +1,7 @@
 'use strict';
 const http = require('http');
 const crypto = require('crypto');
+const { steady } = require('./util');
 
 /**
  * Tarayıcı eklentisinin konuştuğu yerel sunucu. Yalnızca 127.0.0.1'i dinler,
@@ -36,7 +37,7 @@ class Bridge {
     let body = '';
     req.setEncoding('utf8');
     for await (const c of req) { body += c; if (body.length > 4e6) return send(413, { error: 'size' }); }
-    this.lastSeen = Date.now();
+    this.lastSeen = steady();
     let code = 200, out;
     try { const b = body ? JSON.parse(body) : {}; if (!b || typeof b !== 'object') throw new Error(); out = (await this.handler(req.url, b)) || { ok: true }; }
     catch (e) { code = 400; out = { error: e.code || 'bad' }; }
