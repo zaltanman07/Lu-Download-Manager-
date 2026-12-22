@@ -106,8 +106,7 @@
     "publish": {
       "provider": "github",
       "owner": "zaltanman07",
-      "repo": "website",
-      "private": true
+      "repo": "Lu-Download-Manager-"
     }
   },
   "overrides": {

@@ -18,11 +18,13 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
       - run: npm ci --omit=dev
-      - name: Hangi adım sınırlıyor
+      - run: git fetch -q --depth 5 origin claude/gallant-volta-7d16as && git worktree add -f ../eski2 3e2995e && cp -r node_modules ../eski2/lu-downloader/ && cp test/hiz.js test/helpers.js ../eski2/lu-downloader/test/
+      - name: Eski ve yeni okuma döngüsü
         run: |
           A=https://redirector.gvt1.com/edgedl/android/studio/ide-zips/2024.2.1.11/android-studio-2024.2.1.11-windows.zip
-          node test/tavan.js $A "at:16 tek:16 toplu:16 ham:16 isci2:16 curl:16 at:32 tek:32 toplu:32 ham:32 isci2:32 curl:32" 2
-          node test/tavan.js https://dl.google.com/go/go1.23.4.windows-amd64.zip "tek:16 toplu:16 ham:16 isci2:16 curl:16" 4
+          for i in 1 2 3; do echo "== eski"; node ../eski2/lu-downloader/test/hiz.js ag $A 1; for b in 131072 262144 1048576; do echo "== yeni $b"; LU_BLOK=$b node test/hiz.js ag $A 1; done; done
+          for i in 1 2 3; do echo "== eski"; node ../eski2/lu-downloader/test/hiz.js ag https://dl.google.com/go/go1.23.4.windows-amd64.zip 4; for b in 131072 262144 1048576; do echo "== yeni $b"; LU_BLOK=$b node test/hiz.js ag https://dl.google.com/go/go1.23.4.windows-amd64.zip 4; done; done
+      - run: node test/hiz.js profil https://redirector.gvt1.com/edgedl/android/studio/ide-zips/2024.2.1.11/android-studio-2024.2.1.11-windows.zip
   motor:
     if: ${{ contains(github.event.head_commit.message, '[deneme]') }}
     runs-on: windows-latest

@@ -13,6 +13,9 @@ const STALL_PLAIN = 120000; // kaldığı yerden sürmeyen indirmede koparmak ba
 const AUTO_START = 16, AUTO_MAX = 32;
 const TUNE_SETTLE = 600, TUNE_WINDOW = 1000; // ms: ısınma ve ölçüm süresi
 const MAX_GAP = 256 * 1024; // sıradaki parçaya ulaşmak için bu kadarını atlamak yeni istekten ucuzdur
+const BLOCK = +process.env.LU_BLOK || 256 * 1024; // gelenler bu boyda birikip topluca yazılır: hızlı hatta küçük küçük yazmak işlemciyi doyurur
+const TICK = 50; // ms: yavaş hatta blok dolmasa da bir iki turda yazılır
+const blocks = [], free = (b) => { if (blocks.length < 64) blocks.push(b); }; let active = 0; // yeniden kullanılacak boş bloklar, süren indirme sayısı
 const REFUSED = [403, 429, 503, 509];
 const PAGE_START = /^\s*(<!--|<\?xml|<!doctype|<(html|head|body|script|meta|title|style|div|p|center|h1)\b)/i;
 const TEXT_EXTS = new Set(['txt', 'csv', 'md', 'srt', 'ass', 'rtf']);
@@ -53,7 +56,8 @@ class HttpTask {
 
   async run() {
     const it = this.item;
-    const watchdog = setInterval(() => this.watch(), 1000);
+    const watchdog = setInterval(() => this.watch(), 1000), ticker = setInterval(() => { for (const w of this.workers) if (w.fill && ++w.age > 1) w.poke(); }, TICK);
+    active++;
     try {
       if (it.segments && it.segments.length && it.size > 0 && it.partPath && it.resumable) {
         const st = await fs.promises.stat(it.partPath).catch(() => null);
@@ -66,7 +70,8 @@ class HttpTask {
       if (this.error) throw this.error;
       if (it.size > 0 && it.segments.length && this.remaining > 0) throw new LuError('incomplete');
     } finally {
-      clearInterval(watchdog); clearInterval(this.tuner);
+      clearInterval(watchdog); clearInterval(ticker); clearInterval(this.tuner);
+      if (!--active) blocks.length = 0;
       // Sınır öğrenildiyse sonraki indirme baştan ona göre açılır.
       if (this.cap < Infinity) this.ctx.learn(it, this.cap, true); else if (this.known && this.known.cap) this.ctx.learn(it, 0);
       this.stopWorkersQuietly();
@@ -227,31 +232,18 @@ class HttpTask {
       stream = decompress(res, head.decode);
       res.once('close', () => { if (!res.complete) stream.destroy(new LuError('incomplete')); });
     }
-    const w = this.makeWorker(null, res);
-    let pos = 0;
-    try {
-      w.waitingSince = Date.now(); w.open = true;
-      for await (const chunk of stream) {
-        w.waitingSince = 0;
-        await this.throttle(chunk.length);
-        await writeAll(this.fh, chunk, pos);
-        pos += chunk.length;
-        it.downloaded = pos;
-        this.ctx.onBytes(it, chunk.length);
-        w.waitingSince = Date.now();
-      }
-    } catch (e) {
-      throw w.killError || e;
-    } finally { this.workers.delete(w); res.destroy(); }
-    if (!res.complete || (it.size >= 0 && !head.encoded && pos !== it.size)) throw new LuError('incomplete');
-    it.size = pos;
+    const w = this.makeWorker({ s: 0, e: Infinity, p: 0 }, res);
+    try { w.open = true; await this.read(w, stream); } catch (e) { throw w.killError || e; } finally { this.workers.delete(w); res.destroy(); }
+    if (!res.complete || (it.size >= 0 && !head.encoded && it.downloaded !== it.size)) throw new LuError('incomplete');
+    it.size = it.downloaded;
   }
 
   makeWorker(seg, res) {
     const ac = new AbortController();
     const w = {
       seg, res, ac, signal: AbortSignal.any([this.abort.signal, ac.signal]), since: 0, lost: false,
-      waitingSince: 0, killError: null, open: false, resting: false, got: 0, end: seg ? seg.e : 0, skip: 0, refusals: 0,
+      waitingSince: 0, killError: null, open: false, resting: false, got: 0, end: seg.e, skip: 0, refusals: 0,
+      buf: null, fill: 0, held: 0, age: 0, poke() {}, // blok, dolu bölümü, alınıp henüz yazılmayan bayt, kaç turdur bekliyor
       kill(err) { this.killError = err || null; if (this.res) this.res.destroy(err); },
     };
     this.workers.add(w);
@@ -359,19 +351,18 @@ class HttpTask {
     const avg = known.length ? known.reduce((a, b) => a + b, 0) / known.length : 0;
     let best = null, bestTime = 0, bestRate = 1;
     for (const g of it.segments) {
-      const left = g.e - g.p + 1;
+      const w = busy.get(g), left = g.e - g.p + 1 - (w ? w.held : 0);
       if (left <= 0) continue;
-      const w = busy.get(g);
       if (this.take(g, w)) return this.near(g);
       if (left < MIN_SPLIT * 2) continue;
       const v = rateOf(w) || avg || 1, time = left / v;
       if (time > bestTime && (!avg || time > MIN_GAIN)) { best = g; bestTime = time; bestRate = v; }
     }
     if (!best) return null;
-    const left = best.e - best.p + 1, mine = rate || avg || bestRate;
+    const at = best.p + (busy.has(best) ? busy.get(best).held : 0), left = best.e - at + 1, mine = rate || avg || bestRate; // at: sıradaki alınacak bayt
     const share = Math.min(0.95, Math.max(0.05, mine / (mine + bestRate)));
     const give = Math.min(left - MIN_SPLIT, Math.max(MIN_SPLIT, Math.floor(left * share)));
-    const mid = this.block ? Math.min(best.e - give + 1, best.p + this.block) : best.e - give + 1;
+    const mid = this.block ? Math.min(best.e - give + 1, at + this.block) : best.e - give + 1;
     const fresh = { s: mid, e: best.e, p: mid };
     best.e = mid - 1;
     it.segments.splice(it.segments.indexOf(best) + 1, 0, fresh);
@@ -522,31 +513,68 @@ class HttpTask {
     }
   }
 
-  /** Yanıtı parçaya yazar; parça biterse ve yanıt sürüyorsa sahipsiz sonraki parçayla devam eder. */
-  async read(w) {
+  /**
+   * Yanıtı parçaya yazar; parça biterse ve yanıt sürüyorsa sahipsiz sonraki parçayla devam eder.
+   * Okuma yazmayı beklemez: gelenler blokta birikir, dolan blok yazılırken yenisi dolar.
+   */
+  async read(w, stream = w.res) {
     const it = this.item;
+    let rest = null, gate = null, wake = null, ended = stream.readableEnded, error = stream.errored || (stream.destroyed && !ended ? new LuError('network') : null);
+    const poke = (w.poke = () => { if (wake) { wake(); wake = null; } });
+    /** Veriyi bloğa koyar; sığmayan bölüm için akışı durdurur. */
+    const take = (c) => {
+      if ((rest = this.feed(w, c))) { if (!stream.isPaused()) stream.pause(); w.waitingSince = 0; }
+      else if (stream.isPaused()) { w.waitingSince = Date.now(); stream.resume(); }
+      if (rest || w.fill === BLOCK || w.seg.p + w.held > w.seg.e) poke();
+    };
+    stream.on('data', (c) => {
+      w.got += c.length; w.waitingSince = this.lastData = Date.now();
+      if (!this.ctx.limiters.some((l) => l.rate)) return take(c);
+      stream.pause(); w.waitingSince = 0; rest = c;
+      gate = this.throttle(c.length).catch((e) => { error ||= e; }).then(() => { gate = null; poke(); });
+    }).on('end', () => { ended = true; poke(); }).on('error', (e) => { error ||= e; poke(); }).on('close', () => { if (!ended) error ||= new LuError('network'); poke(); });
     w.waitingSince = Date.now();
-    for await (let chunk of w.res) {
-      w.waitingSince = 0; w.got += chunk.length; this.lastData = Date.now();
-      while (chunk.length) {
-        if (w.skip) { const n = Math.min(w.skip, chunk.length); w.skip -= n; chunk = chunk.subarray(n); continue; }
-        const g = w.seg, left = g.e - g.p + 1; // g.e bölünmeyle küçülmüş olabilir
-        if (left > 0) {
-          const part = chunk.length > left ? chunk.subarray(0, left) : chunk;
-          await this.throttle(part.length);
-          if (this.marking && g.s) await this.marking;
-          await writeAll(this.fh, part, g.p);
-          const n = Math.min(part.length, g.e - g.p + 1); // yazarken bölünmüşse fazlası sonraki parçanındır
-          if (n > 0) { g.p += n; it.downloaded += n; chunk = chunk.subarray(n); measure(w, n); this.ctx.onBytes(it, n); }
-        }
-        if (g.p > g.e) {
+    try {
+      for (;;) {
+        const g = w.seg, whole = g.p + w.held > g.e; // whole: parçanın tamamı alındı
+        if (w.fill && (w.fill === BLOCK || w.age > 1 || whole || ended || error)) {
+          const b = w.buf, n = w.fill;
+          w.buf = null; w.fill = w.age = 0;
+          if (rest && !gate && !whole) take(rest);
+          try {
+            if (this.marking && g.s) await this.marking;
+            await writeAll(this.fh, b, Math.min(n, g.e - g.p + 1), g.p);
+          } finally { free(b); }
+          const k = Math.min(n, g.e - g.p + 1); // yazarken bölünmüşse fazlası sonraki parçanındır
+          g.p += k; w.held -= n; it.downloaded += k; this.ctx.onBytes(it, k);
+        } else if (error) throw error;
+        else if (whole && w.end > g.e) { if (!this.follow(w)) return; }
+        else if (rest && !gate && !whole) take(rest);
+        else if (ended && (!rest || whole)) return; // akış, son bölümü hız sınırında beklerken de bitebilir
+        else {
           // Yanıt tam bu parçada bitiyorsa akışı sonuna kadar oku: bağlantı yeniden kullanılabilsin.
-          if (w.end <= g.e) break;
-          if (!this.follow(w)) return;
+          if (whole && rest && !gate) { rest = null; stream.resume(); }
+          await new Promise((r) => { wake = r; });
         }
       }
-      w.waitingSince = Date.now();
+    } finally {
+      if (w.buf) free(w.buf);
+      w.buf = null; w.fill = w.held = w.age = 0; w.poke = () => {};
+      if (!ended) stream.destroy();
     }
+  }
+
+  /** Veriyi bağlantının bloğuna koyar; bloğa ya da parçaya sığmayan bölümü döndürür. */
+  feed(w, c) {
+    if (w.skip) { const n = Math.min(w.skip, c.length); w.skip -= n; c = c.subarray(n); }
+    while (c.length) {
+      const n = Math.min(c.length, BLOCK - w.fill, w.seg.e - w.seg.p - w.held + 1);
+      if (n <= 0) return c;
+      w.buf ||= blocks.pop() || Buffer.allocUnsafeSlow(BLOCK);
+      c.copy(w.buf, w.fill, 0, n); w.fill += n; w.held += n; measure(w, n);
+      c = c.subarray(n);
+    }
+    return null;
   }
 }
 
@@ -569,13 +597,7 @@ function measure(w, n) {
 }
 function rateOf(w) { const ms = w.t0 ? Date.now() - w.t0 : 0; return ms > 150 ? (w.n / ms) * 1000 : 0; }
 
-async function writeAll(fh, buf, pos) {
-  let off = 0;
-  while (off < buf.length) {
-    const { bytesWritten } = await fh.write(buf, off, buf.length - off, pos + off);
-    off += bytesWritten;
-  }
-}
+async function writeAll(fh, buf, len, pos) { for (let off = 0; off < len; ) off += (await fh.write(buf, off, len - off, pos + off)).bytesWritten; }
 
 function backoff(attempt, err) {
   return err.retryAfter || Math.min(20000, 400 * 2 ** (attempt - 1)) * (0.75 + Math.random() * 0.5);

@@ -11,7 +11,9 @@ async function trace(url, conn) {
   const m = manager(conn ? { connections: conn } : {}, process.env.LU_DIZIN && fs.mkdtempSync(path.join(process.env.LU_DIZIN, 'lu-'))), at = {}, t0 = performance.now(), c0 = process.cpuUsage(), durus = { ms: 0 }, id = m.add({ url }), it = m.items.get(id), t = m.tasks.get(id); let peak = 0, seen = 0, seenAt = 0;
   const wrap = (name, f) => { const old = t[name]; t[name] = function (...a) { return f(() => old.apply(this, a)); }; };
   if (t.checkpoint) wrap('checkpoint', async (go) => { const x = performance.now(); await go(); (at.işleme ||= []).push([+(x - t0).toFixed(0), ms(x)]); });
-  wrap('pool', (go) => { at.ilkYanit = ms(t0); return go(); }); wrap('allocate', async (go) => { const x = performance.now(); await go(); at.yerAyirma = ms(x); });
+  wrap('pool', (go) => { at.ilkYanit = ms(t0); return go(); });
+  wrap('prepare', async (go) => { const x = performance.now(); await go(); at.hazırlık = ms(x); if (t.marking) t.marking.then(() => { at.işaret = ms(x); }); });
+  const son = m.complete; m.complete = (...a) => { at.motorBitti = ms(t0); return son.apply(m, a); };
   const k = setInterval(() => { if (it.downloaded !== seen) { if (seen && seen < it.size && performance.now() - seenAt > durus.ms) Object.assign(durus, { ms: ms(seenAt), an: +(seenAt - t0).toFixed(0), yer: '%' + Math.round((seen / it.size) * 100) }); seen = it.downloaded; seenAt = performance.now(); } const n = [...t.workers].filter((w) => w.open).length; if (n > peak) { peak = n; at.sonBaglanti = ms(t0); } for (const p of [10, 50, 90, 100]) if (!at['%' + p] && it.size > 0 && it.downloaded >= it.size * p / 100) at['%' + p] = ms(t0); }, 2);
   await until(() => ['completed', 'error'].includes(it.status), 120000); clearInterval(k); at.bitti = ms(t0); const c = process.cpuUsage(c0); if (it.error) console.log(it.error);
   if (m.settled) await m.settled(id); await m.close(); await fs.promises.rm(m.root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }); return { ...at, durus, bağlantı: peak, işlemci: Math.round((c.user + c.system) / 1000), MB: +(it.size / 2 ** 20).toFixed(1) };

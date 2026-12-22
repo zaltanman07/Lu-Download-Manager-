@@ -1,6 +1,6 @@
 'use strict';
 // Gerçek kurulumla güncelleme (Windows): node test/guncelleme.js ESKI_KURULUM.exe YENI_KLASOR YENI_SURUM
-// GH_TOKEN varsa önce gizli depoda yayınlanmış sürüme, oradan yereldeki yeni sürüme geçer: kullanıcının yaşayacağı yol.
+// Önce GitHub'da yayınlanmış sürüme, oradan yereldeki yeni sürüme geçer: kullanıcının yaşayacağı yol. Depo gizliyse GH_TOKEN gerekir.
 const { _electron } = require('playwright'); const { spawnSync, execFileSync } = require('child_process'); const fs = require('fs'); const path = require('path'); const os = require('os'); const http = require('http'); const assert = require('assert');
 const [setup, dir, want] = process.argv.slice(2), home = path.join(os.tmpdir(), 'lu-kurulum'), exe = path.join(home, 'Lu Downloader.exe'), data = fs.mkdtempSync(path.join(os.tmpdir(), 'lu-veri-'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), until = async (f, ms) => { const t = Date.now(); for (;;) { const v = await f(); if (v) return v; if (Date.now() - t > ms) throw new Error('zaman aşımı: ' + f); await sleep(500); } };
@@ -24,10 +24,11 @@ async function update(env, start, expected) {
   if (process.env.GH_TOKEN) {
     await update({}, async (call, state) => {
       await call('add', { url: 'http://127.0.0.1:9/kalan.zip', paused: true });
+      await call('checkUpdate'); const u = await state(); if (u.status !== 'error') return console.log('✓ yeni sürüm GitHub\'dan anahtarsız bulundu');
+      assert.equal(u.code, 'updateNone'); console.log('depo gizli, anahtarla sürüyor');
       await call('setUpdateKey', 'ghp_' + 'x'.repeat(36)); const e = await until(async () => { const x = await state(); return x.status === 'error' && x; }, 60000); assert.equal(e.code, 'updateAuth'); console.log('✓ geçersiz GitHub anahtarı anlaşılır hata veriyor');
       await call('setUpdateKey', process.env.GH_TOKEN);
     });
-    console.log('✓ gizli depodan anahtarla güncelleme');
   }
   if (!older(version(), want)) { spawnSync(path.join(home, 'Uninstall Lu Downloader.exe'), ['/S']); await until(() => !fs.existsSync(exe), 60000); await sleep(3000); install(); }
   const srv = http.createServer((q, r) => {

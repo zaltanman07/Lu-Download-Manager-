@@ -14,7 +14,7 @@ Siyah-kırmızı, sade ve hızlı indirme yöneticisi. Windows öncelikli; Linux
 - **Otomasyon:** Saatlik veri kotası, değişen dosyayı yeniden indirme, siteyi düzenli tarayıp yalnızca yeni dosyaları alma.
 - **Otomatik bağlantı sayısı:** İndirme sürerken hızı ölçer, 16 bağlantıdan 32'ye kadar yalnızca hız artıyorsa çıkar, sunucu sınır koyarsa iner. Bulduğu sayıyı site başına 3 gün hatırlar.
 - **Telefondan gönderme:** Ayarlar > Telefon'daki karekod okutulur; aynı ağdaki telefondan yapıştırılan bağlantı bilgisayarda iner. Varsayılan olarak kapalıdır.
-- **Otomatik güncelleme:** `package.json` sürümü artırılıp gönderilince testleri geçen sürüm GitHub Releases'ta yayınlanır, uygulama kendini günceller. Depo gizli olduğu için Ayarlar > Genel'e, bu depoda yalnızca *Contents: Read* izni olan bir GitHub anahtarı girilmelidir. Taşınabilir sürüm yalnızca haber verir.
+- **Otomatik güncelleme:** `package.json` sürümü artırılıp gönderilince testleri geçen sürüm GitHub Releases'ta yayınlanır, uygulama kendini günceller. Depo herkese açıkken ayar gerekmez; gizliyse Ayarlar > Genel'e, bu depoda yalnızca *Contents: Read* izni olan bir GitHub anahtarı girilir. Taşınabilir sürüm yalnızca haber verir.
 - **Ağ:** Sistem proxy'si ve PAC, elle HTTP/SOCKS proxy, Basic ve Digest giriş. NTLM/Kerberos desteklenmez.
 - **Tarayıcı eklentisi:** İndirmeleri devralır, videonun üzerinde kalite menüsü açar (1080p, 720p, MP3...), sayfadaki tüm bağlantıları gönderir.
 
