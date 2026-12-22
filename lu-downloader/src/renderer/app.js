@@ -117,7 +117,7 @@ const ACT = {
   add: () => addDialog(), clip: fromClip, resumeAll: () => call('resumeAll'), pauseAll: () => call('pauseAll'), grab: grabDialog, stats: statsDialog, settings: () => settingsDialog(), newq: () => queueDialog(),
   limit: () => call('setSettings', { limitOn: !S.meta.settings.limitOn }), watch: () => call('setSettings', { clipboardWatch: !S.meta.settings.clipboardWatch }), ext: () => settingsDialog('Tarayıcı'), quota: () => settingsDialog('İndirme'),
   done: (e) => { const r = e.getBoundingClientRect(); menu(r.left, r.top - 4, [['none', 'Bir şey yapma'], ['quit', 'Uygulamayı kapat'], ['sleep', 'Uyku moduna geç'], ['shutdown', 'Bilgisayarı kapat']].map(([k, t]) => ({ t: T(t), on: S.meta.whenDone === k, run: () => call('setWhenDone', k) }))); },
-  more: (e) => { const r = e.getBoundingClientRect(); menu(r.right - 216, r.bottom + 4, [{ t: T('Komut ara'), k: 'Ctrl K', run: palette }, { t: T('İndirme klasörünü aç'), run: () => call('openBase') }, null, { t: T('Listeyi içe aktar'), run: importList }, { t: T('Listeyi dışa aktar'), run: () => call('exportList') }, null, { t: T('Tamamlananları temizle'), run: () => call('clearCompleted') }]); },
+  more: (e) => { const r = e.getBoundingClientRect(); menu(r.right - 216, r.bottom + 4, [{ t: T('Komut ara'), k: 'Ctrl K', run: palette }, { t: T('İndirme klasörünü aç'), run: () => call('openBase') }, { t: T('Telefondan gönder'), run: () => settingsDialog('Telefon') }, null, { t: T('Listeyi içe aktar'), run: importList }, { t: T('Listeyi dışa aktar'), run: () => call('exportList') }, null, { t: T('Tamamlananları temizle'), run: () => call('clearCompleted') }]); },
 };
 function rowAct(a, ids) { if (a === 'remove') removeDialog(ids); else if (a === 'reveal' || a === 'open') call(a, ids[0]); else call(a, ids); }
 function itemMenu(x, y) {
@@ -179,6 +179,7 @@ lu.on((t, d) => {
   else if (t === 'clip') { if (!addOpen) toast(d.links.length === 1 ? T('Bağlantı kopyaladın') : `${d.links.length} ${T('bağlantı kopyaladın')}`, { action: T('İndir'), run: () => addDialog(d), ms: 8000, tag: 'clip' }); }
   else if (t === 'done' && document.hasFocus()) toast(`${d.name}: ${T('Tamamlandı')}`, { action: T('Aç'), run: () => call('open', d.id), tag: 'done' });
   else if (t === 'toast') toast(errText({ code: d.error, message: d.message }), { bad: true });
+  else if (t === 'update' && S.meta) { S.meta.update = d; const e = $('.upst'); if (e) e.textContent = updateText(); if (d.status === 'ready') toast(`${T('Yeni sürüm hazır')}: ${d.version}`, { action: T('Yeniden başlat ve kur'), run: () => call('installUpdate'), ms: 60000, tag: 'update' }); }
   else if (t === 'tools') { const e = $('[data-tools]'); if (e) e.textContent = d.done ? T('Video inceleniyor') + '…' : `${T('Video araçları hazırlanıyor')}: ${d.label} ${d.total ? '%' + Math.floor((d.got / d.total) * 100) : fmtSize(d.got)}`; }
   else if (t === 'grab') { const e = $('[data-grab]'); if (e) e.textContent = `${T('Taranıyor')}: ${d.pages} ${T('sayfa')}, ${d.files} ${T('dosya')}`; }
   else if (t === 'countdown') {

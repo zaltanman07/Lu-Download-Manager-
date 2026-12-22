@@ -7,6 +7,9 @@ const { execFile } = require('child_process');
 const { pathToFileURL } = require('url');
 const { Manager } = require('../core/manager');
 const { Bridge } = require('../core/bridge');
+const { Phone, lanAddresses } = require('../core/phone');
+const { Updater } = require('./updater');
+const QR = require('qrcode');
 const { extractLinks, kindOf } = require('../core/links');
 const { extOf } = require('../core/categories');
 const { readJson, writeJsonAtomic } = require('../core/util');
@@ -17,7 +20,7 @@ if (process.env.LU_DATA) app.setPath('userData', process.env.LU_DATA); // testle
 if (process.platform === 'win32') app.setAppUserModelId('com.lu.downloader');
 if (!app.requestSingleInstanceLock()) app.quit();
 
-let win, mini, tray, m, bridge, blocker = null, quitting = false;
+let win, mini, tray, m, bridge, phone, updater, secret = {}, blocker = null, quitting = false;
 let whenDone = 'none', countdown = null, lastClip = '', ownClip = '', pendingUi = [], uiReady = false;
 const RENDERER = path.join(__dirname, '../renderer');
 const dirty = new Set(), removed = new Set();
@@ -46,7 +49,7 @@ function view(it) {
 function meta() {
   return {
     settings: m.settings, categories: m.categories, queues: m.queues, stats: m.stats, logins: m.logins.map(({ pass, ...l }) => ({ ...l, hasPass: !!pass })),
-    toolsReady: m.tools.ready, whenDone, bridge: { error: bridge.error, connected: Date.now() - bridge.lastSeen < 90000 }, version: app.getVersion(), locale: tr() ? 'tr' : 'en', scheduledLimit: m.scheduledLimit, quotaUntil: m.quotaUntil, projects: m.projects.map(({ seen, ...p }) => p),
+    toolsReady: m.tools.ready, whenDone, bridge: { error: bridge.error, connected: Date.now() - bridge.lastSeen < 90000 }, version: app.getVersion(), locale: tr() ? 'tr' : 'en', scheduledLimit: m.scheduledLimit, quotaUntil: m.quotaUntil, update: updater.state, updateKey: !!updateToken(), phone: { on: !!phone.server, error: phone.error }, projects: m.projects.map(({ seen, ...p }) => p),
   };
 }
 const send = (type, data) => { if (win && !win.isDestroyed()) win.webContents.send('lu', type, data); };
@@ -161,11 +164,21 @@ function startCountdown() {
 function cancelCountdown() { clearInterval(countdown); countdown = null; send('countdown', null); }
 
 // ── Tarayıcı eklentisi ───────────────────────────────────
-function token() {
-  const f = path.join(app.getPath('userData'), 'bridge.json'); let t = readJson(f, {}).token;
-  if (!t) { t = crypto.randomBytes(24).toString('hex'); writeJsonAtomic(f, { token: t }); }
-  return t;
+const secretFile = () => path.join(app.getPath('userData'), 'bridge.json');
+function loadSecrets() {
+  secret = readJson(secretFile(), {});
+  const fresh = () => crypto.randomBytes(24).toString('hex');
+  if (!secret.token || !secret.phone) { secret.token ||= fresh(); secret.phone ||= fresh(); writeJsonAtomic(secretFile(), secret); }
 }
+function updateToken() { return m.open(secret.update); }
+/** Telefondan gelen metindeki bağlantıları doğrudan listeye ekler. */
+function fromPhone(text, quality) {
+  const q = ['best', '1080', '720', '480', 'mp3'].includes(quality) ? quality : 'best';
+  const r = m.addMany(extractLinks(text).slice(0, 500).map((url) => ({ url, ...(kindOf(url) === 'media' ? { media: { quality: q } } : {}) })));
+  if (r.added && m.settings.notifications) notify(L('Telefondan bağlantı geldi', 'Links from your phone'), L(`${r.added} indirme eklendi`, `${r.added} downloads added`), showWindow);
+  return { added: r.added, duplicates: r.duplicates, failed: r.failed };
+}
+async function startPhone() { phone.close(); if (m.settings.phoneOn) await phone.listen(m.settings.phonePort); metaDirty = true; }
 function writeExtension() {
   const from = path.join(__dirname, '../../extension'), to = path.join(app.getPath('userData'), 'tarayici-eklentisi');
   fs.mkdirSync(to, { recursive: true });
@@ -232,6 +245,7 @@ const api = {
     if ('startWithSystem' in p && app.isPackaged) app.setLoginItemSettings({ openAtLogin: s.startWithSystem, args: ['--hidden'] });
     if ('miniWindow' in p) toggleMini(s.miniWindow);
     if (s.bridgePort !== port) { bridge.close(); await bridge.listen(s.bridgePort); writeExtension(); }
+    if ('phoneOn' in p || 'phonePort' in p) await startPhone();
     metaDirty = true; buildTray();
   },
   setCategories: (l) => m.setCategories(l), setLogins: (l) => m.setLogins(l),
@@ -241,6 +255,11 @@ const api = {
   grab: (o) => m.grab(o), stopGrab: () => m.stopGrab(),
   zipList: (u, h) => m.zipList(u, h), saveProject: (o) => { const id = m.saveProject(o); m.runProject(id).catch(() => {}); return id; }, removeProject: (id) => m.removeProject(id), runProject: (id) => m.runProject(id),
   drag: (ids) => { const files = ids.map((i) => m.items.get(i)).filter((i) => i && i.path && fs.existsSync(i.path)).map((i) => i.path); if (files.length && win) win.webContents.startDrag({ file: files[0], files, icon: nativeImage.createFromPath(path.join(__dirname, 'icon.png')).resize({ width: 48 }) }); },
+  phoneInfo: async () => { if (!phone.server) return []; return Promise.all(lanAddresses().map(async (ip) => ({ ip: `${ip}:${phone.port}`, url: phone.url(ip), qr: await QR.toDataURL(phone.url(ip), { margin: 2, width: 420, errorCorrectionLevel: 'M' }) }))); },
+  phoneReset: () => { secret.phone = phone.token = crypto.randomBytes(24).toString('hex'); writeJsonAtomic(secretFile(), secret); },
+  setUpdateKey: (k) => { const t = String(k || '').trim(); if (t && !/^[\w-]{20,255}$/.test(t)) throw Object.assign(new Error(), { code: 'updateAuth' }); if (t && !m.crypt) throw Object.assign(new Error(), { code: 'nocrypt' }); secret.update = t ? m.seal(t) : ''; writeJsonAtomic(secretFile(), secret); updater.reset(); metaDirty = true; if (t) updater.check(); },
+  checkUpdate: () => updater.check(),
+  installUpdate: async () => { if (updater.state.status !== 'ready') return; quitting = true; bridge.close(); phone.close(); await m.close(); updater.install(); },
   updateTools: async () => { await m.tools.ensure(); await m.tools.updateYtdlp(); metaDirty = true; },
   open: async (id) => { const p = item(id).path; if (!p || !fs.existsSync(p)) throw Object.assign(new Error(), { code: 'missing' }); const e = await shell.openPath(p); if (e) throw new Error(e); },
   reveal: (id) => { const it = item(id); if (it.path && fs.existsSync(it.path)) shell.showItemInFolder(it.path); else if (fs.existsSync(it.dir)) shell.openPath(it.dir); else throw Object.assign(new Error(), { code: 'missing' }); },
@@ -269,7 +288,7 @@ app.on('before-quit', (e) => {
   quitting = true;
   if (!m) return;
   e.preventDefault();
-  bridge.close(); if (win) win.hide();
+  bridge.close(); phone.close(); if (win) win.hide();
   m.close().finally(() => app.exit(0));
 });
 
@@ -284,11 +303,16 @@ app.whenReady().then(async () => {
   m.on('done', (it) => { metaDirty = true; send('done', { id: it.id, name: it.name }); if (m.settings.notifications && !(win && win.isFocused())) notify(L('İndirme tamamlandı', 'Download complete'), it.name, () => { if (it.path) shell.showItemInFolder(it.path); }); });
   m.on('failed', (it) => { if (m.settings.notifications && !(win && win.isFocused())) notify(L('İndirme başarısız', 'Download failed'), it.name, showWindow); });
   m.on('idle', startCountdown);
-  bridge = new Bridge({ token: token(), handler: fromBrowser });
+  loadSecrets();
+  phone = new Phone({ token: secret.phone, lang: () => (tr() ? 'tr' : 'en'), onLinks: fromPhone, status: () => [...m.tasks.keys()].map((id) => m.items.get(id)).filter(Boolean).slice(0, 20).map((i) => ({ name: i.name, done: i.size > 0 ? Math.min(1, i.downloaded / i.size) : null })) });
+  updater = new Updater({ token: updateToken, onChange: (s) => { metaDirty = true; send('update', s); if (s.status === 'ready' && m.settings.notifications && !(win && win.isFocused())) notify(L('Yeni sürüm hazır', 'Update ready'), `Lu Downloader ${s.version}`, showWindow); } });
+  bridge = new Bridge({ token: secret.token, handler: fromBrowser });
   await bridge.listen(m.settings.bridgePort);
   try { writeExtension(); } catch {}
+  await startPhone();
   buildTray(); createWindow(); toggleMini(m.settings.miniWindow);
   lastClip = await clipText();
   setInterval(tick, 500); setInterval(watchClipboard, 1000); setInterval(() => { metaDirty = true; }, 15000);
+  setTimeout(() => updater.check(), 15000); setInterval(() => updater.check(), 6 * 36e5);
   handleArgv(process.argv);
 });

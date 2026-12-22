@@ -18,7 +18,7 @@ if (out) fs.mkdirSync(out, { recursive: true });
     if (u === '/izle') { r.setHeader('Content-Type', 'text/html'); r.end('<title>Film</title><body style="margin:40px;background:#345"><video width=640 height=360 style="background:#000"></video><script>fetch("/v/ana.m3u8")</script>'); return true; }
     if (u.startsWith('/v/')) { const f = path.join(vid, path.basename(u)); if (!fs.existsSync(f)) { r.writeHead(404); r.end(); return true; } r.setHeader('Content-Type', u.endsWith('m3u8') ? 'application/vnd.apple.mpegurl' : 'video/mp2t'); r.end(fs.readFileSync(f)); return true; }
     if (u === '/yok.zip') { r.writeHead(404); r.end(); return true; } } });
-  fs.mkdirSync(data, { recursive: true }); fs.writeFileSync(path.join(data, 'state.json'), JSON.stringify({ settings: { bridgePort: port, language: 'tr' } }));
+  fs.mkdirSync(data, { recursive: true }); fs.writeFileSync(path.join(data, 'state.json'), JSON.stringify({ settings: { bridgePort: port, phonePort: port + 10, language: 'tr' } }));
   const app = await _electron.launch({ ...(process.env.LU_EXE ? { executablePath: process.env.LU_EXE, args: ['--no-sandbox'] } : { executablePath: require('electron'), args: [path.join(__dirname, '..'), '--no-sandbox'] }), env: { ...process.env, LU_DATA: data, LU_DOWNLOADS: dl, LANG: 'tr_TR.UTF-8' } });
   const w = await app.firstWindow(); const errs = []; w.on('pageerror', (e) => errs.push(e)); w.on('console', (m) => m.type() === 'error' && errs.push(m.text()));
   await w.waitForSelector('.rail'); await w.evaluate(() => lu.call('setSettings', { language: 'tr' })); await w.waitForTimeout(700);
@@ -52,6 +52,12 @@ if (out) fs.mkdirSync(out, { recursive: true });
   await p.goto(s.url + '/izle'); await p.waitForTimeout(600); await p.mouse.move(400, 200); await p.mouse.move(410, 210); await p.waitForTimeout(300); if (out) await p.screenshot({ path: path.join(out, '12-video-dugmesi.png') });
   const box = await p.evaluate(() => { const b = document.querySelector('video').getBoundingClientRect(); return [b.right - 60, b.top + 28]; }); await p.mouse.click(...box); await p.waitForTimeout(6000); if (out) await p.screenshot({ path: path.join(out, '13-video-menusu.png') });
   await p.keyboard.press('Enter'); const mv = await wait(async () => { const i = (await items()).find((x) => x.kind === 'media'); return i && ['completed', 'error'].includes(i.status) && i; }); assert.equal(mv.status, 'completed', JSON.stringify(mv.error)); assert.equal(mv.media.quality, '720'); step('videonun üstündeki menüden kalite seçip indirme');
+  // Telefon sayfası: ayardan açılır, karekodun adresinden girilir
+  await w.click('.rail [data-a=settings]'); await w.click('[data-p="Telefon"]'); await w.click('.sw:has([data-k=phoneOn])'); await w.waitForSelector('.qr > *'); await pic('14-telefon'); const info = await w.evaluate(() => lu.call('phoneInfo')); await w.keyboard.press('Escape');
+  if (info.length) {
+    const ph = await b.newPage(); await ph.setViewportSize({ width: 390, height: 780 }); await ph.goto(info[0].url); await ph.fill('#x', 'şuna bak ' + s.url + '/telefondan.zip'); s.delay = 300; await ph.click('button'); await ph.waitForSelector('#m:has-text("1 gönderildi")'); await ph.waitForSelector('li'); if (out) await ph.screenshot({ path: path.join(out, '15-telefon-sayfasi.png') }); s.delay = 0;
+    await wait(async () => (await named('telefondan'))?.status === 'completed'); await w.evaluate(() => lu.call('phoneReset')); await ph.fill('#x', 'https://a.com/b.zip'); await ph.click('button'); await ph.waitForSelector('#m.e:has-text("Anahtar")'); await ph.close(); step('telefondan bağlantı gönderme ve anahtar yenileme');
+  }
   await w.evaluate((u) => lu.call('drop', u), s.url + '/v/film.m3u8?2'); await w.waitForSelector('.modal [name=q]', { timeout: 120000 }); await pic('6-video'); await w.click('.modal .go');
   const v = await wait(async () => { const i = (await items()).filter((x) => x.kind === 'media' && x.id !== mv.id)[0]; return i && ['completed', 'error'].includes(i.status) && i; }, 90000); assert.equal(v.status, 'completed', JSON.stringify(v.error));
   assert.match(execFileSync(probeBin, ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', v.path]).toString(), /video[\s\S]*audio/); step('HLS video birleştirildi: ' + path.basename(v.path)); await b.close();

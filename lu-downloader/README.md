@@ -12,6 +12,8 @@ Siyah-kırmızı, sade ve hızlı indirme yöneticisi. Windows öncelikli; Linux
 - **Düzen:** Uzantıya, siteye ve türe göre kategori klasörleri; site ya da aya göre alt klasör; kuyruklar ve zamanlama.
 - **Denetim:** Genel, indirme başına ve saate göre hız sınırı; SHA/MD5 doğrulama; ZIP açma; bitince kapat/uyut; istatistik; mini pencere; komut paleti (Ctrl+K).
 - **Otomasyon:** Saatlik veri kotası, değişen dosyayı yeniden indirme, siteyi düzenli tarayıp yalnızca yeni dosyaları alma.
+- **Telefondan gönderme:** Ayarlar > Telefon'daki karekod okutulur; aynı ağdaki telefondan yapıştırılan bağlantı bilgisayarda iner. Varsayılan olarak kapalıdır.
+- **Otomatik güncelleme:** `package.json` sürümü artırılıp gönderilince testleri geçen sürüm GitHub Releases'ta yayınlanır, uygulama kendini günceller. Depo gizli olduğu için Ayarlar > Genel'e, bu depoda yalnızca *Contents: Read* izni olan bir GitHub anahtarı girilmelidir. Taşınabilir sürüm yalnızca haber verir.
 - **Ağ:** Sistem proxy'si ve PAC, elle HTTP/SOCKS proxy, Basic ve Digest giriş. NTLM/Kerberos desteklenmez.
 - **Tarayıcı eklentisi:** İndirmeleri devralır, videonun üzerinde kalite menüsü açar (1080p, 720p, MP3...), sayfadaki tüm bağlantıları gönderir.
 

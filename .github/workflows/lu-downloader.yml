@@ -26,9 +26,30 @@ jobs:
       # Paketlenmiş uygulamanın kendisi sınanır
       - run: LU_EXE="$PWD/dist/win-unpacked/Lu Downloader.exe" node test/e2e.js arayuz ekran
       - run: LU_EXE="$PWD/dist/win-unpacked/Lu Downloader.exe" node test/e2e.js eklenti ekran
-      - run: node test/gorsel.js tr ekran && node test/gorsel.js en ekran
+      - run: node test/gorsel.js tr ekran & a=$!; node test/gorsel.js en ekran; b=$?; wait $a && exit $b
+      # Eski sürümü kurar, uygulamanın kendi kendini yeni sürüme geçirdiğini doğrular
+      - run: |
+          npx electron-builder --win nsis --publish never -c.extraMetadata.version=99.0.0 -c.directories.output=dist-yeni
+          node test/guncelleme.js dist/Lu-Downloader-Kurulum-*.exe dist-yeni 99.0.0
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: ekran-goruntuleri, path: lu-downloader/ekran, if-no-files-found: ignore }
       - uses: actions/upload-artifact@v4
-        with: { name: Lu-Downloader-Windows, path: lu-downloader/dist/*.exe }
+        with: { name: Lu-Downloader-Windows, path: 'lu-downloader/dist/Lu-*' }
+      - uses: actions/upload-artifact@v4
+        with: { name: surum, path: "lu-downloader/dist/*.exe\nlu-downloader/dist/*.blockmap\nlu-downloader/dist/latest.yml" }
+  # package.json'daki sürüm henüz yayınlanmadıysa yayınlar; uygulama güncellemeyi buradan alır
+  yayin:
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    defaults: { run: { working-directory: . } }
+    env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: surum, path: surum }
+      - run: |
+          v=$(sed -n 's/^version: //p' surum/latest.yml)
+          if gh release view "v$v" >/dev/null 2>&1; then echo "v$v zaten yayında"; exit 0; fi
+          gh release create "v$v" surum/* --target "$GITHUB_SHA" --title "Lu Downloader $v" --notes "Lu Downloader $v"

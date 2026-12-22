@@ -1,0 +1,33 @@
+name: IDM karşılaştırması
+on:
+  push:
+    paths: ['lu-downloader/test/idm.js', '.github/workflows/lu-karsilastirma.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: lu-downloader
+    shell: bash
+jobs:
+  hiz:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
+      - run: npm ci --omit=dev
+      # Resmî siteden 30 günlük deneme sürümü; makine iş bitince silinir
+      - run: curl -fsSL -A Mozilla/5.0 -o "$RUNNER_TEMP/idman.exe" https://download.internetdownloadmanager.com/idman643build21.exe
+      - shell: pwsh
+        run: |
+          $s = Get-AuthenticodeSignature "$env:RUNNER_TEMP/idman.exe"; $s | Format-List Status, SignerCertificate
+          if ($s.Status -ne 'Valid') { exit 1 }
+          Start-Process "$env:RUNNER_TEMP/idman.exe" -ArgumentList '/skipdlgs' ; Start-Sleep 25
+          Get-ChildItem "${env:ProgramFiles(x86)}/Internet Download Manager/IDMan.exe"
+          Get-ItemProperty HKCU:\Software\DownloadManager | Format-List *Conn*, *Version*
+      - run: node test/idm.js "C:\\Program Files (x86)\\Internet Download Manager\\IDMan.exe"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: idm-ekran, path: lu-downloader/ekran, if-no-files-found: ignore }

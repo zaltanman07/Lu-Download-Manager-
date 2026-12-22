@@ -74,3 +74,12 @@ test('sistem proxy ayarı uygulanır', async () => {
   const px = await server({ route: (q, r) => { assert.equal(q.url, 'http://ornek.test/a.txt'); r.end('proxyden'); return true; } }), m = manager(); m.systemProxy = async () => 'PROXY ' + px.url.slice(7); m.proxyCache.clear();
   const it = await settle(m, m.add({ url: 'http://ornek.test/a.txt' })); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(fs.readFileSync(it.path, 'utf8'), 'proxyden'); await m.close(); px.close();
 });
+test('telefon sunucusu: anahtar, ağ ve ad denetimi', async () => {
+  const { Phone, lanAddresses, isPrivate } = require('../src/core/phone'); const got = [];
+  assert.ok(isPrivate('::ffff:192.168.1.5') && isPrivate('172.20.1.1') && !isPrivate('172.32.0.1') && !isPrivate('8.8.8.8') && !isPrivate('192.168.1.5.kotu.com'));
+  assert.deepEqual(lanAddresses({ 'vEthernet (WSL)': [{ family: 'IPv4', address: '172.20.0.1' }], 'Wi-Fi': [{ family: 'IPv4', address: '192.168.1.5' }, { family: 'IPv6', address: 'fe80::1' }], x: [{ family: 'IPv4', address: '85.1.1.1' }] }), ['192.168.1.5', '172.20.0.1']);
+  const p = new Phone({ token: 'dogru', lang: () => 'tr', onLinks: (t, q) => { got.push([t, q]); return { added: 1 }; }, status: () => [] }); await p.listen(0, '127.0.0.1');
+  const call = (path, headers = {}, method = 'POST') => new Promise((r) => { const q = http.request({ port: p.port, host: '127.0.0.1', path, method, headers }, (s) => { let b = ''; s.on('data', (d) => { b += d; }); s.on('end', () => r([s.statusCode, b])); }); q.end(method === 'POST' ? '{"text":"https://a.com/b.zip","quality":"720"}' : undefined); });
+  const [c, html] = await call('/', {}, 'GET'); assert.equal(c, 200); assert.ok(!html.includes('dogru')); assert.equal((await call('/', { host: 'kotu.com' }, 'GET'))[0], 403);
+  assert.equal((await call('/gonder'))[0], 401); assert.equal((await call('/durum', { 'x-lu-token': 'x' }))[0], 401); assert.equal(got.length, 0); assert.equal((await call('/gonder', { 'x-lu-token': 'dogru' }))[0], 200); assert.deepEqual(got, [['https://a.com/b.zip', '720']]); p.close();
+});

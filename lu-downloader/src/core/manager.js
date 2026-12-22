@@ -25,6 +25,7 @@ const DEFAULT_SETTINGS = {
   clipboardWatch: true, confirmAdd: true, extractZip: false,
   notifications: true, sound: true, startWithSystem: false, closeToTray: true, miniWindow: false,
   cookiesBrowser: '', browserMinKB: 100, browserSkip: '', bridgePort: 17845,
+  phoneOn: false, phonePort: 17846,
 };
 const ACTIVE = new Set(['downloading', 'verifying']);
 const int = (v, lo, hi, d) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
@@ -106,6 +107,7 @@ class Manager extends EventEmitter {
     s.limitKB = int(s.limitKB, 1, 10485760, 1024);
     s.browserMinKB = int(s.browserMinKB, 0, 10485760, 100);
     s.bridgePort = int(s.bridgePort, 1024, 65535, 17845);
+    s.phonePort = int(s.phonePort, 1024, 65535, 17846);
     s.baseDir = path.isAbsolute(s.baseDir || '') ? s.baseDir : this.settings.baseDir;
     if (s.proxy) { let ok = false; try { ok = /^(https?|socks[45]?h?):$/.test(new URL(s.proxy).protocol); } catch {} if (!ok) throw new LuError('proxy'); }
     if (!['system', 'none', 'manual'].includes(s.proxyMode)) s.proxyMode = 'system';
