@@ -2,3 +2,4 @@ node_modules/
 dist/
 ekran/
 dist-eski/
+__pycache__/

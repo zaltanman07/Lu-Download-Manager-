@@ -319,7 +319,7 @@ const api = {
   start: (ids) => each(ids, (i) => m.start(i)), resume: (ids) => each(ids, (i) => m.resume(i)), pause: (ids) => each(ids, (i) => m.pause(i)),
   pauseAll: () => m.pauseAll(), resumeAll: () => m.resumeAll(), redownload: (ids) => each(ids, (i) => m.redownload(i)),
   remove: (ids, files) => m.remove(ids, files), clearCompleted: () => m.clearCompleted(), move: (ids, d) => m.move(ids, d),
-  update: (ids, p) => each(ids, (i) => m.update(i, p)), rename: (id, n) => m.rename(id, n),
+  update: async (ids, p) => { await Promise.all([].concat(ids).map((i) => m.update(i, p))); }, rename: (id, n) => m.rename(id, n),
   checkRenewal: (id, url, headers) => m.checkRenewal(id, url, withTicket({ url, headers }).headers), renew: (id, o) => m.renew(id, withTicket(o)), renewing: (id) => { renewing = id || null; },
   openPage: (id) => { const u = item(id).headers.Referer || ''; if (!/^https?:\/\//i.test(u)) throw Object.assign(new Error(), { code: 'url' }); return shell.openExternal(u); },
   setSettings: async (p) => {

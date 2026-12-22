@@ -60,4 +60,10 @@ function zipOf(list, text) {
   return Buffer.concat([...body, ...dir, e]);
 }
 const settle = (m, id) => until(() => ['completed', 'error'].includes(m.items.get(id).status) && !m.items.get(id).phase).then(() => m.items.get(id));
-module.exports = { DATA, sha, server, manager, until, settle, zipOf };
+/** Verilen klasörden başka diskte geçici klasör; ikinci disk yoksa null. */
+function baskaDisk(dir) {
+  const dev = fs.statSync(dir).dev;
+  for (const p of ['/dev/shm', 'D:\\', 'C:\\Windows\\Temp', 'C:\\']) try { if (fs.statSync(p).dev !== dev) return fs.mkdtempSync(path.join(p, 'lu-disk-')); } catch {}
+  return null;
+}
+module.exports = { baskaDisk, DATA, sha, server, manager, until, settle, zipOf };

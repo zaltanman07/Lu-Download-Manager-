@@ -13,7 +13,7 @@ const dead = (i) => i.status === 'error' && i.kind !== 'torrent' && ((i.error.co
 
 function statusText(i) {
   if (i.status === 'error') return errText(i.error);
-  if (i.phase === 'extracting') return T('Arşiv açılıyor');
+  if (i.phase === 'extracting') return T('Arşiv açılıyor'); if (i.phase === 'moving') return T('Taşınıyor');
   if (i.status === 'completed') return T('Tamamlandı');
   if (i.status === 'verifying') return T('Doğrulanıyor');
   if (i.status === 'paused') return T('Duraklatıldı');
@@ -134,7 +134,7 @@ function itemMenu(x, y) {
     ...(one && one.status === 'completed' ? [{ t: T('Aç'), k: 'Enter', run: () => call('open', one.id) }] : []), { t: T('Klasörde göster'), off: !one, run: () => call('reveal', one.id) }, null,
     { t: T('Sürdür'), off: !any((i) => ['paused', 'error'].includes(i.status)), run: () => call('resume', ids) }, { t: T('Yeni bağlantıyla sürdür') + '…', off: !one || one.status === 'completed' || one.kind === 'torrent', run: () => renewDialog(one) }, { t: T('Hemen başlat'), off: !any((i) => ['paused', 'error', 'queued'].includes(i.status)), run: () => call('start', ids) }, { t: T('Duraklat'), off: !any((i) => ['downloading', 'queued'].includes(i.status)), run: () => call('pause', ids) }, { t: T('Yeniden indir'), off: any((i) => i.status === 'downloading'), run: () => call('redownload', ids) }, null,
     { t: T('En üste taşı'), run: () => call('move', ids, S.sort.d > 0 ? 'top' : 'bottom') }, { t: T('Yukarı taşı'), run: () => call('move', ids, S.sort.d > 0 ? 'up' : 'down') }, { t: T('Aşağı taşı'), run: () => call('move', ids, S.sort.d > 0 ? 'down' : 'up') }, { t: T('En alta taşı'), run: () => call('move', ids, S.sort.d > 0 ? 'bottom' : 'top') }, null,
-    { t: T('Bağlantıyı kopyala'), k: 'Ctrl C', run: copySel }, { t: T('Özellikler'), k: 'F2', off: !one, run: () => propsDialog(one) }, null, { t: T('Sil'), k: 'Del', danger: true, run: () => removeDialog(ids) },
+    { t: T('Kategoriye taşı') + '…', run: () => menu(x, y, S.meta.categories.map((c) => ({ t: T(c.name), on: its.every((i) => i.category === c.id), run: () => call('update', ids, { category: c.id }) }))) }, { t: T('Bağlantıyı kopyala'), k: 'Ctrl C', run: copySel }, { t: T('Özellikler'), k: 'F2', off: !one, run: () => propsDialog(one) }, null, { t: T('Sil'), k: 'Del', danger: true, run: () => removeDialog(ids) },
   ]);
 }
 function copySel() { const u = shown.filter((i) => S.sel.has(i.id)).map((i) => i.url); if (u.length) { call('copy', u.join('\n')); toast(T('Kopyalandı'), { ms: 1800 }); } }

@@ -16,7 +16,8 @@ const { listZip } = require('./zipview');
 const { unzip } = require('./archive');
 const { grab } = require('./grabber');
 const { extractLinks, expandPattern, kindOf, cleanUrl, exactUrl } = require('./links');
-const { DEFAULT_CATEGORIES, categorize, extOf } = require('./categories');
+const { DEFAULT_CATEGORIES, addExts, categorize, extOf } = require('./categories');
+const { vague, withExt, sniff } = require('./filetype');
 const { LuError, Limiter, sanitizeName, Names, markWeb, moveFile, exists, writeJsonAtomic, writeJsonSafe, readJson, sparse } = require('./util');
 
 const DEFAULT_SETTINGS = {
@@ -137,6 +138,7 @@ class Manager extends EventEmitter {
     if (this.settings.proxy && !obj(st.settings).proxyMode) this.settings.proxyMode = 'manual';
     if (!proxyOk(this.settings.proxy)) this.settings.proxy = '';
     this.categories = rows(st.categories).length ? cleanCategories(st.categories) : structuredClone(DEFAULT_CATEGORIES);
+    if (st.v < 2) addExts(this.categories);
     this.queues = rows(st.queues).map(cleanQueue);
     if (!this.queues.some((q) => q.id === 'main')) this.queues.unshift(cleanQueue({ id: 'main', name: 'Ana kuyruk', schedule: { days: [0, 1, 2, 3, 4, 5, 6] } }));
     const use = obj(st.stats);
@@ -163,6 +165,7 @@ class Manager extends EventEmitter {
     }
     this.tasks = new Map();
     this.settling = new Map(); // yeni biten, hâlâ diske işlenen dosyalar
+    this.turns = new Map(); // öğe -> bitmiş dosyasıyla sürmekte olan iş
     this.renewing = new Set(); this.reading = new Map(); // öğe -> inmekte olan sayfa altyazıları
     this.global = new Limiter();
     this.itemLimiters = new Map();
@@ -175,8 +178,9 @@ class Manager extends EventEmitter {
     this.timers = [setInterval(() => this.sample(), 500), setInterval(() => this.clock(), 5000)];
     this.clock();
     this.pump();
-    for (const it of this.items.values()) if (it.status === 'completed' && it.unpackTo) { this.names.hold(it.unpackTo); this.unpack(it); }
+    for (const it of this.items.values()) if (it.status === 'completed' && it.unpackTo) { this.names.hold(it.unpackTo); this.inTurn(it, () => this.unpack(it)); }
     for (const it of this.items.values()) if (it.status === 'completed' && (it.tracks || it.texts)) this.addTexts(it).catch(() => {});
+    for (const it of this.items.values()) if (it.status === 'completed' && it.partPath) this.dropPart(it); // başka diske taşınırken kapanmış: dosya eski yerinde sağlam
   }
 
   // ── Kayıt ──────────────────────────────────────────────
@@ -204,7 +208,7 @@ class Manager extends EventEmitter {
       return { ...plain, headers: open, ...(secret ? { secret } : {}) };
     });
     return {
-      v: 1, boot: BOOT, settings: this.settings, categories: this.categories, queues: this.queues, stats: this.stats, items, quotaUse: this.quotaUse, projects: this.projects, hostConns: this.hostConns,
+      v: 2, boot: BOOT, settings: this.settings, categories: this.categories, queues: this.queues, stats: this.stats, items, quotaUse: this.quotaUse, projects: this.projects, hostConns: this.hostConns,
       logins: this.logins.map((l) => ({ ...l, pass: this.seal(l.pass) })),
     };
   }
@@ -305,10 +309,10 @@ class Manager extends EventEmitter {
   }
 
   catDir(c) { return path.isAbsolute(c.dir) ? c.dir : path.join(this.settings.baseDir, ...c.dir.split(/[\\/]+/).filter((p) => p && p !== '..').map(sanitizeName)); }
-  dirFor(catId, url) {
+  dirFor(catId, url, at = Date.now()) {
     let dir = this.catDir(this.categories.find((x) => x.id === catId) || { dir: '' });
     if (this.settings.subfolder === 'host') { try { dir = path.join(dir, sanitizeName(new URL(url).hostname.replace(/^www\./, '') || 'diğer')); } catch {} }
-    if (this.settings.subfolder === 'date') { const d = new Date(); dir = path.join(dir, `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`); }
+    if (this.settings.subfolder === 'date') { const d = new Date(at); dir = path.join(dir, `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`); }
     return dir;
   }
 
@@ -330,7 +334,7 @@ class Manager extends EventEmitter {
     let name = o.name ? sanitizeName(o.name) : '';
     if (!name && kind === 'http') { try { name = sanitizeName(decodeURIComponent(new URL(url).pathname.split('/').pop()) || new URL(url).hostname); } catch { name = 'indirme'; } }
     if (!name && kind === 'torrent') { const m = /[?&]dn=([^&]+)/.exec(url); try { name = m ? sanitizeName(decodeURIComponent(m[1].replace(/\+/g, ' '))) : ''; } catch {} }
-    const auto = kind === 'torrent' ? 'torrents' : kind === 'media' ? (['mp3', 'm4a'].includes((o.media || {}).quality) ? 'music' : 'video') : categorize(this.categories, { name, url });
+    const auto = this.typeOf({ kind, name, url, media: obj(o.media) });
     const category = this.categories.some((c) => c.id === o.category) ? o.category : this.categories.some((c) => c.id === auto) ? auto : 'other';
     const it = {
       ...blank(), id: crypto.randomUUID(), kind, url, name: name || url, nameFixed: !!o.name && !!o.keepName, category, categoryFixed: !!o.category,
@@ -453,6 +457,52 @@ class Manager extends EventEmitter {
     };
   }
 
+  /** Kategori: önce site kuralı, sonra dosyanın türü. Videonun dosya adı inene kadar belli değildir, istenen kalite ses mi olduğunu söyler. */
+  typeOf({ kind, name, url, media }, type) {
+    if (kind === 'torrent') name = 'x.torrent';
+    if (kind === 'media') {
+      const audio = ['mp3', 'm4a'].includes(obj(media).quality);
+      if (!name || vague(name)) name = audio ? 'x.mp3' : 'x.mp4';
+      type = audio ? 'audio/mpeg' : 'video/mp4';
+    }
+    return categorize(this.categories, { name, url, type });
+  }
+  /** İnen dosyanın türü kesinleşir: adından anlaşılmıyorsa içeriğine bakılır; video sayfasından yalnızca ses çıktıysa Müzik klasörüne gider. */
+  async classify(it, file) {
+    if (it.kind !== 'media') {
+      const name = vague(it.name) ? withExt(it.name, await sniff(file).catch(() => '')) : it.name;
+      if (name === it.name) return;
+      it.name = name;
+    }
+    const cat = it.categoryFixed ? it.category : this.typeOf(it);
+    if (cat === it.category) return;
+    it.category = cat; if (!it.dirFixed) it.dir = this.dirFor(cat, it.url);
+  }
+  /** Bitmiş dosyayla yapılan işler (taşıma, ad değiştirme, arşiv açma, silme) birbirini bekler. */
+  inTurn(it, f) {
+    const p = Promise.resolve(this.turns.get(it.id)).then(f), done = () => { if (this.turns.get(it.id) === q) this.turns.delete(it.id); }, q = p.then(done, done);
+    this.turns.set(it.id, q); return p;
+  }
+  /** Kategorisi değiştirilen bitmiş dosyayı yeni kategorinin klasörüne taşır, altyazısı da gider. Klasörünü kullanıcının seçtiği ya da başka yere taşıdığı dosyaya dokunulmaz. */
+  async refile(it) {
+    const from = it.path, dir = this.dirFor(it.category, it.url, it.finished || undefined);
+    if (it.dirFixed || !from || path.dirname(from) !== it.dir || path.resolve(dir) === path.resolve(it.dir) || !(await exists(from))) return;
+    let to;
+    try {
+      await this.settling.get(it.id); await fs.promises.mkdir(dir, { recursive: true });
+      to = await this.names.claim(dir, path.basename(from));
+      await moveFile(from, to, (tmp) => { it.partPath = tmp; it.phase = 'moving'; this.changed(it); });
+      await this.moveExtras(it, from, to);
+      Object.assign(it, { path: to, dir, name: path.basename(to) });
+    } catch (e) { throw moveError(e); }
+    finally { it.partPath = null; it.phase = null; this.names.release(to); this.changed(it); }
+  }
+  /** Videonun yanındaki altyazı onunla birlikte taşınır ve aynı adı alır, yoksa oynatıcı bulamaz. */
+  async moveExtras(it, from, to) {
+    const old = from.slice(0, from.length - path.extname(from).length);
+    for (const [i, f] of (it.extras || []).entries()) if (f.startsWith(old + '.')) { const x = await this.beside(to, f.slice(old.length)); await moveFile(f, x).then(() => { it.extras[i] = x; }, () => {}); this.names.release(x); }
+  }
+
   // ── Altyazı ────────────────────────────────────────────
   /** Bu videoda istenen altyazı dilleri, önem sırasıyla. media.subs: tek dil, '' = istemiyor, yoksa ayarlardaki diller. */
   subLangs(it) {
@@ -473,8 +523,10 @@ class Manager extends EventEmitter {
   async addTexts(it) {
     const langs = this.subLangs(it), list = langs.length ? await this.texts(it) : []; delete it.tracks; delete it.texts;
     if (!langs.length || !this.items.has(it.id) || !it.path) return;
-    it.subs = []; it.extras = [];
-    for (const t of list) { const f = await this.beside(it.path, (it.extras.length ? '.' + t.lang : '') + '.srt'); await fs.promises.writeFile(f, t.text).then(() => { it.extras.push(f); it.subs.push({ lang: t.lang }); }, () => {}); this.names.release(f); }
+    await this.inTurn(it, async () => {
+      if (!it.path) return; it.subs = []; it.extras = [];
+      for (const t of list) { const f = await this.beside(it.path, (it.extras.length ? '.' + t.lang : '') + '.srt'); await fs.promises.writeFile(f, t.text).then(() => { it.extras.push(f); it.subs.push({ lang: t.lang }); }, () => {}); this.names.release(f); }
+    });
     this.changed(it);
   }
   /** Videonun yanına konacak dosyanın yolu: "Film.mp4" -> "Film.srt". Oynatıcı aynı adlı altyazıyı kendisi açar. */
@@ -487,7 +539,7 @@ class Manager extends EventEmitter {
   async onMeta(it, head) {
     if (!it.nameFixed) it.name = head.name;
     else if (!path.extname(it.name) && path.extname(head.name)) it.name += path.extname(head.name);
-    if (!it.categoryFixed) it.category = categorize(this.categories, { name: it.name, url: it.url, type: head.type });
+    if (!it.categoryFixed) it.category = this.typeOf(it, head.type);
     if (!it.dirFixed) it.dir = this.dirFor(it.category, it.url);
     await fs.promises.mkdir(it.dir, { recursive: true });
     await this.dropPart(it);
@@ -550,7 +602,7 @@ class Manager extends EventEmitter {
     const it = this.items.get(id);
     if (!it || this.tasks.has(id) || this.renewing.has(id)) return;
     this.renewing.add(id);
-    try { await this.dropPart(it); } finally { this.renewing.delete(id); }
+    try { await this.turns.get(id); await this.dropPart(it); } finally { this.renewing.delete(id); }
     if (!this.items.has(id)) return;
     Object.assign(it, { status: 'queued', downloaded: 0, segments: [], size: -1, resumable: null, path: null, error: null, finished: 0, autoRetry: 0, retryAt: 0, extracted: null, checksumOk: null });
     delete it.subs; delete it.extras;
@@ -566,6 +618,7 @@ class Manager extends EventEmitter {
     for (const it of gone) {
       const t = this.tasks.get(it.id);
       if (t) await t.finished;
+      await this.turns.get(it.id);
       if (it.status !== 'completed') await this.dropPart(it);
       this.itemLimiters.delete(it.id); this.counters.delete(it.id);
       const file = it.path || it.replacePath, junk = it.kind === 'torrent' && it.ownPath && it.status !== 'completed'; // yarım torrent dosyaları tamamlanmış gibi görünür
@@ -589,7 +642,13 @@ class Manager extends EventEmitter {
     }
     if (p.syncHours !== undefined) { it.syncHours = int(p.syncHours, 0, 720, 0); it.syncAt = Date.now(); }
     if (p.queue && this.queues.some((q) => q.id === p.queue)) it.queue = p.queue;
-    if (p.category && this.categories.some((c) => c.id === p.category)) { it.category = p.category; it.categoryFixed = true; if (!it.dirFixed && !it.partPath && !it.path) it.dir = this.dirFor(it.category, it.url); }
+    let moved;
+    if (p.category && p.category !== it.category && this.categories.some((c) => c.id === p.category)) {
+      const old = it.category; it.category = p.category; it.categoryFixed = true;
+      if (it.status === 'completed') moved = this.inTurn(it, () => this.refile(it)).catch((e) => { it.category = old; this.changed(it); throw e; }); // dosya açıksa taşınamaz
+      else if (it.replacePath || (it.kind === 'torrent' && it.path)) it.recat = true; // dosyanın yeri şimdiden belli, bitince taşınır
+      else if (!it.dirFixed) it.dir = this.dirFor(it.category, it.url); // yarım dosya yerinde kalır, bitince yeni klasöre gider
+    }
     if (p.mirrors) it.mirrors = mirrorList(p.mirrors);
     if (p.checksum !== undefined) it.checksum = normalizeSum(p.checksum);
     if (p.url && p.url !== it.url) {
@@ -602,6 +661,7 @@ class Manager extends EventEmitter {
     }
     const t = this.tasks.get(id); if (t && t.fill) t.fill();
     this.changed(it); this.pump();
+    return moved;
   }
   newUrl(it, url) {
     const u = exactUrl(String(url).trim()), kind = u && kindOf(u);
@@ -630,16 +690,16 @@ class Manager extends EventEmitter {
   }
   async rename(id, name) {
     const it = this.items.get(id); const n = sanitizeName(name);
-    if (!it || !n) return;
+    if (it && n) return this.inTurn(it, () => this.renameNow(it, n));
+  }
+  async renameNow(it, n) {
     if (it.path) {
       const to = path.join(path.dirname(it.path), n);
       if (to !== it.path) {
         const caseOnly = to.toUpperCase() === it.path.toUpperCase();
         if (!caseOnly && fs.existsSync(to)) throw new LuError('exists');
-        await moveFile(it.path, to).catch((e) => { throw normalize(e); });
-        // Yanındaki altyazı da aynı adı alır, yoksa oynatıcı bulamaz.
-        const stem = (p) => p.slice(0, p.length - path.extname(p).length), old = stem(it.path);
-        if (it.extras) for (const [i, f] of it.extras.entries()) if (f.startsWith(old + '.')) { const x = stem(to) + f.slice(old.length); if (!(await exists(x))) await moveFile(f, x).then(() => { it.extras[i] = x; }, () => {}); }
+        await moveFile(it.path, to).catch((e) => { throw moveError(e); });
+        await this.moveExtras(it, it.path, to);
         it.path = to;
       }
     }
@@ -724,7 +784,7 @@ class Manager extends EventEmitter {
         if (!h || !this.items.has(it.id) || it.status !== 'completed') continue;
         if (isPage(h.type) && !isPage(it.type)) continue; // giriş sayfası gelmiş, eldeki dosyayı bozma
         const changed = it.etag && h.etag ? it.etag !== h.etag : it.lastModified && h.lastModified ? it.lastModified !== h.lastModified : h.size >= 0 && h.size !== it.size;
-        if (changed) { it.replacePath = it.path; await this.redownload(it.id); }
+        if (changed) { await this.turns.get(it.id); it.replacePath = it.path; await this.redownload(it.id); }
       }
       for (const p of [...this.projects]) if (p.every && now - (p.last || 0) >= p.every * 36e5) await this.runProject(p.id, now).catch(() => {});
     } finally { this.syncing = false; }
@@ -817,11 +877,12 @@ class Manager extends EventEmitter {
       }
     }
     if (it.partPath) await this.place(it, task.outputs); else this.names.release(it.path);
+    if (it.recat) { delete it.recat; await this.refile(it).catch(() => {}); }
     Object.assign(it, { status: 'completed', finished: Date.now(), segments: [], finalUrl: null, syncAt: Date.now(), error: null, autoRetry: 0 });
     for (const k of ['Cookie', 'Authorization']) delete it.headers[k];
     delete it.jar;
     if (it.kind === 'http' && (it.tracks || it.texts)) this.addTexts(it).catch(() => {}); else { delete it.tracks; delete it.texts; }
-    if (this.settings.extractZip && it.path && extOf(it.path) === 'zip') await this.unpack(it);
+    if (this.settings.extractZip && it.path && extOf(it.path) === 'zip') await this.inTurn(it, () => this.unpack(it));
     this.stats.count++; const c = (this.stats.cats[it.category] ||= { n: 0, b: 0 }); c.n++; c.b += Math.max(0, it.size);
     this.tell('done', it);
   }
@@ -839,15 +900,16 @@ class Manager extends EventEmitter {
   /** İnen dosyayı kalıcı adına taşır. outputs: çalışma klasöründeki dosyalar; ilki asıl dosya, ötekiler altyazılar ({ file, tail }). */
   async place(it, outputs) {
     const part = it.partPath, main = outputs ? outputs[0] : part;
+    await this.classify(it, main); await fs.promises.mkdir(it.dir, { recursive: true });
     const replace = it.replacePath && ![...this.items.values()].some((o) => o !== it && o.path === it.replacePath) ? it.replacePath : null;
     const to = replace || (this.settings.conflict === 'overwrite' ? path.join(it.dir, it.name) : await this.names.claim(it.dir, it.name));
     this.names.hold(to);
     try {
-      await moveFile(main, to);
+      await moveFile(main, to, () => { it.phase = 'moving'; this.changed(it); });
       if (outputs && outputs.length > 1) it.extras = [];
       for (const { file, tail } of (outputs || []).slice(1)) { const f = await this.beside(to, tail); await moveFile(file, f).then(() => it.extras.push(f), () => {}); this.names.release(f); }
-    } finally { this.names.release(to); }
-    it.path = to; it.name = path.basename(to); it.replacePath = null;
+    } finally { this.names.release(to); it.phase = null; }
+    it.path = to; it.dir = path.dirname(to); it.name = path.basename(to); it.replacePath = null;
     if (outputs) await this.dropPart(it); else { it.partPath = null; this.names.release(part); }
     if (it.kind !== 'http') await markWeb(to); // HTTP indirmesi baştan işaretlenir
     const s = this.settle(to, it.kind === 'http' && it.size >= sparse.min).catch(() => {}).finally(() => { if (this.settling.get(it.id) === s) this.settling.delete(it.id); });
@@ -899,6 +961,8 @@ class Manager extends EventEmitter {
   }
 }
 
+/** Windows'ta başka programda açık olan dosya taşınamaz, adı da değişmez. */
+const moveError = (e) => (['EBUSY', 'EPERM', 'EACCES'].includes(e.code) ? new LuError('inuse', e.message) : normalize(e));
 function normalizeSum(s) {
   if (!s) return null;
   if (typeof s === 'object') return s.algo ? s : null;

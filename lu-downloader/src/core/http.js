@@ -9,8 +9,8 @@ const crypto = require('crypto');
 const { HttpProxyAgent } = require('http-proxy-agent');
 const { HttpsProxyAgent } = require('https-proxy-agent');
 const { SocksProxyAgent } = require('socks-proxy-agent');
-const { LuError, sanitizeName, splitExt } = require('./util');
-const { FILE_EXTS } = require('./categories');
+const { LuError, sanitizeName } = require('./util');
+const { FILE_EXTS } = require('./categories'); const { EXT_BY_TYPE, extension, withExt } = require('./filetype');
 
 const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
@@ -210,20 +210,6 @@ async function request(url, opts = {}) {
   throw new LuError('redirect', null, { fatal: true });
 }
 
-const EXT_BY_TYPE = {
-  'video/mp4': '.mp4', 'video/webm': '.webm', 'video/x-matroska': '.mkv', 'video/quicktime': '.mov', 'video/x-flv': '.flv',
-  'audio/mpeg': '.mp3', 'audio/mp4': '.m4a', 'audio/ogg': '.ogg', 'audio/wav': '.wav', 'audio/flac': '.flac',
-  'image/jpeg': '.jpg', 'image/png': '.png', 'image/gif': '.gif', 'image/webp': '.webp', 'image/svg+xml': '.svg', 'image/avif': '.avif',
-  'application/pdf': '.pdf', 'application/zip': '.zip', 'application/x-zip-compressed': '.zip', 'application/x-7z-compressed': '.7z',
-  'application/x-rar-compressed': '.rar', 'application/vnd.rar': '.rar', 'application/gzip': '.gz', 'application/x-tar': '.tar',
-  'application/json': '.json', 'text/html': '.html', 'text/plain': '.txt', 'text/csv': '.csv', 'application/xml': '.xml', 'text/xml': '.xml',
-  'application/x-msdownload': '.exe', 'application/x-msi': '.msi', 'application/vnd.android.package-archive': '.apk',
-  'application/x-apple-diskimage': '.dmg', 'application/epub+zip': '.epub', 'application/msword': '.doc',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation': '.pptx',
-};
-
 const decodeAs = (bytes, label) => { try { return new TextDecoder(label, { fatal: true }).decode(bytes); } catch { return null; } };
 
 /** Node başlıkları latin1 okur; sunucular ham UTF-8 ya da Windows Türkçesi gönderir. */
@@ -264,11 +250,9 @@ function nameFromUrl(url) {
 }
 /** indir.php?dosya=rapor.pdf */
 function nameFromQuery(url) {
-  for (const v of new URL(url).searchParams.values()) { const n = v.split(/[\\/]/).pop(); if (FILE_EXTS.has(extension(n))) return n; }
+  for (const v of new URL(url).searchParams.values()) { const n = v.split(/[\\/]/).pop(), e = extension(n); if (FILE_EXTS.has(e) && e !== 'ai') return n; } // ".ai" adreste çoğu kez site adıdır
   return '';
 }
-const extension = (n) => splitExt(n)[1].split('.').pop().toLowerCase();
-const SCRIPT = /^(php\d?|aspx?|ashx|jsp|do|cgi|action)$/;
 
 function pickName(headers, finalUrl, originalUrl) {
   const type = (headers['content-type'] || '').split(';')[0].trim().toLowerCase();
@@ -281,11 +265,7 @@ function pickName(headers, finalUrl, originalUrl) {
     name = !extension(a) && extension(b) ? b : a || b || new URL(finalUrl).hostname;
     if (!FILE_EXTS.has(extension(name))) name = nameFromQuery(finalUrl) || (originalUrl && nameFromQuery(originalUrl)) || name;
   }
-  name = sanitizeName(name);
-  const ext = extension(name), want = EXT_BY_TYPE[type];
-  if (want && !disp && SCRIPT.test(ext)) name = splitExt(name)[0] + want;
-  else if (want && (!/^[a-z0-9]{1,8}$/.test(ext) || /^\d+$/.test(ext) && !FILE_EXTS.has(ext))) name += want;
-  return name;
+  return withExt(sanitizeName(name), EXT_BY_TYPE[type], !!disp);
 }
 
 /** Sıkıştırılmış aktarımı açacak akışlar. Bilinmeyen bir kodlama yazıyorsa dosya olduğu gibi kaydedilir. */

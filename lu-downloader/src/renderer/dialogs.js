@@ -222,7 +222,7 @@ function propsDialog(it) {
       if (http && it.status !== 'completed') Object.assign(p, { checksum: val(d.el, 'sum'), mirrors: val(d.el, 'mirrors').split('\n').filter(Boolean) });
       if (http && Number(val(d.el, 'sync')) !== (it.syncHours || 0)) p.syncHours = Number(val(d.el, 'sync'));
       if (val(d.el, 'url') !== it.url) p.url = val(d.el, 'url');
-      await lu.call('update', [it.id], p); d.close();
+      const job = lu.call('update', [it.id], p); await Promise.race([job, new Promise((r) => setTimeout(r, 700))]); d.close(); await job; // büyük dosya başka diske taşınırken pencere beklemez
     } catch (e) { toast(errText(e), { bad: true }); }
   };
 }

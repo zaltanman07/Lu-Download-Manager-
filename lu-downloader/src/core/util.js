@@ -113,11 +113,23 @@ class Names {
   }
 }
 
+/** Başka diske taşır: önce hedefin yanına kopyalanır, tamamı diske yazılınca adını alır, sonra eskisi silinir. */
+async function carry(from, to, onCopy) {
+  const tmp = to + '.lupart', flush = async (f) => { const h = await fs.promises.open(f, 'r+'); try { await h.datasync(); } finally { await h.close(); } };
+  if (onCopy) onCopy(tmp);
+  try {
+    await fs.promises.cp(from, tmp, { recursive: true, preserveTimestamps: true });
+    if ((await fs.promises.stat(tmp)).isDirectory()) { for (const f of await fs.promises.readdir(tmp, { recursive: true, withFileTypes: true })) if (f.isFile()) await flush(path.join(f.parentPath, f.name)); } else await flush(tmp);
+    await fs.promises.rename(tmp, to);
+  } catch (e) { await fs.promises.rm(tmp, { recursive: true, force: true }).catch(() => {}); throw e; }
+  await fs.promises.rm(from, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+}
 /** Windows'ta virüs tarayıcı ya da dizin oluşturucu dosyayı kısa süre kilitleyebilir; vazgeçmeden önce bekleyip dene. */
-async function moveFile(from, to) {
+async function moveFile(from, to, onCopy) {
   for (let i = 0; ; i++) {
     try { return await fs.promises.rename(from, to); }
     catch (e) {
+      if (e.code === 'EXDEV') return carry(from, to, onCopy);
       if (process.platform !== 'win32' || i > 11 || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e;
       await sleep(Math.min(1000, 50 * 2 ** i));
     }
