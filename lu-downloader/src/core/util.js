@@ -1,6 +1,7 @@
 'use strict';
 const path = require('path');
 const fs = require('fs');
+const { execFile } = require('child_process');
 
 class LuError extends Error {
   /** @param {string} code Arayüzde çevrilen hata kodu */
@@ -163,4 +164,19 @@ class Unique {
 /** Dosyanın internetten geldiğini Windows'a bildirir; çalıştırılınca SmartScreen uyarısı çıkar. */
 const markWeb = (file) => (process.platform === 'win32' ? fs.promises.writeFile(file + ':Zone.Identifier', '[ZoneTransfer]\r\nZoneId=3\r\n').catch(() => {}) : null);
 
-module.exports = { LuError, sleep, Limiter, trimEnd, sanitizeName, fitName, splitExt, Names, Unique, markWeb, moveFile, exists, writeJsonAtomic, writeJsonSafe, readJson };
+/**
+ * Windows, dosyanın uzak bir yerine ilk yazmada aradaki boşluğu sıfırla doldurur; 8 GB'ta bir dakika sürer ve o sırada bütün bağlantılar bekler.
+ * NTFS'te "seyrek" işareti bunu önler. exFAT ve ağ sürücüsü gibi işareti tanımayan diskler hatırlanır.
+ */
+const sparse = {
+  on: process.platform === 'win32', min: 16 * 2 ** 20, disks: new Map(),
+  block: 8 * 2 ** 20, // işareti tanımayan diskte bir bağlantının tek seferde aldığı bölüm
+  disk: (file) => path.parse(path.resolve(file)).root.toUpperCase(),
+  /** Bu diskte işaretleme çalışıyor mu? Henüz denenmediyse undefined. */
+  known(file) { return this.disks.get(this.disk(file)); },
+  run: (file, on) => new Promise((ok) => execFile(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'fsutil.exe'), ['sparse', 'setflag', file, on ? '1' : '0'], { windowsHide: true, timeout: 5000 }, (e) => ok(!e))),
+  async mark(file) { const ok = await this.run(file, true), d = this.disk(file); if (ok || !this.disks.has(d)) this.disks.set(d, ok); return ok; },
+  clear(file) { return this.run(file, false); },
+};
+
+module.exports = { sparse, LuError, sleep, Limiter, trimEnd, sanitizeName, fitName, splitExt, Names, Unique, markWeb, moveFile, exists, writeJsonAtomic, writeJsonSafe, readJson };

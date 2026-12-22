@@ -15,15 +15,23 @@ const { FILE_EXTS } = require('./categories');
 const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
-/** Bir siteye son bağlanılabilen adres öne alınır: çalışmayan IPv6 adresi her bağlantıda yeniden beklenmesin. */
-const reachable = new Map();
+/**
+ * Aynı siteye peş peşe açılan bağlantılar adresi baştan sormaz: sorgular disk yazmalarıyla aynı kuyrukta bekler.
+ * Bir siteye son bağlanılabilen adres öne alınır: çalışmayan IPv6 adresi her bağlantıda yeniden beklenmesin.
+ */
+const reachable = new Map(), names = new Map(), NAME_MS = 30000;
 function lookup(host, opts, cb) {
+  const key = `${host}|${opts.family || 0}|${opts.hints || 0}`, hit = opts.all && names.get(key), good = reachable.get(host);
+  const give = (list) => cb(null, good ? [...list].sort((a, b) => (b.address === good) - (a.address === good)) : list);
+  if (hit && Date.now() - hit.at < NAME_MS) return process.nextTick(give, hit.list);
   dns.lookup(host, opts, (e, list, family) => {
-    const good = reachable.get(host);
-    if (!e && good && Array.isArray(list)) list = [...list].sort((a, b) => (b.address === good) - (a.address === good));
-    cb(e, list, family);
+    if (e || !Array.isArray(list)) return cb(e, list, family);
+    if (names.size > 500) names.clear();
+    names.set(key, { at: Date.now(), list }); give(list);
   });
 }
+/** Bağlanılamayan sitenin adresi yeniden sorulur. */
+const forget = (host) => { for (const k of names.keys()) if (k.startsWith(host + '|')) names.delete(k); };
 
 const agentCache = new Map();
 function agentFor(protocol, proxy) {
@@ -80,6 +88,7 @@ function once(url, o) {
     req.on('response', (res) => { clearTimeout(timer); res.on('error', () => {}); resolve(res); });
     req.on('error', (e) => {
       clearTimeout(timer);
+      if (!req.socket || req.socket.connecting || e.syscall === 'connect') forget(u.hostname);
       if (signal && signal.aborted) return reject(new LuError('aborted'));
       // Boşta bekleyen bağlantıyı sunucu tam o sırada kapatmış: yenisiyle hemen tekrarla.
       if (req.reusedSocket && ['ECONNRESET', 'EPIPE'].includes(e.code)) return resolve(once(url, o));

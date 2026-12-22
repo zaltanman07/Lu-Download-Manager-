@@ -8,12 +8,12 @@ const ms = (t) => +(performance.now() - t).toFixed(1);
 /** Bir indirmenin adımlarını milisaniye olarak döndürür. */
 async function trace(url, conn) {
   const { manager, until } = require('./helpers');
-  const m = manager(conn ? { connections: conn } : {}), at = {}, t0 = performance.now(), c0 = process.cpuUsage(), id = m.add({ url }), it = m.items.get(id), t = m.tasks.get(id); let peak = 0;
+  const m = manager(conn ? { connections: conn } : {}, process.env.LU_DIZIN && fs.mkdtempSync(path.join(process.env.LU_DIZIN, 'lu-'))), at = {}, t0 = performance.now(), c0 = process.cpuUsage(), durus = { ms: 0 }, id = m.add({ url }), it = m.items.get(id), t = m.tasks.get(id); let peak = 0, seen = 0, seenAt = 0;
   const wrap = (name, f) => { const old = t[name]; t[name] = function (...a) { return f(() => old.apply(this, a)); }; };
   wrap('pool', (go) => { at.ilkYanit = ms(t0); return go(); }); wrap('allocate', async (go) => { const x = performance.now(); await go(); at.yerAyirma = ms(x); });
-  const k = setInterval(() => { const n = [...t.workers].filter((w) => w.open).length; if (n > peak) { peak = n; at.sonBaglanti = ms(t0); } for (const p of [10, 50, 90, 100]) if (!at['%' + p] && it.size > 0 && it.downloaded >= it.size * p / 100) at['%' + p] = ms(t0); }, 2);
+  const k = setInterval(() => { if (it.downloaded !== seen) { if (seen && seen < it.size && performance.now() - seenAt > durus.ms) Object.assign(durus, { ms: ms(seenAt), yer: '%' + Math.round((seen / it.size) * 100) }); seen = it.downloaded; seenAt = performance.now(); } const n = [...t.workers].filter((w) => w.open).length; if (n > peak) { peak = n; at.sonBaglanti = ms(t0); } for (const p of [10, 50, 90, 100]) if (!at['%' + p] && it.size > 0 && it.downloaded >= it.size * p / 100) at['%' + p] = ms(t0); }, 2);
   await until(() => ['completed', 'error'].includes(it.status), 120000); clearInterval(k); at.bitti = ms(t0); const c = process.cpuUsage(c0); if (it.error) console.log(it.error);
-  await m.close(); fs.rmSync(m.root, { recursive: true, force: true, maxRetries: 5 }); return { ...at, bağlantı: peak, işlemci: Math.round((c.user + c.system) / 1000), MB: +(it.size / 2 ** 20).toFixed(1) };
+  await m.close(); fs.rmSync(m.root, { recursive: true, force: true, maxRetries: 5 }); return { ...at, durus, bağlantı: peak, işlemci: Math.round((c.user + c.system) / 1000), MB: +(it.size / 2 ** 20).toFixed(1) };
 }
 const parts = {
   async ag() {
@@ -28,22 +28,22 @@ const parts = {
     const open = async (size) => { const fh = await fs.promises.open(f, 'w+'); await fh.truncate(size); return fh; }, b = Buffer.alloc(MB, 7), out = [];
     for (const gap of [1, 4, 16, 64, 256]) { const fh = await open((gap + 1) * MB), t = performance.now(); await fh.write(b, 0, 65536, gap * MB); out.push(`${gap} MB: ${ms(t)}`); await fh.close(); fs.rmSync(f); }
     console.log('boşluk atlayarak ilk yazma (ms)', out.join(', '));
-    for (const order of win ? ['düz', 'ayır+seyrek', 'seyrek+ayır'] : ['düz']) for (const w of [16384, 65536, MB]) {
-      const size = 256 * MB, N = 16, o = {}; let fh, t = performance.now();
+    for (const order of win ? ['düz', 'ayır+seyrek', 'seyrek+ayır'] : ['düz']) for (const flush of [false, true]) { // flush: yavaş indirmede olduğu gibi arada diske işlenir
+      const size = 256 * MB, N = 16, w = 65536, o = {}; let fh, t = performance.now();
       if (order === 'seyrek+ayır') { fh = await fs.promises.open(f, 'w+'); o.işaret = flag(1) || undefined; await fh.truncate(size); } else { fh = await open(size); if (order === 'ayır+seyrek') o.işaret = flag(1) || undefined; }
-      o.hazırlık = ms(t); t = performance.now(); const free = fs.statfsSync(d).bavail;
-      for (let r = 0; r < size / N / w; r++) await Promise.all(Array.from({ length: N }, (_, k) => fh.write(b, 0, w, (k * size) / N + r * w)));
-      o.yazma = ms(t); o.yazarkenDolanMB = Math.round((free - fs.statfsSync(d).bavail) * fs.statfsSync(d).bsize / MB); await fh.close();
-      if (win) { o.parça = extents(); if (order !== 'düz') { t = performance.now(); o.kaldırma = flag(0) || undefined; o.kaldırmaSüresi = ms(t); } o.sonDurum = run('sparse', 'queryflag', f); }
-      fs.rmSync(f); console.log(order, w / 1024 + ' KB', JSON.stringify(o));
+      o.hazırlık = ms(t); if (win) o.boşkenParça = extents(); t = performance.now(); const free = fs.statfsSync(d).bavail;
+      for (let r = 0; r < size / N / w; r++) { await Promise.all(Array.from({ length: N }, (_, k) => fh.write(b, 0, w, (k * size) / N + r * w))); if (flush && r % 8 === 7) await fh.datasync(); }
+      o.yazma = ms(t); o.yazarkenDolanMB = Math.round((free - fs.statfsSync(d).bavail) * fs.statfsSync(d).bsize / MB); t = performance.now(); await fh.datasync(); o.işleme = ms(t); await fh.close();
+      if (win) { o.parça = extents(); if (order !== 'düz') { t = performance.now(); o.kaldırma = flag(0) || undefined; o.kaldırmaSüresi = ms(t); } o.sonDurum = run('sparse', 'queryflag', f).includes('NOT') ? 'düz' : 'seyrek'; }
+      fs.rmSync(f); console.log(order, flush ? 'arada işleyerek' : 'işlemeden', JSON.stringify(o));
+    }
+    { // diske işleme sürerken yeni yazmalar bekliyor mu?
+      const fh = await open(768 * MB); if (win) flag(1); for (let i = 0; i < 512; i++) await fh.write(b, 0, MB, i * MB);
+      const t0 = performance.now(), gaps = []; let busy = true, n = 0; const sync = fh.datasync().then(() => { busy = false; return ms(t0); });
+      while (busy && n < 4000) { const t = performance.now(); await fh.write(b, 0, 65536, 512 * MB + n++ * 65536); gaps.push(ms(t)); await new Promise((r) => setTimeout(r, 1)); }
+      console.log(`512 MB diske işleme ${await sync} ms; bu sırada ${n} yazma, en uzunu ${Math.max(...gaps)} ms, ortancası ${med(gaps)} ms`); await fh.close(); fs.rmSync(f);
     }
     fs.rmdirSync(d);
-  },
-  /** Seyrek işareti kalan ISO Windows'ta bağlanıyor mu? */
-  async iso() {
-    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'lu-iso-')), f = path.join(d, 'a.iso'), { iso } = require('./helpers');
-    const mount = () => { try { return execFileSync('powershell', ['-NoProfile', '-Command', `$ErrorActionPreference='Stop'; $i=Mount-DiskImage -ImagePath '${f}' -PassThru; $l=($i|Get-Volume).DriveLetter; (Get-ChildItem ($l+':\\')).Name; Dismount-DiskImage -ImagePath '${f}'|Out-Null`], { stdio: 'pipe' }).toString().trim(); } catch (e) { return 'HATA ' + String(e.stderr || e.message).trim().slice(0, 300); } };
-    fs.writeFileSync(f, iso('DENEME.TXT', Buffer.alloc(300000, 'lu'))); console.log('düz:', mount()); execFileSync('fsutil', ['sparse', 'setflag', f]); console.log('seyrek:', mount()); execFileSync('fsutil', ['sparse', 'setflag', f, '0']); console.log('işaret kalkınca:', mount());
   },
   async profil() {
     const { Session } = require('inspector/promises'), s = new Session(); s.connect(); await s.post('Profiler.enable'); await trace(url, +conn); await s.post('Profiler.start'); const r = await trace(url, +conn), { profile: p } = await s.post('Profiler.stop');

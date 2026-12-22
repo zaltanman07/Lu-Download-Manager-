@@ -184,6 +184,7 @@ lu.on((t, d) => {
   if (t === 'add') addDialog(d);
   else if (t === 'clip') { if (!addOpen) toast(d.links.length === 1 ? T('Bağlantı kopyaladın') : `${d.links.length} ${T('bağlantı kopyaladın')}`, { action: T('İndir'), run: () => addDialog(d), ms: 8000, tag: 'clip' }); }
   else if (t === 'done' && document.hasFocus()) toast(`${d.name}: ${T('Tamamlandı')}`, { action: T('Aç'), run: () => call('open', d.id), tag: 'done' });
+  else if (t === 'opening') toast(T('Dosya diske işleniyor, birazdan açılacak'), { tag: 'open' });
   else if (t === 'toast') toast(errText({ code: d.error, message: d.message }), { bad: true });
   else if (t === 'update' && S.meta) { S.meta.update = d; const e = $('.upst'); if (e) e.textContent = updateText(); if (d.status === 'ready') toast(`${T('Yeni sürüm hazır')}: ${d.version}`, { action: T('Yeniden başlat ve kur'), run: () => call('installUpdate'), ms: 60000, tag: 'update' }); }
   else if (t === 'tools') { const e = $('[data-tools]'); if (e) e.textContent = d.done ? T('Video inceleniyor') + '…' : `${T('Video araçları hazırlanıyor')}: ${d.label} ${d.total ? fmtPct((d.got / d.total) * 100) : fmtSize(d.got)}`; }

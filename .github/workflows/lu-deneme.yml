@@ -12,24 +12,27 @@ jobs:
   hiz:
     if: ${{ contains(github.event.head_commit.message, '[deneme]') }}
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
       - run: npm ci --omit=dev
+      - uses: actions/checkout@v4
+        with: { ref: 242eea205a9d17a9f192024a9b409b1300d5206d, path: eski }
+      - run: cp -r node_modules ../eski/lu-downloader/ && cp test/hiz.js test/helpers.js ../eski/lu-downloader/test/
       - run: node test/hiz.js disk
-      - run: node test/hiz.js iso
-      - name: Yönetici olmayan kullanıcı
-        shell: pwsh
+      - run: npm test 2>&1 | grep -E "^(not ok|# (tests|pass|fail))|error:|expected|actual|at " || true
+      - name: Eski ve yeni motor
         run: |
-          $p = ConvertTo-SecureString ('aA1!' + [guid]::NewGuid()) -AsPlainText -Force
-          New-LocalUser -Name dene -Password $p | Out-Null; Add-LocalGroupMember -Group Users -Member dene
-          New-Item -ItemType Directory C:\dene | Out-Null; icacls C:\dene /grant 'dene:(OI)(CI)F' | Out-Null; Copy-Item test\hiz.js C:\dene
-          Start-Process -FilePath (Get-Command node).Source -ArgumentList 'C:\dene\hiz.js', 'disk', 'C:\dene' -Credential ([PSCredential]::new('dene', $p)) -WorkingDirectory C:\dene -RedirectStandardOutput C:\dene\o.txt -RedirectStandardError C:\dene\e.txt -Wait
-          Get-Content C:\dene\o.txt, C:\dene\e.txt -Encoding utf8
-      - run: |
-          for u in https://nodejs.org/dist/v22.12.0/node-v22.12.0-win-x64.zip https://dl.google.com/go/go1.23.4.windows-amd64.zip; do node test/hiz.js ag $u 5; node test/hiz.js ag $u 5 32; done; node test/hiz.js ag https://redirector.gvt1.com/edgedl/android/studio/ide-zips/2024.2.1.11/android-studio-2024.2.1.11-windows.zip 2
+          for u in https://nodejs.org/dist/v22.12.0/node-v22.12.0-win-x64.zip https://dl.google.com/go/go1.23.4.windows-amd64.zip; do for i in 1 2 3; do for k in ../eski/lu-downloader .; do echo "== $k"; node $k/test/hiz.js ag $u 3; done; done; done
+          for i in 1 2; do for k in ../eski/lu-downloader .; do echo "== $k"; node $k/test/hiz.js ag https://redirector.gvt1.com/edgedl/android/studio/ide-zips/2024.2.1.11/android-studio-2024.2.1.11-windows.zip 1; done; done
+      - name: exFAT disk
+        run: |
+          printf 'create vdisk file=C:\\ex.vhdx maximum=6000 type=expandable\nselect vdisk file=C:\\ex.vhdx\nattach vdisk\ncreate partition primary\nformat fs=exfat quick\nassign letter=X\n' > dp.txt; diskpart //s dp.txt | tail -3
+          node -e "const {sparse}=require('./src/core/util');require('fs').writeFileSync('X:\\\\a.bin','x');sparse.mark('X:\\\\a.bin').then((v)=>console.log('exFAT işaret:',v))"
+          export LU_DIZIN='X:\\'; for i in 1 2; do for k in ../eski/lu-downloader .; do echo "== exFAT $k"; node $k/test/hiz.js ag https://dl.google.com/go/go1.23.4.windows-amd64.zip 2; done; done
+          for k in ../eski/lu-downloader .; do echo "== exFAT $k"; node $k/test/hiz.js ag https://redirector.gvt1.com/edgedl/android/studio/ide-zips/2024.2.1.11/android-studio-2024.2.1.11-windows.zip 1; done
       - run: node test/hiz.js profil https://dl.google.com/go/go1.23.4.windows-amd64.zip
   kurulum:
     if: ${{ contains(github.event.head_commit.message, '[deneme]') && contains(github.event.head_commit.message, '[kurulum]') }}

@@ -2,7 +2,7 @@
 const fs = require('fs');
 const { request, parseHead, httpError, decompress, isPage } = require('./http');
 const { FILE_EXTS, extOf } = require('./categories');
-const { LuError, sleep } = require('./util');
+const { LuError, sleep, sparse } = require('./util');
 
 const MIN_SPLIT = 128 * 1024; // bundan küçük parça bölünmez
 const MIN_GAIN = 0.35; // sn: bitmesine bundan az kalan parçayı bölmek zaman kazandırmaz
@@ -71,6 +71,7 @@ class HttpTask {
       if (this.cap < Infinity) this.ctx.learn(it, this.cap, true); else if (this.known && this.known.cap) this.ctx.learn(it, 0);
       this.stopWorkersQuietly();
       const fh = this.fh; this.fh = null;
+      await this.marking;
       if (fh) {
         if (it.segments.length && this.remaining > 0) await fh.datasync().catch(() => {}); // yarım kalan indirme sonra buradan sürecek
         await fh.close().catch(() => {});
@@ -189,7 +190,7 @@ class HttpTask {
         } else it.finalUrl = url;
         if (!this.fh) {
           this.fh = await fs.promises.open(it.partPath, seg ? 'r+' : 'w+');
-          if (!seg && it.resumable) await this.allocate(it.size);
+          if (it.resumable) await this.prepare(!seg);
         }
         if (!it.resumable) { await this.plain(res, head); return; }
         if (!seg) it.segments = [{ s: 0, e: it.size - 1, p: 0 }];
@@ -205,9 +206,16 @@ class HttpTask {
     }
   }
 
-  async allocate(size) {
-    try { await this.fh.truncate(size); }
-    catch (e) { throw normalize(e); }
+  /** Dosyaya yer ayırır; büyük dosyada uzak konuma yazmanın beklememesini sağlar (bkz. sparse). */
+  async prepare(fresh) {
+    const { size, partPath } = this.item;
+    if (fresh) try { await this.fh.truncate(size); } catch (e) { throw normalize(e); }
+    this.block = 0;
+    if (!sparse.on || size < sparse.min) return;
+    const known = sparse.known(partPath);
+    if (known === false) { this.block = sparse.block; return; }
+    const m = (this.marking = sparse.mark(partPath).then((ok) => { this.marking = null; if (!ok) this.block = sparse.block; }));
+    if (!known) await m; // disk ilk kez deneniyor: parçaların nasıl dağıtılacağı buna bağlı
   }
 
   /** Parça desteklemeyen sunucu: tek akış. */
@@ -356,7 +364,7 @@ class HttpTask {
       const left = g.e - g.p + 1;
       if (left <= 0) continue;
       const w = busy.get(g);
-      if (this.take(g, w)) return g;
+      if (this.take(g, w)) return this.near(g);
       if (left < MIN_SPLIT * 2) continue;
       const v = rateOf(w) || avg || 1, time = left / v;
       if (time > bestTime && (!avg || time > MIN_GAIN)) { best = g; bestTime = time; bestRate = v; }
@@ -365,12 +373,20 @@ class HttpTask {
     const left = best.e - best.p + 1, mine = rate || avg || bestRate;
     const share = Math.min(0.95, Math.max(0.05, mine / (mine + bestRate)));
     const give = Math.min(left - MIN_SPLIT, Math.max(MIN_SPLIT, Math.floor(left * share)));
-    const mid = best.e - give + 1;
+    const mid = this.block ? Math.min(best.e - give + 1, best.p + this.block) : best.e - give + 1;
     const fresh = { s: mid, e: best.e, p: mid };
     best.e = mid - 1;
     it.segments.splice(it.segments.indexOf(best) + 1, 0, fresh);
     this.compact(busy, fresh);
-    return fresh;
+    return this.near(fresh);
+  }
+  /** Seyrek dosya tanımayan diskte dosya baştan sona sırayla dolar: parçanın yalnızca yakın bölümü verilir, kalanı sırasını bekler. */
+  near(g) {
+    if (this.block && g.e - g.p + 1 > this.block * 1.5) {
+      const segs = this.item.segments, at = g.p + this.block;
+      segs.splice(segs.indexOf(g) + 1, 0, { s: at, e: g.e, p: at }); g.e = at - 1;
+    }
+    return g;
   }
 
   /** Biten komşu parçaları birleştirir; liste büyük dosyalarda şişmez. */
@@ -467,6 +483,7 @@ class HttpTask {
   async work(w) {
     const it = this.item;
     let attempt = 0;
+    await null; // aynı anda açılanlar bölüşmeyi bitirsin: istenen aralık parçayla aynı olursa bağlantı sonra da kullanılır
     while (w.seg && w.seg.p <= w.seg.e) {
       try {
         if (!w.res) {
@@ -519,6 +536,7 @@ class HttpTask {
         if (left > 0) {
           const part = chunk.length > left ? chunk.subarray(0, left) : chunk;
           await this.throttle(part.length);
+          if (this.marking && g.s) await this.marking;
           await writeAll(this.fh, part, g.p);
           const n = Math.min(part.length, g.e - g.p + 1); // yazarken bölünmüşse fazlası sonraki parçanındır
           if (n > 0) { g.p += n; it.downloaded += n; chunk = chunk.subarray(n); measure(w, n); this.ctx.onBytes(it, n); }

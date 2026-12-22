@@ -335,7 +335,7 @@ const api = {
   checkUpdate: () => updater.check(),
   installUpdate: async () => { if (updater.state.status !== 'ready') return; quitting = true; bridge.close(); phone.close(); await m.close(); updater.install(); },
   updateTools: async () => { await m.tools.ensure(); await m.tools.updateYtdlp(); metaDirty = true; },
-  open: async (id) => { const p = item(id).path; if (!p || !fs.existsSync(p)) throw Object.assign(new Error(), { code: 'missing' }); const e = await shell.openPath(p); if (e) throw Object.assign(new Error(e), { code: 'noapp' }); },
+  open: async (id) => { const p = item(id).path; if (!p || !fs.existsSync(p)) throw Object.assign(new Error(), { code: 'missing' }); const busy = m.settled(id); if (busy) { const t = setTimeout(() => send('opening'), 800); await busy; clearTimeout(t); } const e = await shell.openPath(p); if (e) throw Object.assign(new Error(e), { code: 'noapp' }); },
   reveal: (id) => { const it = item(id); if (it.path && fs.existsSync(it.path)) shell.showItemInFolder(it.path); else if (fs.existsSync(it.dir)) shell.openPath(it.dir); else throw Object.assign(new Error(), { code: 'missing' }); },
   openBase: () => { fs.mkdirSync(m.settings.baseDir, { recursive: true }); return shell.openPath(m.settings.baseDir); },
   copy: (t) => { ownClip = String(t); return clipboard.writeText(ownClip); },

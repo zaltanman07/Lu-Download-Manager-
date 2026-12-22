@@ -27,7 +27,7 @@ jobs:
           Start-Process "$env:RUNNER_TEMP/idman.exe" -ArgumentList '/skipdlgs' ; Start-Sleep 25
           Get-ChildItem "${env:ProgramFiles(x86)}/Internet Download Manager/IDMan.exe"
           (Get-Item HKCU:\Software\DownloadManager).Property -match 'conn|vers|num' -join ', '
-      - run: node test/idm.js "C:\\Program Files (x86)\\Internet Download Manager\\IDMan.exe"
+      - run: node test/idm.js "C:\\Program Files (x86)\\Internet Download Manager\\IDMan.exe" internet
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: idm-ekran, path: lu-downloader/ekran, if-no-files-found: ignore, retention-days: 3 }

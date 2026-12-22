@@ -15,7 +15,7 @@ const { unzip } = require('./archive');
 const { grab } = require('./grabber');
 const { extractLinks, expandPattern, kindOf, cleanUrl, exactUrl } = require('./links');
 const { DEFAULT_CATEGORIES, categorize, extOf } = require('./categories');
-const { LuError, Limiter, sanitizeName, Names, markWeb, moveFile, writeJsonAtomic, writeJsonSafe, readJson } = require('./util');
+const { LuError, Limiter, sanitizeName, Names, markWeb, moveFile, writeJsonAtomic, writeJsonSafe, readJson, sparse } = require('./util');
 
 const DEFAULT_SETTINGS = {
   language: 'auto', baseDir: '', maxConcurrent: 4, connections: 16, autoConnections: true, retries: 10,
@@ -148,6 +148,7 @@ class Manager extends EventEmitter {
       this.items.set(it.id, it);
     }
     this.tasks = new Map();
+    this.settling = new Map(); // yeni biten, hâlâ diske işlenen dosyalar
     this.renewing = new Set();
     this.global = new Limiter();
     this.itemLimiters = new Map();
@@ -746,9 +747,17 @@ class Manager extends EventEmitter {
     it.path = to; it.name = path.basename(to); it.replacePath = null;
     if (outputs) await this.dropPart(it); else { it.partPath = null; this.names.release(part); }
     await markWeb(to);
-    // Arka planda diske işle: hemen ardından elektrik kesilirse "tamamlandı" yazan dosya eksik kalmasın.
-    fs.promises.open(to, 'r+').then((h) => h.datasync().catch(() => {}).finally(() => h.close())).catch(() => {});
+    const s = this.settle(to, it.kind === 'http' && it.size >= sparse.min).catch(() => {}).finally(() => { if (this.settling.get(it.id) === s) this.settling.delete(it.id); });
+    this.settling.set(it.id, s);
   }
+  /** Arka planda diske işler: hemen ardından elektrik kesilirse "tamamlandı" yazan dosya eksik kalmasın. Seyrek işareti de burada kalkar. */
+  async settle(file, marked) {
+    const h = await fs.promises.open(file, 'r+');
+    try { await h.datasync(); } finally { await h.close(); }
+    if (marked && sparse.on && sparse.known(file)) await sparse.clear(file);
+  }
+  /** Diske işlenen dosya o sırada bizde yazmaya açıktır; Windows böyle bir programı çalıştırmaz. Açmadan önce beklenir. */
+  settled(id) { return this.settling.get(id); }
 
   // ── Ölçüm ──────────────────────────────────────────────
   sample() {

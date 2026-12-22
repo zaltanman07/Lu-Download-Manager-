@@ -1,6 +1,6 @@
 'use strict';
 const test = require('node:test'); const assert = require('node:assert'); const fs = require('fs'); const path = require('path'); const zlib = require('zlib');
-const { DATA, sha, server, manager, until, settle, zipOf } = require('./helpers');
+const { DATA, sha, server, manager, until, settle, zipOf } = require('./helpers'); const { sparse } = require('../src/core/util');
 
 function t(name, cfg, settings, fn) {
   test(name, async () => { const s = await server(cfg), m = manager(settings); try { await fn(s, m); } finally { await m.close(); s.close(); } });
@@ -118,3 +118,35 @@ test('otomatik bağlantı: hat doluysa boşuna artmaz', async () => {
   await until(() => m.hostConns[new URL(s.url).host]); assert.equal(m.hostConns[new URL(s.url).host].n, 16); await m.close(); l.stop(); s.close();
 });
 t('otomatik bağlantı: sunucu sınırı öğrenilir, dosya sağlam iner', { maxConn: 3, delay: 2 }, {}, async (s, m) => { good(await settle(m, m.add({ url: s.url + '/a.zip' }))); assert.ok(m.hostConns[new URL(s.url).host].n < 16); });
+
+/** Seyrek işaretini taklit eder; hangi yazmanın işaretten önce, nereye yapıldığını kaydeder. */
+async function ntfs(ok, fn) {
+  const old = { ...sparse }, open = fs.promises.open, log = { calls: [], writes: [], on: false };
+  Object.assign(sparse, { on: true, min: 1 << 20, disks: new Map(), block: 1 << 20, run: async (f, on) => { log.calls.push([path.basename(f), on]); await new Promise((r) => setTimeout(r, 80)); log.on = on && ok; return ok; } });
+  fs.promises.open = async (...a) => { const h = await open(...a), w = h.write; if (/\.lupart$/.test(a[0])) h.write = (b, o, n, pos) => { log.writes.push({ pos, n, on: log.on }); return w.call(h, b, o, n, pos); }; return h; };
+  const s = await server({ chunk: 16384 }), m = manager({ connections: 4 });
+  try { await fn(s, m, log); } finally { Object.assign(sparse, old); fs.promises.open = open; await m.close(); s.close(); }
+}
+test('Windows: uzak konuma yazma seyrek işaretini bekler, işaret bitince kalkar', () => ntfs(true, async (s, m, log) => {
+  for (const name of ['a.zip', 'b.zip']) { // ilki diski dener, ikincisi bildiği için beklemeden başlar
+    log.writes = []; log.calls = []; log.on = false; const it = await settle(m, m.add({ url: s.url + '/' + name })); good(it);
+    const far = log.writes.filter((w) => w.pos >= DATA.length / 4), early = log.writes.filter((w) => !w.on);
+    assert.ok(far.length && far.every((w) => w.on), 'uzak yazma işareti beklemedi'); assert.equal(early.length > 0, name === 'b.zip', `işaretten önce ${early.length} yazma`);
+    await m.settled(it.id); assert.deepEqual(log.calls, [[name + '.lupart', true], [name, false]]); assert.equal(m.settled(it.id), undefined);
+  }
+}));
+test('seyrek dosya tanımayan disk: parçalar sırayla dağılır, bağlantılar yeniden kullanılır', () => ntfs(false, async (s, m, log) => {
+  for (const name of ['a.zip', 'b.zip']) {
+    log.writes = []; log.calls = []; s.ranges = []; s.sockets = 0; const it = await settle(m, m.add({ url: s.url + '/' + name })); good(it);
+    let top = 0; for (const w of log.writes) { assert.ok(w.pos <= top + 4 * sparse.block, `${w.pos} konumuna atladı, o ana dek ${top}`); top = Math.max(top, w.pos + w.n); }
+    assert.ok(s.ranges.length >= 11 && s.sockets <= 8, `${s.ranges.length} istek, ${s.sockets} bağlantı`); await m.settled(it.id); assert.deepEqual(log.calls, name === 'a.zip' ? [['a.zip.lupart', true]] : []);
+  }
+}));
+t('birlikte açılan bağlantılar tam kendi parçasını ister', { delay: 3 }, { connections: 8 }, async (s, m) => {
+  const id = m.add({ url: s.url + '/a.zip' }); await until(() => s.ranges.length >= 8); const r = s.ranges.slice(1, 8).map((x) => x.match(/\d+/g).map(Number)).sort((a, b) => a[0] - b[0]);
+  r.forEach(([, e], i) => assert.equal(e + 1, i < 6 ? r[i + 1][0] : DATA.length)); good(await settle(m, id));
+});
+t('inen program hemen açılabiliyor', { data: fs.readFileSync(process.execPath) }, { connections: 8 }, async (s, m) => {
+  const it = await settle(m, m.add({ url: s.url + (process.platform === 'win32' ? '/a.exe' : '/a.bin') })); assert.ok(m.settled(it.id)); await m.settled(it.id); fs.chmodSync(it.path, 0o755);
+  assert.equal(require('child_process').execFileSync(it.path, ['-p', '6*7']).toString().trim(), '42');
+});
