@@ -13,9 +13,9 @@ const { probe, parsePac, isPage } = require('./http');
 const { listZip } = require('./zipview');
 const { unzip } = require('./archive');
 const { grab } = require('./grabber');
-const { extractLinks, expandPattern, kindOf, cleanUrl } = require('./links');
+const { extractLinks, expandPattern, kindOf, cleanUrl, exactUrl } = require('./links');
 const { DEFAULT_CATEGORIES, categorize, extOf } = require('./categories');
-const { LuError, Limiter, sanitizeName, Names, moveFile, writeJsonAtomic, writeJsonSafe, readJson } = require('./util');
+const { LuError, Limiter, sanitizeName, Names, markWeb, moveFile, writeJsonAtomic, writeJsonSafe, readJson } = require('./util');
 
 const DEFAULT_SETTINGS = {
   language: 'auto', baseDir: '', maxConcurrent: 4, connections: 16, autoConnections: true, retries: 10,
@@ -99,9 +99,11 @@ function cleanItem(raw) {
   if (ACTIVE.has(it.status)) it.status = 'queued'; else if (!['queued', 'paused', 'completed', 'error'].includes(it.status)) it.status = 'paused';
   if (it.status === 'error' && !obj(it.error).code) it.error = { code: 'unknown' };
   if (!HASH.test(it.infoHash)) delete it.infoHash; // dosya yolunda kullanılıyor
+  if (it.unpackTo && (typeof it.path !== 'string' || typeof it.unpackTo !== 'string' || path.dirname(it.unpackTo) !== path.dirname(it.path))) delete it.unpackTo;
   return Object.assign(it, { name: it.name || it.url, speed: 0, phase: null, retryAt: 0, autoRetry: 0, rerun: false });
 }
 const HASH = /^[0-9a-f]{40}$/;
+const mirrorList = (v) => (Array.isArray(v) ? v : []).map((m) => exactUrl(String(m).trim())).filter((m) => m && /^https?:/.test(m)).slice(0, 8);
 const magnetHash = (u) => (/\burn:btih:(\w+)/i.exec(u) || [0, ''])[1].toLowerCase();
 /** Aynı indirme mi? Videoda kalite ve kesit de ayırt edicidir; torrentte yalnızca içeriğin kimliğine bakılır. */
 const sameKey = (i) => i.kind === 'torrent' ? 'torrent ' + (i.infoHash || magnetHash(i.url) || i.url) : [i.kind, i.url, ...(i.kind === 'media' ? [(i.media || {}).quality || 'best', (i.media || {}).from || '', (i.media || {}).to || ''] : [])].join(' ');
@@ -158,6 +160,7 @@ class Manager extends EventEmitter {
     this.timers = [setInterval(() => this.sample(), 500), setInterval(() => this.clock(), 5000)];
     this.clock();
     this.pump();
+    for (const it of this.items.values()) if (it.status === 'completed' && it.unpackTo) { this.names.hold(it.unpackTo); this.unpack(it); }
   }
 
   // ── Kayıt ──────────────────────────────────────────────
@@ -220,6 +223,8 @@ class Manager extends EventEmitter {
   }
   metaChanged() { if (this.held) this.metaHeld = true; else this.emit('meta'); }
   changed(it) { this.emit('change', it.id); this.touch(); }
+  /** Dinleyicideki hata (ör. bildirim gösterilemedi) indirmeyi başarısız saymasın. */
+  tell(...a) { try { this.emit(...a); } catch (e) { process.emit('uncaughtException', e); } }
 
   // ── Ayarlar ────────────────────────────────────────────
   setSettings(patch) {
@@ -262,9 +267,9 @@ class Manager extends EventEmitter {
     return l ? { user: l.user, pass: l.pass } : null;
   }
 
+  catDir(c) { return path.isAbsolute(c.dir) ? c.dir : path.join(this.settings.baseDir, ...c.dir.split(/[\\/]+/).filter((p) => p && p !== '..').map(sanitizeName)); }
   dirFor(catId, url) {
-    const c = this.categories.find((x) => x.id === catId) || { dir: '' };
-    let dir = path.isAbsolute(c.dir) ? c.dir : path.join(this.settings.baseDir, ...c.dir.split(/[\\/]+/).filter((p) => p && p !== '..').map(sanitizeName));
+    let dir = this.catDir(this.categories.find((x) => x.id === catId) || { dir: '' });
     if (this.settings.subfolder === 'host') { try { dir = path.join(dir, sanitizeName(new URL(url).hostname.replace(/^www\./, '') || 'diğer')); } catch {} }
     if (this.settings.subfolder === 'date') { const d = new Date(); dir = path.join(dir, `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`); }
     return dir;
@@ -277,8 +282,8 @@ class Manager extends EventEmitter {
     return { urls, order };
   }
   add(o, ix = this.index()) {
-    const url = cleanUrl(String(o.url || '').trim());
-    const kind = url && (o.kind === 'media' && /^https?:/i.test(url) ? 'media' : kindOf(url));
+    const url = exactUrl(String(o.url || '').trim());
+    const kind = url && (['media', 'http'].includes(o.kind) && /^https?:/i.test(url) ? o.kind : kindOf(url));
     if (!kind) throw new LuError('url');
     const key = sameKey({ kind, url, media: o.media }), dup = ix.urls.get(key);
     if (dup && !o.allowDuplicate) {
@@ -298,7 +303,7 @@ class Manager extends EventEmitter {
       ...blank(), id: crypto.randomUUID(), kind, url, name: name || url, nameFixed: !!o.name && !!o.keepName, category, categoryFixed: !!o.category,
       dir: o.dir && path.isAbsolute(o.dir) ? o.dir : this.dirFor(category, url), dirFixed: !!o.dir,
       queue: this.queues.some((q) => q.id === o.queue) ? o.queue : 'main', status: o.paused ? 'paused' : 'queued',
-      headers, mirrors: (o.mirrors || []).map((m) => cleanUrl(m)).filter((m) => m && /^https?:/.test(m)).slice(0, 8),
+      headers, mirrors: mirrorList(o.mirrors),
       connections: o.connections ? int(o.connections, 1, 32, 16) : 0, limitKB: o.limitKB ? int(o.limitKB, 1, 10485760, 0) : 0,
       checksum: normalizeSum(o.checksum), media: o.media || null, order: ++ix.order,
       ...(kind === 'media' && rows(o.jar).length ? { jar: rows(o.jar).slice(0, 300) } : {}),
@@ -357,8 +362,8 @@ class Manager extends EventEmitter {
     return { headers: h, proxy: (u) => this.proxyFor(u), userAgent: h['User-Agent'] || this.settings.userAgent, authFor: (x) => this.authFor(x) };
   }
 
-  async probe(url, headers = {}) {
-    const kind = kindOf(url);
+  async probe(url, headers = {}, as) {
+    const kind = as === 'http' && /^https?:/i.test(url) ? as : kindOf(url);
     if (kind !== 'http') return { kind, name: '', size: -1 };
     try {
       const p = await probe(url, this.httpOptions({ headers }));
@@ -512,12 +517,12 @@ class Manager extends EventEmitter {
     if (p.syncHours !== undefined) { it.syncHours = int(p.syncHours, 0, 720, 0); it.syncAt = Date.now(); }
     if (p.queue && this.queues.some((q) => q.id === p.queue)) it.queue = p.queue;
     if (p.category && this.categories.some((c) => c.id === p.category)) { it.category = p.category; it.categoryFixed = true; if (!it.dirFixed && !it.partPath && !it.path) it.dir = this.dirFor(it.category, it.url); }
-    if (p.mirrors) it.mirrors = p.mirrors.map(cleanUrl).filter((m) => m && /^https?:/.test(m)).slice(0, 8);
+    if (p.mirrors) it.mirrors = mirrorList(p.mirrors);
     if (p.checksum !== undefined) it.checksum = normalizeSum(p.checksum);
     if (p.url && p.url !== it.url) {
       // Süresi dolan bağlantıyı yenile: parçalar korunur, boyut tutmazsa motor baştan başlar.
-      const u = cleanUrl(p.url);
-      if (!u || kindOf(u) !== it.kind) throw new LuError('url');
+      const u = exactUrl(String(p.url).trim()), kind = u && kindOf(u);
+      if (!kind || (kind !== it.kind && !(['http', 'media'].includes(it.kind) && /^https?:/i.test(u)))) throw new LuError('url');
       it.url = u; it.finalUrl = null; it.etag = null; it.lastModified = null;
       if (this.tasks.has(id)) this.restart(id);
     }
@@ -692,7 +697,7 @@ class Manager extends EventEmitter {
       return;
     }
     it.status = 'error';
-    this.emit('failed', it);
+    this.tell('failed', it);
   }
 
   async complete(it, task) {
@@ -712,13 +717,19 @@ class Manager extends EventEmitter {
     Object.assign(it, { status: 'completed', finished: Date.now(), segments: [], finalUrl: null, syncAt: Date.now(), error: null, autoRetry: 0 });
     for (const k of ['Cookie', 'Authorization']) delete it.headers[k];
     delete it.jar;
-    if (this.settings.extractZip && it.path && extOf(it.path) === 'zip') {
-      it.phase = 'extracting'; this.changed(it);
-      const dest = await this.names.claim(it.dir, path.basename(it.path, path.extname(it.path)));
-      try { await unzip(it.path, dest, () => this.closing || !this.items.has(it.id)); it.extracted = dest; } catch { it.extracted = false; } finally { this.names.release(dest); }
-    }
+    if (this.settings.extractZip && it.path && extOf(it.path) === 'zip') await this.unpack(it);
     this.stats.count++; const c = (this.stats.cats[it.category] ||= { n: 0, b: 0 }); c.n++; c.b += Math.max(0, it.size);
-    this.emit('done', it);
+    this.tell('done', it);
+  }
+
+  /** Arşivi yanındaki klasöre açar. unpackTo kayıtta durur: uygulama bu sırada kapanırsa açılışta aynı klasöre baştan açılır. */
+  async unpack(it) {
+    const dest = it.unpackTo || (it.unpackTo = await this.names.claim(it.dir, path.basename(it.path, path.extname(it.path))));
+    it.phase = 'extracting'; this.changed(it);
+    try { await unzip(it.path, dest, () => this.closing || !this.items.has(it.id)); it.extracted = dest; }
+    catch { if (this.closing) return; it.extracted = false; }
+    finally { this.names.release(dest); it.phase = null; }
+    delete it.unpackTo; this.changed(it);
   }
 
   /** İnen dosyayı kalıcı adına taşır. outputs: çalışma klasöründeki dosyalar, ilki asıl dosya, ötekiler altyazı gibi ekler. */
@@ -734,8 +745,7 @@ class Manager extends EventEmitter {
     } finally { this.names.release(to); }
     it.path = to; it.name = path.basename(to); it.replacePath = null;
     if (outputs) await this.dropPart(it); else { it.partPath = null; this.names.release(part); }
-    // İnternetten geldiğini Windows'a bildir (SmartScreen uyarısı çalışsın).
-    if (process.platform === 'win32') await fs.promises.writeFile(to + ':Zone.Identifier', '[ZoneTransfer]\r\nZoneId=3\r\n').catch(() => {});
+    await markWeb(to);
     // Arka planda diske işle: hemen ardından elektrik kesilirse "tamamlandı" yazan dosya eksik kalmasın.
     fs.promises.open(to, 'r+').then((h) => h.datasync().catch(() => {}).finally(() => h.close())).catch(() => {});
   }

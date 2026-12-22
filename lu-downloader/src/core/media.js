@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { MEDIA_HOSTS } = require('./links');
-const { LuError, sanitizeName } = require('./util');
+const { LuError, sanitizeName, trimEnd } = require('./util');
 
 async function baseArgs(ctx, item, url) {
   const a = ['--ignore-config', '--no-warnings', '--no-update', '--ffmpeg-location', ctx.tools.ffdir, '--socket-timeout', '30',
@@ -35,7 +35,8 @@ function explain(stderr) {
   return errors.find((e) => e.code !== 'media') || errors.pop() || explainLine(lines.pop() || '');
 }
 function explainLine(line) {
-  const msg = line.replace(/^ERROR:\s*/, '').replace(/\s*;?\s*please report this issue.*$/i, '').slice(0, 300);
+  line = line.slice(0, 4000).replace(/^ERROR:\s*/, '');
+  const tail = line.search(/please report this issue/i), msg = (tail < 0 ? line : trimEnd(line.slice(0, tail), '; ')).slice(0, 300);
   const fatal = (code, more) => new LuError(code, msg, { fatal: true, ...more });
   const status = Number((/HTTP Error (\d{3})/i.exec(msg) || [])[1]) || 0;
   // İndirme sürerken gelen hata: 404 eksik parçadır; 403 çoğu kez süresi dolan adrestir ve yeniden başlayınca yenilenir.
@@ -77,13 +78,14 @@ async function withSession(ctx, item, url, run) {
 /** Sayfadaki videoyu ya da oynatma listesini inceler; seçilebilir kaliteleri döndürür. */
 async function inspect(ctx, { url, headers, jar }) {
   await ctx.tools.ensure();
+  const at = new URL(url), one = /(^|\.)youtube\.com$/.test(at.hostname) && at.searchParams.get('v') && at.searchParams.get('list');
   const base = await baseArgs(ctx, { headers }, url);
   const out = await withSession(ctx, { jar }, url, (session) => new Promise((resolve, reject) => {
-    const c = spawn(ctx.tools.ytdlp, [...base, ...session, '-J', '--flat-playlist', '--playlist-end', '500', '--', url], { env: env(), windowsHide: true, detached: process.platform !== 'win32' });
+    const c = spawn(ctx.tools.ytdlp, [...base, ...session, '-J', one ? '--no-playlist' : '--yes-playlist', '--flat-playlist', '--playlist-end', '500', '--', url], { env: env(), windowsHide: true, detached: process.platform !== 'win32' });
     let o = '', e = '';
     const t = setTimeout(() => { killTree(c); reject(new LuError('timeout')); }, 90000);
     c.stdout.setEncoding('utf8').on('data', (d) => { o += d; });
-    c.stderr.setEncoding('utf8').on('data', (d) => { e += d; });
+    c.stderr.setEncoding('utf8').on('data', (d) => { e = (e + d).slice(-64000); });
     c.on('error', (x) => { clearTimeout(t); reject(new LuError('tools', x.message)); });
     c.on('close', (code) => { clearTimeout(t); code === 0 ? resolve(o) : reject(explain(e)); });
   }));
@@ -99,22 +101,23 @@ async function inspect(ctx, { url, headers, jar }) {
   const audio = Math.max(0, ...f.filter((x) => x.vcodec === 'none' && x.acodec !== 'none').map(len));
   const heights = new Map();
   for (const x of f) {
-    if (!x.height || x.vcodec === 'none') continue;
+    const height = Math.round(Number(x.height)); if (!(height > 0) || x.vcodec === 'none') continue;
     const size = len(x) ? len(x) + (x.acodec === 'none' ? audio : 0) : 0;
-    if (size >= (heights.get(x.height) || 0)) heights.set(x.height, size);
+    if (size >= (heights.get(height) || 0)) heights.set(height, size);
   }
   return {
     playlist: false, title: j.title || '', duration: j.duration || 0, uploader: j.uploader || '',
     thumbnail: /^https:/.test(j.thumbnail || '') ? j.thumbnail : '',
     heights: [...heights].sort((a, b) => b[0] - a[0]).map(([height, size]) => ({ height, size })),
     audioSize: audio,
+    ...(one && !/^(RD|UL|LL$|WL$)/.test(one) ? { list: 'https://www.youtube.com/playlist?list=' + encodeURIComponent(one) } : {}), // RD…: bitmeyen karışık liste
     subtitles: Object.keys(j.subtitles || {}).filter((k) => k !== 'live_chat').slice(0, 60),
   };
 }
 
 const AUDIO = ['mp3', 'm4a'];
 /** Dosya adında kullanılamayan işaretleri okunur karşılıklarına çevirir. */
-const tidy = (t) => t.replace(/\s*[:|]\s+|\s+[|/\\]\s*/g, ' - ').replace(/["“”]/g, "'").replace(/[?*<>]/g, '').replace(/[:|/\\]/g, '-');
+const tidy = (t) => t.slice(0, 1000).replace(/\s+/g, ' ').replace(/\s*[:|]\s+|\s+[|/\\]\s*/g, ' - ').replace(/["“”]/g, "'").replace(/[?*<>]/g, '').replace(/[:|/\\]/g, '-');
 const hostOf = (u) => { try { return new URL(u).hostname; } catch { return ''; } };
 function formatArgs(q = 'best', url = '') {
   if (q === 'mp3') return ['-f', 'ba/b', '-x', '--audio-format', 'mp3', '--audio-quality', '0'];
@@ -198,4 +201,4 @@ class MediaTask {
   }
 }
 
-module.exports = { MediaTask, inspect, formatArgs, explain, cookieText, COOKIE_FILE };
+module.exports = { MediaTask, inspect, formatArgs, explain, tidy, cookieText, COOKIE_FILE };

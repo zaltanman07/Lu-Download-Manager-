@@ -1,33 +1,49 @@
 'use strict';
-const { request } = require('./http');
-const MAX_HTML = 5 * 1024 * 1024;
+const { request, readBody } = require('./http');
+const { LuError } = require('./util');
+const MAX_HTML = 5 * 1024 * 1024, MAX_LINKS = 20000;
 
 function decode(s) {
   return s.replace(/&amp;/g, '&').replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16) % 0x110000))
     .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d) % 0x110000)).replace(/&quot;/g, '"');
 }
 
-/** HTML içindeki bağlantı ve kaynakları mutlak adrese çevirir. */
+/** Yorumları ve betikleri atar; kapanmayan yorum ya da betik, tarayıcıdaki gibi sayfanın sonuna kadar sürer. */
+function strip(html) {
+  const open = /<!--|<script\b/gi, close = /<\/script\b/gi; let out = '', at = 0;
+  for (let m; (m = open.exec(html)); open.lastIndex = at) {
+    out += html.slice(at, m.index);
+    if (m[0] === '<!--') { const e = html.indexOf('-->', m.index + 4); at = e < 0 ? html.length : e + 3; }
+    else { close.lastIndex = m.index; const c = close.exec(html); at = c ? c.index : html.length; }
+  }
+  return out + html.slice(at);
+}
+
+/**
+ * HTML içindeki bağlantı ve kaynakları mutlak adrese çevirir.
+ * Ana süreçte çalışır: ifadeler, bilerek bozulmuş bir sayfada bile süre sayfa boyuyla orantılı kalacak biçimde yazıldı.
+ */
 function parsePage(html, base) {
   const links = new Set(), assets = new Set();
-  const b = /<base[^>]+href\s*=\s*["']?([^"'\s>]+)/i.exec(html);
-  let root = base;
-  if (b) { try { root = new URL(decode(b[1]), base).href; } catch {} }
+  let root = base, based = false;
   const add = (set, v) => {
+    if (v.length > 8192) return;
     try {
       const u = new URL(decode(v.trim()), root);
       if (/^(https?|ftp|magnet):$/.test(u.protocol)) { u.hash = ''; set.add(u.href); }
     } catch {}
   };
-  const body = html.replace(/<!--[\s\S]*?-->/g, '').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, (m) => (/^<script[^>]+src=/i.test(m) ? m.slice(0, m.indexOf('>') + 1) : ''));
-  for (const tag of body.matchAll(/<([a-z][a-z0-9]*)\b([^>]*)>/gi)) {
-    const el = tag[1].toLowerCase();
-    for (const a of tag[2].matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g)) {
+  const body = strip(html);
+  for (const tag of body.slice(0, body.lastIndexOf('>') + 1).matchAll(/<([a-z][a-z0-9]*)\b([^>]*)>/gi)) {
+    if (links.size + assets.size >= MAX_LINKS) break;
+    const el = tag[1].toLowerCase(), og = el === 'meta' && /og:(image|video|audio)/i.test(tag[2]);
+    for (const a of tag[2].matchAll(/(?<![\w:-])([\w:-]{1,40})\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g)) {
       const k = a[1].toLowerCase(), v = a[2] ?? a[3] ?? a[4] ?? '';
-      if (k === 'href' && (el === 'a' || el === 'area')) add(links, v);
+      if (k === 'href' && el === 'base') { if (!based && v.length < 4096) { try { root = new URL(decode(v.trim()), base).href; based = true; } catch {} } }
+      else if (k === 'href' && (el === 'a' || el === 'area')) add(links, v);
       else if ((k === 'src' || k === 'data-src' || k === 'poster') && el !== 'iframe' && el !== 'script') add(assets, v);
       else if (k === 'srcset') { const best = v.split(/,\s+/).pop().trim().split(/\s+/)[0]; if (best) add(assets, best); }
-      else if (k === 'content' && /og:(image|video|audio)/i.test(tag[2]) && /^https?:/.test(v)) add(assets, v);
+      else if (k === 'content' && og && /^https?:/.test(v)) add(assets, v);
     }
   }
   return { links: [...links], assets: [...assets] };
@@ -49,11 +65,9 @@ async function grab({ url, depth = 0, maxPages = 60 }, httpOptions, onProgress =
         const page = batch[i++];
         try {
           const { res, url: final } = await request(page, { ...httpOptions, signal, headers: { ...httpOptions.headers, Accept: 'text/html,*/*' }, timeout: 15000 });
-          if (res.statusCode >= 400) { res.destroy(); throw new Error(`HTTP ${res.statusCode}`); }
+          if (res.statusCode >= 400 || final.length > 8192) { res.destroy(); throw new LuError('http', `HTTP ${res.statusCode}`, { status: res.statusCode, fatal: true }); }
           if (!/html|xml/.test(res.headers['content-type'] || 'html')) { files.add(final); res.destroy(); continue; }
-          const parts = []; let n = 0;
-          for await (const c of res) { n += c.length; parts.push(c); if (n > MAX_HTML) { res.destroy(); break; } }
-          const { links, assets } = parsePage(Buffer.concat(parts).toString('utf8'), final);
+          const { links, assets } = parsePage((await readBody(res, { max: MAX_HTML, cut: true, idle: 15000, total: 60000 })).toString('utf8'), final);
           assets.forEach((a) => files.add(a));
           for (const l of links) {
             if (l.startsWith('magnet:') || !isPage(l)) files.add(l);

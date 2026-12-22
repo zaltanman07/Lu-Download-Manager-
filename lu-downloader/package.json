@@ -15,8 +15,9 @@
     "dist:linux": "electron-builder --linux",
     "dist:mac": "electron-builder --mac",
     "test:arayuz": "node test/e2e.js arayuz",
-    "test:eklenti": "node test/e2e.js eklenti",
-    "test:gorsel": "node test/gorsel.js tr && node test/gorsel.js en"
+    "test:eklenti": "node test/e2e.js eklenti && node test/eklenti.js yakala && node test/eklenti.js video && node test/eklenti.js menu",
+    "test:gorsel": "node test/gorsel.js tr && node test/gorsel.js en",
+    "test:ayrinti": "node test/ayrinti.js liste && node test/ayrinti.js ayar && node test/ayrinti.js pencere && node test/ayrinti.js kotu"
   },
   "dependencies": {
     "basic-ftp": "^6.2.6",
@@ -69,12 +70,26 @@
       "category": "Network",
       "target": [
         "AppImage"
+      ],
+      "fileAssociations": [
+        {
+          "ext": "torrent",
+          "name": "Torrent",
+          "role": "Viewer"
+        }
       ]
     },
     "mac": {
       "icon": "build/icon.png",
       "target": [
         "dmg"
+      ],
+      "fileAssociations": [
+        {
+          "ext": "torrent",
+          "name": "Torrent",
+          "role": "Viewer"
+        }
       ]
     },
     "protocols": [
@@ -83,13 +98,6 @@
         "schemes": [
           "magnet"
         ]
-      }
-    ],
-    "fileAssociations": [
-      {
-        "ext": "torrent",
-        "name": "Torrent",
-        "role": "Viewer"
       }
     ],
     "portable": {

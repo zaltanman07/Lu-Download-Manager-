@@ -46,6 +46,19 @@ function explainProxy(e, proxy) {
   return e.syscall === 'connect' || e.code === 'ENOTFOUND' || /proxy connection/i.test(e.message) ? new LuError('proxyDown', e.message) : e;
 }
 
+/**
+ * Küçük bir yanıtı bütünüyle okur. max bayt aşılırsa hata verir (cut: o kadarıyla yetinir).
+ * Veri idle ms kesilirse ya da iş total ms'yi aşarsa vazgeçer; yanıtı yarıda bırakan sunucu işi sonsuza dek bekletmesin.
+ */
+async function readBody(res, { max, cut = false, idle = 20000, total = 3e5 }) {
+  const parts = [], give = () => res.destroy(new LuError('timeout')); let n = 0;
+  const quiet = setTimeout(give, idle), all = setTimeout(give, total);
+  try {
+    for await (const c of res) { quiet.refresh(); n += c.length; parts.push(c); if (n > max) { if (cut) break; throw new LuError('big', null, { fatal: true }); } }
+    return Buffer.concat(parts);
+  } finally { clearTimeout(quiet); clearTimeout(all); res.destroy(); }
+}
+
 /** timeout: bağlandıktan sonra yanıt başlığı için tanınan süre. */
 function once(url, o) {
   const { method = 'GET', headers, proxy, signal, timeout = 30000 } = o;
@@ -117,6 +130,7 @@ class Jar {
       let ok = true;
       for (const a of attrs) {
         const [k, v = ''] = a.split('=').map((x) => x.trim()), key = k.toLowerCase();
+        if (key === 'secure') c.secure = true;
         if (key === 'domain' && v) { const d = v.replace(/^\./, '').toLowerCase(); if (covers(u.hostname, d)) { c.host = d; c.sub = true; } else ok = false; }
         if ((key === 'max-age' && Number(v) <= 0) || (key === 'expires' && Date.parse(v) < Date.now())) c.value = null; // silme isteği
       }
@@ -128,7 +142,7 @@ class Jar {
   header(u, given) {
     const all = new Map();
     for (const p of String(given || '').split(/;\s*/)) if (p) all.set(p.split('=')[0].trim(), p);
-    for (const c of this.list) if (c.sub ? covers(u.hostname, c.host) : u.hostname === c.host) { if (c.value === null) all.delete(c.name); else all.set(c.name, `${c.name}=${c.value}`); }
+    for (const c of this.list) if ((c.sub ? covers(u.hostname, c.host) : u.hostname === c.host) && (!c.secure || u.protocol === 'https:')) { if (c.value === null) all.delete(c.name); else all.set(c.name, `${c.name}=${c.value}`); }
     return [...all.values()].join('; ');
   }
 }
@@ -178,6 +192,7 @@ async function request(url, opts = {}) {
       // Sunucu adresi ham bayt olarak yazmış olabilir: baytlar tarayıcıdaki gibi olduğu gibi kodlanır.
       const to = res.headers.location.replace(/[\u0080-\u00ff]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
       try { current = new URL(to, u).href; } catch { throw new LuError('redirect', null, { fatal: true }); }
+      if (current.length > 65536) throw new LuError('redirect', null, { fatal: true });
       continue;
     }
     return { res, url: current, cookie: h.Cookie }; // cookie: bu adrese doğrudan yapılacak isteklerde aynen (opts.cookie) kullanılabilir
@@ -315,4 +330,4 @@ async function probe(url, opts = {}) {
   } finally { res.destroy(); }
 }
 
-module.exports = { parsePac, request, probe, parseHead, parseDisposition, httpError, pickName, decompress, isPage, DEFAULT_UA };
+module.exports = { parsePac, request, readBody, probe, parseHead, parseDisposition, httpError, pickName, decompress, isPage, DEFAULT_UA };

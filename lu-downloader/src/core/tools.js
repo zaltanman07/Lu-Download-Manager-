@@ -6,7 +6,7 @@ const zlib = require('zlib');
 const crypto = require('crypto');
 const { pipeline } = require('stream/promises');
 const { Transform } = require('stream');
-const { request } = require('./http');
+const { request, readBody } = require('./http');
 const { LuError } = require('./util');
 
 const YT_BASE = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/';
@@ -75,8 +75,7 @@ class Tools {
     const file = YT_FILE[this.key().yt];
     const { res } = await request(YT_BASE + 'SHA2-256SUMS', { proxy: this.proxy });
     if (res.statusCode !== 200) { res.destroy(); throw new LuError('tools', `HTTP ${res.statusCode}`); }
-    let sums = ''; for await (const c of res) sums += c;
-    const line = sums.split('\n').map((l) => l.trim().split(/\s+/)).find((l) => l[1] === file);
+    const line = (await readBody(res, { max: 1e6 })).toString().split('\n').map((l) => l.trim().split(/\s+/)).find((l) => l[1] === file);
     if (!line) throw new LuError('tools', 'checksum');
     await this.fetch(YT_BASE + file, this.ytdlp, line[0], 'yt-dlp', false);
   }
@@ -87,14 +86,15 @@ class Tools {
     const total = Number(res.headers['content-length']) || 0;
     const hash = crypto.createHash('sha256');
     let got = 0;
-    const meter = new Transform({ transform: (c, _e, cb) => { hash.update(c); got += c.length; this.onProgress({ label, got, total }); cb(null, c); } });
+    const stall = setTimeout(() => res.destroy(new LuError('timeout')), 30000); // bağlantı koparsa sonsuza dek bekleme
+    const meter = new Transform({ transform: (c, _e, cb) => { stall.refresh(); hash.update(c); got += c.length; this.onProgress({ label, got, total }); cb(null, c); } });
     const tmp = dest + '.tmp';
     try {
       await pipeline([res, meter, ...(gz ? [zlib.createGunzip()] : []), fs.createWriteStream(tmp, { mode: 0o755 })]);
       if (hash.digest('hex') !== sha) throw new LuError('checksum', label, { fatal: true });
       await fs.promises.rename(tmp, dest);
     } finally {
-      await fs.promises.rm(tmp, { force: true });
+      clearTimeout(stall); await fs.promises.rm(tmp, { force: true });
       this.onProgress({ label, done: true });
     }
   }

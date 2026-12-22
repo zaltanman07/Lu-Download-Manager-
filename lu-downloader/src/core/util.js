@@ -47,7 +47,10 @@ class Limiter {
   }
 }
 
-const RESERVED = /^(con|prn|aux|nul|conin\$|conout\$|com[\d¹²³]|lpt[\d¹²³])(\..*)?$/i;
+const RESERVED = /^(con|prn|aux|nul|conin\$|conout\$|com[\d¹²³]|lpt[\d¹²³]) *(\..*)?$/i;
+
+/** Sondaki işaretleri atar. /[. ]+$/ gibi bir ifade uzun nokta dizilerinde karesel yavaşlar; kötü niyetli bir ad uygulamayı dondurabilir. */
+function trimEnd(s, chars) { let n = s.length; while (n && chars.includes(s[n - 1])) n--; return s.slice(0, n); }
 
 /** Adı ve uzantıyı ayırır. "x.tar.gz" bütün kalır; "Dr. Kim vs. Hyde" gibi cümle parçaları uzantı sayılmaz. */
 function splitExt(name) {
@@ -61,16 +64,17 @@ function fitName(name, max) {
   const [base, ext] = splitExt(name), room = Math.max(8, max - Buffer.byteLength(ext));
   let out = '', size = 0;
   for (const ch of base) { size += Buffer.byteLength(ch); if (size > room) break; out += ch; }
-  return out.replace(/[. ]+$/, '') + ext;
+  return trimEnd(out, '. ') + ext;
 }
 
 function sanitizeName(name) {
-  let n = String(name || '').toWellFormed()
-    .replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
+  let n = String(name || '');
+  if (n.length > 2000) n = n.slice(0, 1500) + n.slice(-60); // uzantı sonda kalsın
+  n = trimEnd(n.toWellFormed()
+    .replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
     .replace(/[<>:"/\\|?*]/g, '_')
     .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/[. ]+$/, '');
+    .trim(), '. ');
   if (!n || /^\.+$/.test(n)) n = 'indirme';
   if (RESERVED.test(n)) n = '_' + n;
   // Dosya sistemleri 255 bayt ile sınırlı; ".lupart" ve " (n)" için pay bırak.
@@ -142,4 +146,21 @@ function readJson(file, fallback) {
   }
 }
 
-module.exports = { LuError, sleep, Limiter, sanitizeName, fitName, splitExt, Names, moveFile, exists, writeJsonAtomic, writeJsonSafe, readJson };
+/** Aynı ada düşenleri ayırır: a.txt, a (2).txt, … Binlerce aynı ad gelse de her seferinde baştan aranmaz. */
+class Unique {
+  constructor() { this.used = new Set(); this.last = new Map(); }
+  /** Klasörleri dosyalardan önce ayır: Windows'ta README dosyası ile readme klasörü aynı ada düşer. */
+  keep(dir) { for (let d = dir, k; d !== '.' && !this.used.has((k = d.toUpperCase())); d = path.dirname(d)) this.used.add(k); }
+  take(dir, name) {
+    const [stem, ext] = splitExt(name), first = path.join(dir, name), k = first.toUpperCase();
+    let out = first;
+    for (let i = this.last.get(k) || 1; this.used.has(out.toUpperCase()); ) { out = path.join(dir, `${stem} (${++i})${ext}`); this.last.set(k, i); }
+    this.used.add(out.toUpperCase());
+    return out;
+  }
+}
+
+/** Dosyanın internetten geldiğini Windows'a bildirir; çalıştırılınca SmartScreen uyarısı çıkar. */
+const markWeb = (file) => (process.platform === 'win32' ? fs.promises.writeFile(file + ':Zone.Identifier', '[ZoneTransfer]\r\nZoneId=3\r\n').catch(() => {}) : null);
+
+module.exports = { LuError, sleep, Limiter, trimEnd, sanitizeName, fitName, splitExt, Names, Unique, markWeb, moveFile, exists, writeJsonAtomic, writeJsonSafe, readJson };

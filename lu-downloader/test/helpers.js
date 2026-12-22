@@ -45,13 +45,18 @@ function manager(settings = {}, dir) {
 function until(fn, ms = 20000) {
   return new Promise((ok, no) => { const t0 = Date.now(); const t = setInterval(() => { let v; try { v = fn(); } catch (e) { clearInterval(t); return no(e); } if (v) { clearInterval(t); ok(v); } else if (Date.now() - t0 > ms) { clearInterval(t); no(new Error('zaman aşımı: ' + fn)); } }, 10); });
 }
-/** Tek dosyalık, sıkıştırmasız küçük bir ZIP üretir. */
-function zipOf(name, text) {
-  const n = Buffer.from(name), d = Buffer.from(text), crc = require('zlib').crc32(d), l = Buffer.alloc(30), c = Buffer.alloc(46), e = Buffer.alloc(22);
-  l.writeUInt32LE(0x04034b50, 0); l.writeUInt16LE(20, 4); l.writeUInt32LE(crc, 14); l.writeUInt32LE(d.length, 18); l.writeUInt32LE(d.length, 22); l.writeUInt16LE(n.length, 26);
-  c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 6); c.writeUInt32LE(crc, 16); c.writeUInt32LE(d.length, 20); c.writeUInt32LE(d.length, 24); c.writeUInt16LE(n.length, 28);
-  e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(1, 8); e.writeUInt16LE(1, 10); e.writeUInt32LE(46 + n.length, 12); e.writeUInt32LE(30 + n.length + d.length, 16);
-  return Buffer.concat([l, n, d, c, n, e]);
+/** Sıkıştırmasız küçük bir ZIP üretir. zipOf('ad', 'metin') ya da zipOf([[ad, metin, dosya kipi], …]); ad Buffer da olabilir. */
+function zipOf(list, text) {
+  if (!Array.isArray(list)) list = [[list, text]];
+  const body = [], dir = []; let at = 0;
+  for (const [name, data, mode] of list) {
+    const n = Buffer.from(name), d = Buffer.from(data), crc = require('zlib').crc32(d), l = Buffer.alloc(30), c = Buffer.alloc(46);
+    l.writeUInt32LE(0x04034b50, 0); l.writeUInt16LE(20, 4); l.writeUInt32LE(crc, 14); l.writeUInt32LE(d.length, 18); l.writeUInt32LE(d.length, 22); l.writeUInt16LE(n.length, 26);
+    c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 6); c.writeUInt32LE(crc, 16); c.writeUInt32LE(d.length, 20); c.writeUInt32LE(d.length, 24); c.writeUInt16LE(n.length, 28); c.writeUInt32LE(((mode || 0) << 16) >>> 0, 38); c.writeUInt32LE(at, 42);
+    body.push(l, n, d); dir.push(c, n); at += 30 + n.length + d.length;
+  }
+  const e = Buffer.alloc(22), len = dir.reduce((a, b) => a + b.length, 0); e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(list.length, 8); e.writeUInt16LE(list.length, 10); e.writeUInt32LE(len, 12); e.writeUInt32LE(at, 16);
+  return Buffer.concat([...body, ...dir, e]);
 }
-const settle = (m, id) => until(() => ['completed', 'error'].includes(m.items.get(id).status)).then(() => m.items.get(id));
+const settle = (m, id) => until(() => ['completed', 'error'].includes(m.items.get(id).status) && !m.items.get(id).phase).then(() => m.items.get(id));
 module.exports = { DATA, sha, server, manager, until, settle, zipOf };

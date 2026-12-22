@@ -10,6 +10,7 @@ const eta = (i) => (i.status === 'downloading' && i.speed > 0 && i.size > 0 ? (i
 
 function statusText(i) {
   if (i.status === 'error') return errText(i.error);
+  if (i.phase === 'extracting') return T('Arşiv açılıyor');
   if (i.status === 'completed') return T('Tamamlandı');
   if (i.status === 'verifying') return T('Doğrulanıyor');
   if (i.status === 'paused') return T('Duraklatıldı');
@@ -76,11 +77,11 @@ function paintRow(r, i) {
   const c = r.children, sel = S.sel.has(i.id), run = i.status === 'downloading', done = i.status === 'completed';
   r.classList.toggle('sel', sel); r.setAttribute('aria-selected', sel);
   set(c[0], 'innerHTML', icon(i.category in P ? i.category : 'folder')); set(c[1].children[0], 'textContent', i.name); set(c[1].children[0], 'title', i.name);
-  const strip = c[1].children[1], sub = c[1].children[2], bar = !done && i.status !== 'error' && (i.downloaded > 0 || run);
+  const strip = c[1].children[1], sub = c[1].children[2], retry = i.status === 'queued' && i.retryAt > Date.now(), bar = !done && !retry && i.status !== 'error' && (i.downloaded > 0 || run);
   strip.style.display = bar ? '' : 'none'; if (bar) paintSegs(strip, i, 4);
-  sub.style.display = bar ? 'none' : ''; set(sub, 'textContent', done ? `${T('Tamamlandı')} · ${new Date(i.finished).toLocaleString(LANG, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : statusText(i)); sub.classList.toggle('bad', i.status === 'error');
-  set(c[2], 'textContent', done || !i.downloaded ? (i.size >= 0 ? fmtSize(i.size) : '—') : i.size > 0 ? `%${Math.floor(pct(i) * 100)} / ${fmtSize(i.size)}` : fmtSize(i.downloaded));
-  set(c[3], 'textContent', run && !i.phase ? fmtSpeed(i.speed) : done || i.status === 'error' ? '' : statusText(i)); set(c[4], 'textContent', run ? fmtTime(eta(i)) : '');
+  sub.style.display = bar ? 'none' : ''; set(sub, 'textContent', retry ? `${errText(i.error)} · ${T('Yeniden denenecek')}` : done && !i.phase ? `${T('Tamamlandı')} · ${new Date(i.finished).toLocaleString(LANG, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : statusText(i)); sub.classList.toggle('bad', retry || i.status === 'error');
+  set(c[2], 'textContent', done || !i.downloaded ? (i.size >= 0 ? fmtSize(i.size) : '—') : i.size > 0 ? `${fmtPct(pct(i) * 100)} / ${fmtSize(i.size)}` : fmtSize(i.downloaded));
+  set(c[3], 'textContent', run && !i.phase ? fmtSpeed(i.speed) : done || retry || i.status === 'error' ? '' : statusText(i)); set(c[4], 'textContent', run ? fmtTime(eta(i)) : '');
   const b = (a, ic, t) => `<button class="ib" tabindex="-1" data-r="${a}" title="${T(t)}" aria-label="${T(t)}">${icon(ic, 16)}</button>`;
   set(c[5], 'innerHTML', (done ? b('reveal', 'folder', 'Klasörde göster') : ['downloading', 'queued'].includes(i.status) ? b('pause', 'pause', 'Duraklat') : i.status === 'error' ? b('resume', 'retry', 'Sürdür') : i.status === 'paused' ? b('resume', 'play', 'Sürdür') : '') + b('remove', 'x', 'Sil'));
 }
@@ -94,14 +95,15 @@ function paintSegs(cv, i, h) {
 }
 function drawDetail() {
   paintDetail();
-  $('#toasts').style.bottom = 46 + $('.det').offsetHeight + 'px'; // bildirimler ayrıntı panelini örtmesin
+  $('#toasts').style.setProperty('--det', $('.det').offsetHeight + 'px'); // bildirimler ayrıntı panelini örtmesin
 }
 function paintDetail() {
   const p = $('.det'), i = S.sel.size === 1 ? S.items.get([...S.sel][0]) : null;
   if (!i) { if (!p.hidden) { p.hidden = true; p.dataset.id = ''; drawRows(); } return; }
-  if (p.dataset.id !== i.id || p.hidden) { p.hidden = false; p.dataset.id = i.id; p.innerHTML = '<div style="min-width:0"><h2></h2><canvas class="map"></canvas><dl></dl></div><div><div class="gh"><span></span><span></span></div><canvas class="g"></canvas></div>'; }
+  if (p.dataset.id !== i.id || p.hidden) { p.hidden = false; p.dataset.id = i.id; p.innerHTML = '<div style="min-width:0"><h2></h2><canvas class="map"></canvas><dl></dl></div><div class="gr"><div class="gh"><span></span><span></span></div><canvas class="g"></canvas></div>'; }
   $('h2', p).textContent = i.name; paintSegs($('.map', p), i, 22);
   const rowsD = [['Durum', statusText(i)], ['Boyut', i.size >= 0 ? (i.status === 'completed' ? fmtSize(i.size) : `${fmtSize(i.downloaded)} / ${fmtSize(i.size)}`) : fmtSize(i.downloaded)], ['Etkin bağlantı', i.kind === 'http' ? `${i.live || 0}` : i.kind === 'torrent' ? `${i.peers || 0} ${T('Eş').toLowerCase()}` : '—'], ['Kalan süre', fmtTime(eta(i))], ['Konum', i.path || i.dir], ['Kaynak', i.url]];
+  const why = i.error || {}; if (why.message && why.message !== why.code && why.code !== 'http') rowsD[0][1] = `${errText(why)}: ${why.message}`; // ayrıntısı da görünsün
   if (i.checksumOk) rowsD[0][1] += ` · ${T('Doğrulandı')}`; if (i.extracted) rowsD[0][1] += ` · ${T('Arşiv açıldı')}`; if (i.extracted === false) rowsD[0][1] += ` · ${T('Arşiv açılamadı')}`;
   const html = rowsD.map(([a, b]) => `<dt>${T(a)}</dt><dd title="${esc(b)}">${esc(b)}</dd>`).join(''), dl = $('dl', p); if (dl._h !== html && !(getSelection().toString() && dl.contains(getSelection().anchorNode))) { dl.innerHTML = html; dl._h = html; }
   i.hist = i.hist || [];
@@ -111,11 +113,13 @@ function paintDetail() {
 }
 
 // ── Eylemler ─────────────────────────────────────────────
+/** Ayarı değiştirir; arka arkaya basışlar da güncel değere göre işlesin diye sonucu hemen alır. */
+async function put(p) { await call('setSettings', p); S.meta = await lu.call('meta'); renderStat(); }
 async function fromClip() { const l = await call('clipboard'); if (!l) return; if (!l.length) return toast(T('Panoda bağlantı bulunamadı')); addDialog({ links: l.map((x) => x.url) }); }
-async function importList() { const l = await call('importList'); if (l) l.length ? addDialog({ links: l.map((x) => x.url) }) : toast(T('Dosya bulunamadı')); }
+async function importList() { const l = await call('importList'); if (l) l.length ? addDialog({ links: l.map((x) => x.url) }) : toast(T('Dosyada bağlantı bulunamadı')); }
 const ACT = {
   add: () => addDialog(), clip: fromClip, resumeAll: () => call('resumeAll'), pauseAll: () => call('pauseAll'), grab: grabDialog, stats: statsDialog, settings: () => settingsDialog(), newq: () => queueDialog(),
-  limit: () => call('setSettings', { limitOn: !S.meta.settings.limitOn }), watch: () => call('setSettings', { clipboardWatch: !S.meta.settings.clipboardWatch }), ext: () => settingsDialog('Tarayıcı'), quota: () => settingsDialog('İndirme'),
+  limit: () => put({ limitOn: !S.meta.settings.limitOn }), watch: () => put({ clipboardWatch: !S.meta.settings.clipboardWatch }), ext: () => settingsDialog('Tarayıcı'), quota: () => settingsDialog('İndirme'),
   done: (e) => { const r = e.getBoundingClientRect(); menu(r.left, r.top - 4, [['none', 'Bir şey yapma'], ['quit', 'Uygulamayı kapat'], ['sleep', 'Uyku moduna geç'], ['shutdown', 'Bilgisayarı kapat']].map(([k, t]) => ({ t: T(t), on: S.meta.whenDone === k, run: () => call('setWhenDone', k) }))); },
   more: (e) => { const r = e.getBoundingClientRect(); menu(r.right - 216, r.bottom + 4, [{ t: T('Komut ara'), k: 'Ctrl K', run: palette }, { t: T('İndirme klasörünü aç'), run: () => call('openBase') }, { t: T('Telefondan gönder'), run: () => settingsDialog('Telefon') }, null, { t: T('Listeyi içe aktar'), run: importList }, { t: T('Listeyi dışa aktar'), run: () => call('exportList') }, null, { t: T('Tamamlananları temizle'), run: () => call('clearCompleted') }]); },
 };
@@ -146,6 +150,8 @@ document.addEventListener('click', (e) => {
 document.addEventListener('dblclick', (e) => { const r = e.target.closest('.row'); if (!r || e.target.closest('button')) return; const i = S.items.get(r.dataset.id); i.status === 'completed' ? call('open', i.id) : propsDialog(i); });
 document.addEventListener('contextmenu', (e) => {
   const r = e.target.closest('.row'); if (r) { if (!S.sel.has(r.dataset.id)) select(r.dataset.id); return itemMenu(e.clientX, e.clientY); }
+  // Klavyedeki menü tuşu
+  if (e.target.closest('.list') && S.sel.size && !e.button) { const b = (rows.get(S.cur) || $('.row.sel') || $('.list')).getBoundingClientRect(); return itemMenu(b.left + 60, b.top + 40); }
   const v = e.target.closest('[data-v^="q:"]'); if (v) { const q = S.meta.queues.find((x) => x.id === v.dataset.v.slice(2)); menu(e.clientX, e.clientY, [{ t: T(q.active ? 'Kuyruğu durdur' : 'Kuyruğu başlat'), run: () => call('setQueueActive', q.id, !q.active) }, { t: T('Kuyruğu düzenle'), run: () => queueDialog(q) }]); }
 });
 document.addEventListener('keydown', (e) => {
@@ -180,7 +186,7 @@ lu.on((t, d) => {
   else if (t === 'done' && document.hasFocus()) toast(`${d.name}: ${T('Tamamlandı')}`, { action: T('Aç'), run: () => call('open', d.id), tag: 'done' });
   else if (t === 'toast') toast(errText({ code: d.error, message: d.message }), { bad: true });
   else if (t === 'update' && S.meta) { S.meta.update = d; const e = $('.upst'); if (e) e.textContent = updateText(); if (d.status === 'ready') toast(`${T('Yeni sürüm hazır')}: ${d.version}`, { action: T('Yeniden başlat ve kur'), run: () => call('installUpdate'), ms: 60000, tag: 'update' }); }
-  else if (t === 'tools') { const e = $('[data-tools]'); if (e) e.textContent = d.done ? T('Video inceleniyor') + '…' : `${T('Video araçları hazırlanıyor')}: ${d.label} ${d.total ? '%' + Math.floor((d.got / d.total) * 100) : fmtSize(d.got)}`; }
+  else if (t === 'tools') { const e = $('[data-tools]'); if (e) e.textContent = d.done ? T('Video inceleniyor') + '…' : `${T('Video araçları hazırlanıyor')}: ${d.label} ${d.total ? fmtPct((d.got / d.total) * 100) : fmtSize(d.got)}`; }
   else if (t === 'grab') { const e = $('[data-grab]'); if (e) e.textContent = `${T('Taranıyor')}: ${d.pages} ${T('sayfa')}, ${d.files} ${T('dosya')}`; }
   else if (t === 'countdown') {
     if (!d) { const c = countModal; countModal = null; c?.close(); return; }

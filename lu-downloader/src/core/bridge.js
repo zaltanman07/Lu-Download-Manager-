@@ -25,7 +25,8 @@ class Bridge {
     return crypto.timingSafeEqual(a, b);
   }
 
-  async handle(req, res) {
+  handle(req, res) { return this.answer(req, res).catch(() => res.destroy()); } // istek yarıda kesildi
+  async answer(req, res) {
     const send = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', Connection: 'close' }); res.end(JSON.stringify(body)); };
     const origin = req.headers.origin;
     if (![`127.0.0.1:${this.port}`, `localhost:${this.port}`].includes(req.headers.host)) return send(403, { error: 'host' });
@@ -35,10 +36,11 @@ class Bridge {
     let body = '';
     req.setEncoding('utf8');
     for await (const c of req) { body += c; if (body.length > 4e6) return send(413, { error: 'size' }); }
-    try {
-      this.lastSeen = Date.now();
-      send(200, (await this.handler(req.url, body ? JSON.parse(body) : {})) || { ok: true });
-    } catch (e) { send(400, { error: e.code || 'bad' }); }
+    this.lastSeen = Date.now();
+    let code = 200, out;
+    try { const b = body ? JSON.parse(body) : {}; if (!b || typeof b !== 'object') throw new Error(); out = (await this.handler(req.url, b)) || { ok: true }; }
+    catch (e) { code = 400; out = { error: e.code || 'bad' }; }
+    send(code, out);
   }
 }
 module.exports = { Bridge };

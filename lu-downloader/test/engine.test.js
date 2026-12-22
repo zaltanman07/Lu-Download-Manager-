@@ -78,6 +78,18 @@ t('zip kendiliğinden açılır, klasör dışına yazan arşiv reddedilir', {},
   make('../../kotu.txt'); it = await settle(m, m.add({ url: s.url + '/kotu.zip' })); assert.equal(it.status, 'completed'); assert.equal(it.extracted, false);
   assert.ok(!fs.readdirSync(m.root, { recursive: true }).some((f) => f.endsWith('kotu.txt')));
 });
+t('zip adları: eski Windows kod sayfası, işaretsiz UTF-8, aynı ada düşen dosyalar', {}, { extractZip: true }, async (s, m) => {
+  s.data = zipOf([[Buffer.from([0x94, 0x64, 0x65, 0x76, 0x20, 0x9f, 0x75, 0x62, 0x61, 0x74, 0x2e, 0x74, 0x78, 0x74]), 'bir'], ['çalışma/ğüş.txt', 'iki'], ['Oku.txt', 'üç'], ['OKU.txt', 'dört'], ['bağ', '/etc/passwd', 0o120777]]);
+  const it = await settle(m, m.add({ url: s.url + '/adlar.zip' })), oku = (n) => fs.readFileSync(path.join(it.extracted, n), 'utf8');
+  assert.deepEqual([oku('ödev şubat.txt'), oku('çalışma/ğüş.txt'), oku('Oku.txt'), oku('OKU (2).txt')], ['bir', 'iki', 'üç', 'dört']); assert.equal(fs.readdirSync(it.extracted).length, 4);
+  assert.deepEqual((await m.zipList(s.url + '/adlar.zip')).files.map((f) => f.name), ['ödev şubat.txt', 'çalışma/ğüş.txt', 'Oku.txt', 'OKU.txt', 'bağ']);
+});
+test('zip açılırken kapatılırsa sonraki açılışta aynı klasöre sürer', async () => {
+  const s = await server({ data: zipOf([['a.txt', 'ok'], ['b.txt', 'ok2']]) }), m = manager({ extractZip: true }); const it = await settle(m, m.add({ url: s.url + '/yarim.zip' })), dir = it.extracted;
+  Object.assign(it, { extracted: null, unpackTo: dir }); fs.writeFileSync(path.join(dir, 'b.txt'), 'yar'); fs.writeFileSync(path.join(dir, 'benim.txt'), 'dokunma'); await m.close();
+  const m2 = manager({ extractZip: true }, m.root), n = m2.items.get(it.id); await until(() => n.extracted); assert.equal(n.extracted, dir); assert.equal(n.unpackTo, undefined);
+  assert.deepEqual(['a.txt', 'b.txt', 'benim.txt'].map((f) => fs.readFileSync(path.join(dir, f), 'utf8')), ['ok', 'ok2', 'dokunma']); await m2.close(); s.close();
+});
 t('kuyruk zamanlaması', {}, {}, async (s, m) => {
   const id = m.setQueue({ name: 'Gece', schedule: { on: true, from: '23:00', to: '06:00', days: [1] } }); const q = () => m.queue(id).active;
   m.clock(new Date(2026, 0, 5, 22, 0)); assert.equal(q(), false); m.clock(new Date(2026, 0, 5, 23, 1)); assert.equal(q(), true);
@@ -86,9 +98,11 @@ t('kuyruk zamanlaması', {}, {}, async (s, m) => {
 
 // Otomatik bağlantı sayısı: bağlantı başına sınır varsa artar, hat doluysa artmaz.
 function line({ perConn = Infinity, total = Infinity }) {
-  const size = 60e6, body = Buffer.alloc(65536, 7), conns = new Set(); let budget = 0;
+  const size = 60e6, body = Buffer.alloc(65536, 7), conns = new Set(); let budget = 0, at = performance.now();
+  // Hız geçen süreye göre hesaplanır: yoğun makinede zamanlayıcı gecikse de hat aynı hızda kalır.
   const timer = setInterval(() => {
-    budget = Math.min(total / 20, budget + total / 50); const list = [...conns]; const share = Math.min(perConn / 50, total === Infinity ? Infinity : budget / (list.length || 1));
+    const now = performance.now(), dt = Math.min(0.5, (now - at) / 1000); at = now;
+    budget = Math.min(total / 2, budget + total * dt); const list = [...conns]; const share = Math.min(perConn * dt, total === Infinity ? Infinity : budget / (list.length || 1));
     for (const c of list) { if (c.r.writableNeedDrain) continue; let n = Math.min(Math.floor(share), c.left); budget -= n; c.left -= n; while (n > 0) { const k = Math.min(n, body.length); c.r.write(body.subarray(0, k)); n -= k; } if (!c.left) { conns.delete(c); c.r.end(); } }
   }, 20);
   return { stop: () => clearInterval(timer), route: (q, r, st) => {

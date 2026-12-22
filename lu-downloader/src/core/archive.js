@@ -1,11 +1,18 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { crc32 } = require('zlib');
 const yauzl = require('yauzl');
 const { pipeline } = require('stream/promises');
-const { LuError, sanitizeName } = require('./util');
+const { LuError, sanitizeName, Unique, markWeb } = require('./util');
+const { zipName } = require('./zipview');
 
-const openZip = (file) => new Promise((ok, no) => yauzl.open(file, { lazyEntries: true, strictFileNames: false, autoClose: false }, (e, z) => (e ? no(e) : ok(z))));
+const openZip = (file) => new Promise((ok, no) => yauzl.open(file, { lazyEntries: true, decodeStrings: false, autoClose: false }, (e, z) => (e ? no(e) : ok(z))));
+/** Girişin adı: UTF-8 işareti, Unicode ad alanı (0x7075) ya da eski kod sayfası. Kütüphane adı kendisi çözerse tek kötü ad bütün arşivi reddettirir. */
+function entryName(e) {
+  const raw = e.fileNameRaw, x = e.extraFields.find((f) => f.id === 0x7075 && f.data.length > 5 && f.data.readUInt32LE(1) === crc32(raw));
+  return e.generalPurposeBitFlag & 0x800 ? raw.toString('utf8') : x ? x.data.toString('utf8', 5) : zipName(raw);
+}
 /** Bütün girişleri sırayla gezer. */
 function walk(zip, visit) {
   return new Promise((resolve, reject) => {
@@ -18,32 +25,38 @@ function walk(zip, visit) {
 /**
  * ZIP açar; dest'i kendisi oluşturur. Klasör dışına yazan yollar ve sembolik bağlar atlanır.
  * Diske sığmayacak ya da parolalı arşiv baştan reddedilir; yarıda kalırsa geriye çöp bırakmaz.
+ * dest zaten varsa (yarım kalmış bir açma) içindekilerin üzerine yazar ve klasörü hiç silmez.
  */
 async function unzip(file, dest, cancelled = () => false) {
-  const root = path.resolve(dest), list = [];
-  const zip = await openZip(file);
+  const root = path.resolve(dest), list = [], names = new Unique();
+  const zip = await openZip(file); let made;
   try {
     let total = 0;
     await walk(zip, (e) => {
-      const mode = (e.externalFileAttributes >>> 16) & 0o170000, parts = e.fileName.split(/[\\/]+/).filter((p) => p && p !== '.');
-      if (mode === 0o120000 || !parts.length || parts.includes('..')) return;
+      const mode = (e.externalFileAttributes >>> 16) & 0o170000, name = entryName(e), isDir = /[\\/]$/.test(name), parts = name.split(/[\\/]+/).filter((p) => p && p !== '.');
+      if (mode === 0o120000 || !parts.length || parts.length > 100 || parts.includes('..')) return;
       if (e.generalPurposeBitFlag & 1) throw new Error('şifreli');
-      total += e.uncompressedSize; list.push([e, path.join(root, ...parts.map(sanitizeName)), /[\\/]$/.test(e.fileName)]);
+      const out = path.join(root, ...parts.map(sanitizeName));
+      names.keep(isDir ? out : path.dirname(out));
+      total += e.uncompressedSize; list.push([e, out, isDir]);
     });
+    if (!list.length && zip.entryCount) throw new Error('açılabilecek dosya yok');
     const st = await fs.promises.statfs(path.dirname(root)).catch(() => null);
     if (st && st.bavail * st.bsize < total + 5e7) throw new LuError('space');
-    await fs.promises.mkdir(root, { recursive: true });
+    made = await fs.promises.mkdir(root, { recursive: true });
     let count = 0;
-    for (const [e, out, isDir] of list) {
+    for (const [e, at, isDir] of list) {
       if (cancelled()) throw new LuError('aborted');
-      if (isDir) { await fs.promises.mkdir(out, { recursive: true }); continue; }
+      if (isDir) { await fs.promises.mkdir(at, { recursive: true }); continue; }
+      const out = names.take(path.dirname(at), path.basename(at)); // Windows'ta aynı ada düşen iki dosya (Oku.txt ve OKU.txt) birbirini ezmesin
       await fs.promises.mkdir(path.dirname(out), { recursive: true });
       const rs = await new Promise((ok, no) => zip.openReadStream(e, (x, s) => (x ? no(x) : ok(s))));
-      await pipeline(rs, fs.createWriteStream(out, { flags: 'wx' }));
+      await pipeline(rs, fs.createWriteStream(out, { flags: made ? 'wx' : 'w' }));
+      await markWeb(out); // işaret arşivden çıkan programa da geçsin (Windows Gezgini gibi)
       count++;
     }
     return count;
-  } catch (e) { await fs.promises.rm(root, { recursive: true, force: true }).catch(() => {}); throw e; }
+  } catch (e) { if (made) await fs.promises.rm(root, { recursive: true, force: true }).catch(() => {}); throw e; }
   finally { zip.close(); }
 }
 module.exports = { unzip };

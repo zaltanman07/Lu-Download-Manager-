@@ -28,6 +28,8 @@ function modal({ title, body, foot = '', wide, cls = '', onClose, focus }) {
   const key = (e) => {
     if ($('#layer').lastElementChild !== el) return;
     if (e.key === 'Escape') { e.stopPropagation(); close(); }
+    // Kutudayken Enter (metin alanında Ctrl+Enter) asıl düğmeye basar.
+    if (e.key === 'Enter' && !e.isComposing && (e.ctrlKey || e.metaKey || (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox'))) { const g = $('footer .go', el); if (g) { e.preventDefault(); e.stopPropagation(); if (!g.disabled) g.click(); } }
     if (e.key === 'Tab') { const f = $$('button,input,select,textarea,a[href]', el).filter((x) => !x.disabled && x.offsetParent); if (!f.length) return; const a = f[0], z = f[f.length - 1]; if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z.focus(); } else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); } }
   };
   el.addEventListener('mousedown', (e) => { if (e.target === el) el.dataset.out = '1'; else delete el.dataset.out; });

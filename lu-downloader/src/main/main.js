@@ -5,11 +5,12 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { Manager } = require('../core/manager');
+const { normalize } = require('../core/http-task');
 const { Bridge } = require('../core/bridge');
 const { Phone, lanAddresses } = require('../core/phone');
 const { Updater } = require('./updater');
 const QR = require('qrcode');
-const { extractLinks, kindOf } = require('../core/links');
+const { extractLinks, kindOf, patternIn, withScheme } = require('../core/links');
 const { extOf } = require('../core/categories');
 const { readJson, writeJsonAtomic } = require('../core/util');
 
@@ -17,10 +18,19 @@ app.setName('Lu Downloader');
 if (process.env.PORTABLE_EXECUTABLE_DIR) app.setPath('userData', path.join(process.env.PORTABLE_EXECUTABLE_DIR, 'Lu Downloader Veri')); // taşınabilir sürüm
 if (process.env.LU_DATA) app.setPath('userData', process.env.LU_DATA); // testler için
 if (process.platform === 'win32') app.setAppUserModelId('com.lu.downloader');
-if (!app.requestSingleInstanceLock()) app.quit();
+if (!app.requestSingleInstanceLock()) app.exit(0); // açık olan pencereye haber verildi; ikinci kopya aynı kayıtlara dokunmadan hemen kapansın
+// Beklenmeyen bir hata indirmeleri durdurmasın: günlüğe yaz, çalışmayı sürdür.
+const report = (e) => {
+  try {
+    const f = path.join(app.getPath('userData'), 'hatalar.txt');
+    if (fs.existsSync(f) && fs.statSync(f).size > 200000) fs.renameSync(f, f + '.eski');
+    fs.appendFileSync(f, `${new Date().toISOString()} ${app.getVersion()} ${(e && e.stack) || e}\n\n`);
+  } catch {}
+};
+process.on('uncaughtException', report); process.on('unhandledRejection', report);
 
 let win, mini, tray, m, bridge, phone, updater, secret = {}, blocker = null, quitting = false;
-let whenDone = 'none', countdown = null, lastClip = '', ownClip = '', pendingUi = [], uiReady = false;
+let whenDone = 'none', countdown = null, lastClip = '', ownClip = '', clipSkip = 0, pendingUi = [], uiReady = false, wanted = false;
 const RENDERER = path.join(__dirname, '../renderer');
 const dirty = new Set(), removed = new Set();
 let metaDirty = true;
@@ -28,7 +38,7 @@ const tr = () => (m.settings.language === 'auto' ? app.getLocale().startsWith('t
 const L = (a, b) => (tr() ? a : b);
 
 function view(it) {
-  const { headers, secret, finalUrl, etag, lastModified, partPath, segments = [], ...v } = it;
+  const { headers, secret, jar, finalUrl, etag, lastModified, partPath, unpackTo, segments = [], ...v } = it;
   v.referer = headers.Referer || '';
   const total = it.size > 0 ? it.size : 0;
   if (it.status === 'completed') v.seg = [[0, 1]];
@@ -47,7 +57,7 @@ function view(it) {
 }
 function meta() {
   return {
-    settings: m.settings, categories: m.categories, queues: m.queues, stats: m.stats, logins: m.logins.map(({ pass, ...l }) => ({ ...l, hasPass: !!pass })),
+    settings: m.settings, categories: m.categories.map((c) => ({ ...c, path: m.catDir(c) })), queues: m.queues, stats: m.stats, logins: m.logins.map(({ pass, ...l }) => ({ ...l, hasPass: !!pass })),
     toolsReady: m.tools.ready, whenDone, bridge: { error: bridge.error, connected: Date.now() - bridge.lastSeen < 90000 }, version: app.getVersion(), locale: tr() ? 'tr' : 'en', scheduledLimit: m.scheduledLimit, quotaUntil: m.quotaUntil, update: updater.state, updateKey: !!updateToken(), phone: { on: !!phone.server, error: phone.error }, projects: m.projects.map(({ seen, ...p }) => p),
   };
 }
@@ -57,9 +67,10 @@ function ui(type, data) { showWindow(); if (uiReady) send(type, data); else pend
 
 function tick() {
   const active = m.tasks.size;
+  if (active && countdown) cancelCountdown(); // geri sayarken yeni indirme başladı
   if (active && blocker === null) blocker = powerSaveBlocker.start('prevent-app-suspension');
   if (!active && blocker !== null) { powerSaveBlocker.stop(blocker); blocker = null; }
-  if (mini && !mini.isDestroyed()) mini.webContents.send('lu', 'mini', { speed: m.speed, active, history: m.history.slice(-40) });
+  if (mini && !mini.isDestroyed()) mini.webContents.send('lu', 'mini', { speed: m.speed, active, locale: tr() ? 'tr' : 'en' });
   if (!win || win.isDestroyed()) return;
   let got = 0, total = 0, known = active > 0;
   for (const id of m.tasks.keys()) { const it = m.items.get(id); if (!it) continue; if (it.size > 0) { got += it.downloaded; total += it.size; } else known = false; }
@@ -69,19 +80,24 @@ function tick() {
   dirty.clear(); removed.clear(); metaDirty = false;
 }
 
+/** Kullanıcının yaptığı değişiklik ekranda yarım saniyelik turu beklemesin. */
+let soonTimer = null;
+function soon() { soonTimer ||= setTimeout(() => { soonTimer = null; tick(); }, 25); }
+
 function createWindow() {
-  const saved = readJson(path.join(app.getPath('userData'), 'window.json'), {});
-  const visible = saved.x !== undefined && screen.getAllDisplays().some((d) => saved.x < d.bounds.x + d.bounds.width - 80 && saved.x + saved.width > d.bounds.x + 80 && saved.y >= d.bounds.y - 10 && saved.y < d.bounds.y + d.bounds.height - 60);
+  const saved = readJson(path.join(app.getPath('userData'), 'window.json'), {}), area = screen.getPrimaryDisplay().workAreaSize;
+  const visible = ['x', 'y', 'width', 'height'].every((k) => Number.isInteger(saved[k])) && screen.getAllDisplays().some((d) => saved.x < d.bounds.x + d.bounds.width - 80 && saved.x + saved.width > d.bounds.x + 80 && saved.y >= d.bounds.y - 10 && saved.y < d.bounds.y + d.bounds.height - 60);
   win = new BrowserWindow({
-    width: 1180, height: 760, ...(visible ? saved : {}), minWidth: 860, minHeight: 540, show: false, backgroundColor: '#0d0b0b', title: 'Lu Downloader', icon: path.join(__dirname, 'icon.png'),
+    width: Math.min(1180, area.width), height: Math.min(760, area.height), ...(visible ? { x: saved.x, y: saved.y, width: saved.width, height: saved.height } : {}), minWidth: 760, minHeight: 480, show: false, backgroundColor: '#0d0b0b', title: 'Lu Downloader', icon: path.join(__dirname, 'icon.png'),
     titleBarStyle: 'hidden', ...(process.platform !== 'darwin' ? { titleBarOverlay: { color: '#0d0b0b', symbolColor: '#b3a8a7', height: 44 } } : { trafficLightPosition: { x: 14, y: 15 } }),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
   });
   win.setMenu(null);
   win.loadFile(path.join(RENDERER, 'index.html'));
-  win.once('ready-to-show', () => { if (!process.argv.includes('--hidden')) win.show(); });
+  win.once('ready-to-show', () => { if (process.argv.includes('--hidden') && !wanted) return; if (saved.maximized) win.maximize(); win.show(); });
+  win.webContents.on('render-process-gone', (_e, d) => { report('pencere kapandı: ' + d.reason); uiReady = false; if (!quitting) win.reload(); });
   win.on('close', (e) => {
-    try { writeJsonAtomic(path.join(app.getPath('userData'), 'window.json'), win.getNormalBounds()); } catch {}
+    try { writeJsonAtomic(path.join(app.getPath('userData'), 'window.json'), { ...win.getNormalBounds(), maximized: win.isMaximized() }); } catch {}
     if (!quitting && m.settings.closeToTray && tray) { e.preventDefault(); win.hide(); }
   });
   win.on('closed', () => { win = null; uiReady = false; if (!quitting && !(m.settings.closeToTray && tray)) app.quit(); });
@@ -91,7 +107,7 @@ function lockDown(w) {
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   w.webContents.on('will-navigate', (e) => e.preventDefault());
 }
-function showWindow() { if (!win) createWindow(); else { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } }
+function showWindow() { wanted = true; if (!win) createWindow(); else { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } }
 
 function toggleMini(on) {
   if (!on) { if (mini && !mini.isDestroyed()) mini.close(); mini = null; return; }
@@ -126,6 +142,7 @@ async function readClip() { lastClip = await clipText(); return extractLinks(las
 async function fromClipboard() { ui('add', { links: await readClip() }); }
 async function watchClipboard() {
   if (!m.settings.clipboardWatch) return;
+  if (lastClip.length > 2e6 && ++clipSkip % 15) return; // panoda çok büyük metin varken saniyede bir okuma
   const text = await clipText();
   if (text === lastClip) return;
   lastClip = text;
@@ -139,8 +156,10 @@ async function watchClipboard() {
 const live = new Set();
 function notify(title, body, click) {
   if (!Notification.isSupported()) return;
-  const n = new Notification({ title, body: body.slice(0, 200), silent: !m.settings.sound, icon: path.join(__dirname, 'icon.png') });
-  live.add(n); n.on('click', () => { live.delete(n); click && click(); }); n.on('close', () => live.delete(n)); n.show();
+  try {
+    const n = new Notification({ title, body: body.slice(0, 200).toWellFormed(), silent: !m.settings.sound, icon: path.join(__dirname, 'icon.png') });
+    live.add(n); n.on('click', () => { live.delete(n); click && click(); }); n.on('close', () => live.delete(n)); n.on('failed', () => live.delete(n)); n.show();
+  } catch (e) { report(e); }
 }
 
 // ── Hepsi bitince ────────────────────────────────────────
@@ -181,9 +200,37 @@ async function startPhone() { phone.close(); if (m.settings.phoneOn) await phone
 function writeExtension() {
   const from = path.join(__dirname, '../../extension'), to = path.join(app.getPath('userData'), 'tarayici-eklentisi');
   fs.mkdirSync(to, { recursive: true });
-  for (const f of fs.readdirSync(from)) fs.writeFileSync(path.join(to, f), fs.readFileSync(path.join(from, f)));
+  for (const f of fs.readdirSync(from)) {
+    let body = fs.readFileSync(path.join(from, f));
+    // Sürüm uygulamanınkiyle aynı tutulur; eklenti farkı görünce kendini klasörden yeniler.
+    if (f === 'manifest.json') body = JSON.stringify({ ...JSON.parse(body), version: app.getVersion(), description: L('Tarayıcıdaki indirmeleri ve videoları Lu Downloader’a gönderir.', 'Sends browser downloads and videos to Lu Downloader.') }, null, 2);
+    fs.writeFileSync(path.join(to, f), body);
+  }
   fs.writeFileSync(path.join(to, 'config.json'), JSON.stringify({ port: m.settings.bridgePort, token: bridge.token }), { mode: 0o600 });
   return to;
+}
+/** Tarayıcıdan gelen oturum bilgisi: url -> { cookie, jar, title, at }. Yalnızca geldiği adrese gönderilir, arayüze hiç verilmez. */
+const tickets = new Map(), kindIn = (url) => (tickets.get(url)?.file ? 'http' : kindOf(url));
+const PLAIN = /[\x00-\x08\x0a-\x1f\x7f]/;
+function keepTicket(url, { cookie, jar, title, file } = {}) {
+  tickets.delete(url);
+  tickets.set(url, { file, cookie: typeof cookie === 'string' && !PLAIN.test(cookie) ? cookie : '', jar: Array.isArray(jar) ? jar.slice(0, 300) : [], title: String(title || '').replace(/^\(\d+\+?\)\s*/, '').trim().slice(0, 200), at: Date.now() });
+  for (const [k, t] of tickets) { if (tickets.size <= 20000 && Date.now() - t.at < 72e5) break; tickets.delete(k); }
+}
+function withTicket(o) {
+  const t = tickets.get(o.url); if (!t) return o;
+  return { ...o, headers: { ...o.headers, ...(t.cookie ? { Cookie: t.cookie } : {}) }, jar: t.jar };
+}
+/** Çıplak yayın adresinin adı "master" ya da "index" olur; onun yerine sayfanın başlığı kullanılır. */
+const stream = (u) => { try { return /\.(m3u8|mpd)$/i.test(new URL(u).pathname); } catch { return false; } };
+const DULL = /^(video|videoplayback|master|index|playlist|stream|file|download|source|default|main|output|movie|clip|media|hd|sd|\d{1,4}p?|[\da-f-]{16,})$/i;
+function titled(url, title) {
+  const m2 = /([^/]*)\.(mp4|m4v|webm|mkv|mov|flv|mp3|m4a|ogg|wav)$/i.exec(new URL(url).pathname);
+  return title && m2 && DULL.test(m2[1]) ? `${title}.${m2[2]}` : '';
+}
+async function inspectVideo(o) {
+  const v = await m.inspectMedia(withTicket(o)), t = tickets.get(o.url);
+  return stream(o.url) && t && t.title && !v.playlist ? { ...v, title: t.title, fixed: true } : v;
 }
 /** Kalite listesi uzun sürebilir: 20 sn'de yetişmezse eklenti aynı soruyu yeniden sorar. */
 const inspected = new Map();
@@ -193,30 +240,46 @@ async function inspectFor(b) {
   let e = inspected.get(b.url);
   if (!e) {
     e = { at: Date.now() }; inspected.set(b.url, e);
-    e.p = m.inspectMedia({ url: b.url, headers: headersOf(b) }).then((v) => ({ ok: true, title: v.title, playlist: v.playlist, count: v.entries ? v.entries.length : 0, heights: v.heights || [], audioSize: v.audioSize || 0 }), (x) => { inspected.delete(b.url); return { ok: true, error: x.code || 'media' }; });
+    e.p = inspectVideo({ url: b.url, headers: headersOf(b) }).then((v) => ({ ok: true, title: v.title, playlist: v.playlist, count: v.entries ? v.entries.length : 0, heights: v.heights || [], audioSize: v.audioSize || 0 }), (x) => { inspected.delete(b.url); return { ok: true, error: x.code || 'media' }; });
   }
   return Promise.race([e.p, new Promise((r) => setTimeout(() => r({ ok: true, pending: true, setup: !m.tools.ready }), 20000))]);
 }
-const headersOf = (b) => ({ Referer: b.referer, Cookie: b.cookie, 'User-Agent': b.userAgent });
-function fromBrowser(url, b) {
-  const s = m.settings;
-  if (url === '/ping') return { ok: true, minKB: s.browserMinKB, skip: s.browserSkip };
-  if (url === '/add' || url === '/media') {
-    const kind = url === '/media' ? 'media' : kindOf(b.url);
-    if (!kind || !/^(https?|ftps?|magnet):/i.test(b.url)) throw Object.assign(new Error(), { code: 'url' });
-    if (s.confirmAdd || kind === 'media') ui('add', { links: [b.url], kind: url === '/media' ? 'media' : undefined, headers: headersOf(b), name: b.name || '' });
-    else { try { m.add({ url: b.url, headers: headersOf(b), name: b.name, keepName: !!b.name }); } catch (e) { if (e.code !== 'duplicate') throw e; ui('add', { links: [b.url], headers: headersOf(b), name: b.name || '' }); } }
-    return { ok: true };
+const headersOf = (b) => ({ Referer: b.referer, 'User-Agent': b.userAgent });
+/** Eklentinin istekleri. b.file: tarayıcının zaten indirmeye başladığı dosya; Lu alamayacaksa reddedilir ve tarayıcı sürdürür. */
+async function fromBrowser(url, b) {
+  const s = m.settings, bad = (code) => Object.assign(new Error(), { code });
+  if (url === '/ping') return { ok: true, minKB: s.browserMinKB, skip: s.browserSkip, lang: tr() ? 'tr' : 'en', version: app.getVersion() };
+  if (url === '/batch') {
+    const links = (Array.isArray(b.links) ? b.links : []).filter((u) => typeof u === 'string' && kindOf(u)).slice(0, 5000), by = b.cookies && typeof b.cookies === 'object' ? b.cookies : {};
+    if (!links.length) return { ok: true, count: 0 };
+    for (const u of links) if (/^https?:/i.test(u)) keepTicket(u, { cookie: by[new URL(u).origin] });
+    ui('add', { links, headers: headersOf(b) }); return { ok: true, count: links.length };
   }
+  if (!['/add', '/media', '/inspect', '/pick'].includes(url)) throw bad('path');
+  b.url = String(b.url || '');
+  const page = url !== '/add', kind = page ? 'media' : b.file ? 'http' : kindOf(b.url);
+  if (!kind || !(page || b.file ? /^https?:/i : /^(https?|ftps?|magnet):/i).test(b.url)) throw bad('url');
+  keepTicket(b.url, b);
+  const t = tickets.get(b.url), headers = headersOf(b);
   if (url === '/inspect') return inspectFor(b);
   if (url === '/pick') {
-    if (!/^https?:/i.test(b.url)) throw Object.assign(new Error(), { code: 'url' });
-    try { m.add({ url: b.url, kind: 'media', name: String(b.title || ''), headers: headersOf(b), media: { quality: String(b.quality || 'best') } }); }
+    const name = stream(b.url) ? t.title : String(b.title || '');
+    try { m.add(withTicket({ url: b.url, kind, name, keepName: stream(b.url) && !!name, headers, media: { quality: String(b.quality || 'best') } })); }
     catch (e) { if (e.code !== 'duplicate') throw e; return { ok: true, duplicate: true }; }
     return { ok: true };
   }
-  if (url === '/batch') { ui('add', { links: (b.links || []).filter((u) => typeof u === 'string' && kindOf(u)).slice(0, 5000), headers: { Referer: b.referer, 'User-Agent': b.userAgent } }); return { ok: true }; }
-  throw Object.assign(new Error(), { code: 'path' });
+  let auto = '';
+  if (b.file) {
+    const p = await Promise.race([m.probe(b.url, withTicket({ url: b.url, headers }).headers, 'http'), new Promise((r) => setTimeout(() => r({ error: 'timeout' }), 9000).unref())]);
+    const why = p.error || (/html/i.test(p.type || '') && !/html/i.test(b.mime || '') ? 'webpage' : b.size > 0 && p.size >= 0 && p.size < b.size / 10 ? 'changed' : '');
+    if (why) return { ok: true, refused: why };
+    if (/^(download|indir|unknown)(\.\w+)?$/i.test(b.name || '')) auto = p.name || ''; // tarayıcı adı çözememiş
+  }
+  const name = String(auto || b.name || (kind === 'http' && titled(b.url, t.title)) || '');
+  const ask = () => ui('add', { links: [b.url], kind: page || b.file ? kind : undefined, headers, name });
+  if (s.confirmAdd || kind === 'media') ask();
+  else { try { m.add(withTicket({ url: b.url, kind, headers, name, keepName: !!name })); } catch (e) { if (e.code !== 'duplicate') throw e; ask(); } }
+  return { ok: true };
 }
 
 function handleArgv(argv) {
@@ -230,9 +293,14 @@ function handleArgv(argv) {
 const item = (id) => { const it = m.items.get(id); if (!it) throw Object.assign(new Error(), { code: 'notfound' }); return it; };
 const each = (ids, f) => { for (const id of [].concat(ids)) f(id); };
 const api = {
+  meta: () => meta(),
   snapshot: () => { uiReady = true; const q = pendingUi; pendingUi = []; setTimeout(() => q.forEach(([a, b]) => send(a, b)), 50); dirty.clear(); return { items: [...m.items.values()].map(view), meta: meta(), history: m.history }; },
-  add: (o) => m.add(o), addMany: (l, c) => m.addMany(l, c), probe: (u, h) => m.probe(u, h), inspect: (o) => m.inspectMedia(o),
-  parse: (t) => { const lines = String(t).split(/\r?\n/).map((x) => x.trim()).filter(Boolean); const pat = lines.filter((x) => /^(https?|ftps?):\/\/\S*(\[\w+-\w+(:\d+)?\]|\{[^{}]*,[^{}]*\})\S*$/.test(x)); return m.extract([...pat.flatMap((p) => m.expand(p)), ...lines.filter((x) => !pat.includes(x))].join('\n')); },
+  add: (o) => m.add(withTicket(o)), addMany: (l, c) => m.addMany(l.map((x) => withTicket({ ...c, ...x })), c), probe: (u, h, k) => m.probe(u, withTicket({ url: u, headers: h }).headers, k), inspect: (o) => inspectVideo(o),
+  parse: (t) => {
+    const all = String(t).split(/\r?\n/).map((x) => x.trim()).filter(Boolean), own = [...new Set(all)].filter((x) => tickets.has(x)); // tarayıcıdan gelen adres olduğu gibi kullanılır
+    const lines = all.filter((x) => !tickets.has(x)).map(withScheme); const pat = lines.filter((x) => /^(https?|ftps?):\/\/\S+$/i.test(x) && patternIn(x)), patSet = new Set(pat);
+    return [...own.map((url) => ({ url, kind: kindIn(url) })), ...m.extract([...pat.flatMap((p) => m.expand(p)), ...lines.filter((x) => !patSet.has(x))].join('\n')).filter((x) => !own.includes(x.url))];
+  },
   clipboard: async () => (await readClip()).map((url) => ({ url, kind: kindOf(url) })),
   addTorrentFile: async (p) => { if (extOf(p) !== 'torrent') throw Object.assign(new Error(), { code: 'url' }); return m.addTorrentFile(p); },
   start: (ids) => each(ids, (i) => m.start(i)), resume: (ids) => each(ids, (i) => m.resume(i)), pause: (ids) => each(ids, (i) => m.pause(i)),
@@ -241,7 +309,7 @@ const api = {
   update: (ids, p) => each(ids, (i) => m.update(i, p)), rename: (id, n) => m.rename(id, n),
   setSettings: async (p) => {
     const port = m.settings.bridgePort; const s = m.setSettings(p);
-    if ('startWithSystem' in p && app.isPackaged) app.setLoginItemSettings({ openAtLogin: s.startWithSystem, args: ['--hidden'] });
+    if ('startWithSystem' in p && app.isPackaged) app.setLoginItemSettings({ openAtLogin: s.startWithSystem, path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: ['--hidden'] });
     if ('miniWindow' in p) toggleMini(s.miniWindow);
     if (s.bridgePort !== port) { bridge.close(); await bridge.listen(s.bridgePort); writeExtension(); }
     if ('phoneOn' in p || 'phonePort' in p) await startPhone();
@@ -252,21 +320,21 @@ const api = {
   setWhenDone: (v) => { whenDone = ['none', 'quit', 'sleep', 'shutdown'].includes(v) ? v : 'none'; if (whenDone === 'none') cancelCountdown(); metaDirty = true; },
   cancelCountdown: () => { cancelCountdown(); whenDone = 'none'; metaDirty = true; },
   grab: (o) => m.grab(o), stopGrab: () => m.stopGrab(),
-  zipList: (u, h) => m.zipList(u, h), saveProject: (o) => { const id = m.saveProject(o); m.runProject(id).catch(() => {}); return id; }, removeProject: (id) => m.removeProject(id), runProject: (id) => m.runProject(id),
+  zipList: (u, h) => m.zipList(u, withTicket({ url: u, headers: h }).headers), saveProject: (o) => { const id = m.saveProject(o); m.runProject(id).catch(() => {}); return id; }, removeProject: (id) => m.removeProject(id), runProject: (id) => m.runProject(id),
   drag: (ids) => { const files = ids.map((i) => m.items.get(i)).filter((i) => i && i.path && fs.existsSync(i.path)).map((i) => i.path); if (files.length && win) win.webContents.startDrag({ file: files[0], files, icon: nativeImage.createFromPath(path.join(__dirname, 'icon.png')).resize({ width: 48 }) }); },
   phoneInfo: async () => { if (!phone.server) return []; return Promise.all(lanAddresses().map(async (ip) => ({ ip: `${ip}:${phone.port}`, url: phone.url(ip), qr: await QR.toDataURL(phone.url(ip), { margin: 2, width: 420, errorCorrectionLevel: 'M' }) }))); },
   phoneReset: () => { secret.phone = phone.token = crypto.randomBytes(24).toString('hex'); writeJsonAtomic(secretFile(), secret); },
-  setUpdateKey: (k) => { const t = String(k || '').trim(); if (t && !/^[\w-]{20,255}$/.test(t)) throw Object.assign(new Error(), { code: 'updateAuth' }); if (t && !m.crypt) throw Object.assign(new Error(), { code: 'nocrypt' }); secret.update = t ? m.seal(t) : ''; writeJsonAtomic(secretFile(), secret); updater.reset(); metaDirty = true; if (t) updater.check(); },
+  setUpdateKey: (k) => { const t = String(k || '').trim(); if (t && !/^[\w.~+/=-]{20,2000}$/.test(t)) throw Object.assign(new Error(), { code: 'updateAuth' }); if (t && !m.crypt) throw Object.assign(new Error(), { code: 'nocrypt' }); secret.update = t ? m.seal(t) : ''; writeJsonAtomic(secretFile(), secret); updater.reset(); metaDirty = true; if (t) updater.check(); },
   checkUpdate: () => updater.check(),
   installUpdate: async () => { if (updater.state.status !== 'ready') return; quitting = true; bridge.close(); phone.close(); await m.close(); updater.install(); },
   updateTools: async () => { await m.tools.ensure(); await m.tools.updateYtdlp(); metaDirty = true; },
-  open: async (id) => { const p = item(id).path; if (!p || !fs.existsSync(p)) throw Object.assign(new Error(), { code: 'missing' }); const e = await shell.openPath(p); if (e) throw new Error(e); },
+  open: async (id) => { const p = item(id).path; if (!p || !fs.existsSync(p)) throw Object.assign(new Error(), { code: 'missing' }); const e = await shell.openPath(p); if (e) throw Object.assign(new Error(e), { code: 'noapp' }); },
   reveal: (id) => { const it = item(id); if (it.path && fs.existsSync(it.path)) shell.showItemInFolder(it.path); else if (fs.existsSync(it.dir)) shell.openPath(it.dir); else throw Object.assign(new Error(), { code: 'missing' }); },
   openBase: () => { fs.mkdirSync(m.settings.baseDir, { recursive: true }); return shell.openPath(m.settings.baseDir); },
   copy: (t) => { ownClip = String(t); return clipboard.writeText(ownClip); },
   pickDir: async (d) => { const r = await dialog.showOpenDialog(win, { defaultPath: d || m.settings.baseDir, properties: ['openDirectory', 'createDirectory'] }); return r.canceled ? null : r.filePaths[0]; },
   exportList: async () => { const r = await dialog.showSaveDialog(win, { defaultPath: 'lu-liste.txt' }); if (r.canceled) return false; await fs.promises.writeFile(r.filePath, m.exportList()); return true; },
-  importList: async () => { const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'TXT, EF2, HTML', extensions: ['txt', 'ef2', 'html', 'htm', 'csv', 'md'] }] }); if (r.canceled) return null; const st = await fs.promises.stat(r.filePaths[0]); if (st.size > 2e7) throw Object.assign(new Error(), { code: 'disk' }); const s = await fs.promises.readFile(r.filePaths[0], 'utf8'); return m.extract(s, s); },
+  importList: async () => { const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'TXT, EF2, HTML', extensions: ['txt', 'ef2', 'html', 'htm', 'csv', 'md'] }] }); if (r.canceled) return null; const st = await fs.promises.stat(r.filePaths[0]); if (st.size > 2e7) throw Object.assign(new Error(), { code: 'big' }); const s = await fs.promises.readFile(r.filePaths[0], 'utf8'); return m.extract(s, s); },
   extension: () => { const p = writeExtension(); shell.openPath(p); return p; },
   drop: (t) => ui('add', { links: extractLinks(t, t) }), show: () => showWindow(),
   hideMini: () => { m.setSettings({ miniWindow: false }); toggleMini(false); },
@@ -276,7 +344,8 @@ ipcMain.handle('lu', async (e, method, args) => {
   const wc = e.sender;
   if (![win, mini].some((w) => w && !w.isDestroyed() && w.webContents === wc) || !Object.hasOwn(api, method)) return { error: { code: 'denied' } };
   try { return { value: await api[method](...(args || [])) }; }
-  catch (x) { return { error: { code: x.code || 'unknown', message: x.message } }; }
+  catch (x) { const n = /^E[A-Z]+$/.test(x.code) ? normalize(x) : x; return { error: { code: n.code || 'unknown', message: n.message, status: n.status } }; }
+  finally { if (!['meta', 'snapshot', 'parse', 'probe'].includes(method)) soon(); }
 });
 
 app.on('second-instance', (_e, argv) => { showWindow(); handleArgv(argv); });

@@ -3,9 +3,9 @@ const fs = require('fs');
 const path = require('path');
 const FSChunkStore = require('fs-chunk-store');
 const parseTorrent = require('parse-torrent');
-const { request, httpError } = require('./http');
+const { request, readBody, httpError } = require('./http');
 const { normalize } = require('./http-task');
-const { LuError, sanitizeName, splitExt, sleep } = require('./util');
+const { LuError, sanitizeName, Unique, markWeb, sleep } = require('./util');
 
 const MAX_FILE = 20e6; // .torrent dosyası bundan büyük olamaz
 let client = null;
@@ -27,17 +27,12 @@ function readTorrent(b) { try { const t = parseTorrent(b); return t.infoHash && 
  * kabul etmediği işaretler temizlenir, temizlenince aynı olan adlar ayrılır, hepsi tek bir klasörde toplanır.
  */
 function layout(files, name) {
-  const root = sanitizeName(name), seen = new Set();
+  const root = sanitizeName(name), names = new Unique();
   const all = files.map((f) => f.path.split(/[\\/]+/).filter((p) => p && !/^\.+$/.test(p)).map(sanitizeName));
   if (all.length === 1 && all[0].length < 2) return { root, rel: [''] };
-  const rel = all.map((p) => {
-    if (p.length > 1 && p[0] === root) p = p.slice(1);
-    const last = p.pop() || 'indirme', [base, ext] = splitExt(last);
-    for (let n = 1; ; n++) {
-      const out = path.join(...p, n === 1 ? last : `${base} (${n})${ext}`), key = out.toUpperCase();
-      if (!seen.has(key)) { seen.add(key); return out; }
-    }
-  });
+  const split = all.map((p) => { const q = p.length > 1 && p[0] === root ? p.slice(1) : p; return [path.join(...q.slice(0, 100).slice(0, -1)), q.at(-1) || 'indirme']; });
+  for (const [dir] of split) names.keep(dir);
+  const rel = split.map(([dir, name]) => names.take(dir, name));
   return { root, rel };
 }
 
@@ -55,9 +50,7 @@ class TorrentTask {
     else {
       const { res } = await request(it.url, this.ctx.httpOptions(it));
       if (res.statusCode >= 400) { res.destroy(); throw httpError(res); }
-      const parts = []; let n = 0;
-      for await (const c of res) { n += c.length; if (n > MAX_FILE) { res.destroy(); throw new LuError('torrent', null, { fatal: true }); } parts.push(c); }
-      b = Buffer.concat(parts);
+      b = await readBody(res, { max: MAX_FILE, idle: 30000 }).catch((e) => { throw e.code === 'big' ? new LuError('torrent', null, { fatal: true }) : e; });
     }
     const t = readTorrent(b);
     if (!t) throw new LuError('torrent', null, { fatal: true });
@@ -102,7 +95,8 @@ class TorrentTask {
       await this.close(t);
       for (let i = 0; i < files.length; i++) {
         if (/p/.test(String((info[i] || {}).attr || ''))) await fs.promises.rm(paths[i], { force: true }).catch(() => {}); // parçaları hizalayan dolgu dosyası
-        else if (!files[i]) { await fs.promises.mkdir(path.dirname(paths[i]), { recursive: true }); await fs.promises.writeFile(paths[i], '', { flag: 'a' }); } // boş dosyayı kütüphane oluşturmaz
+        else if (files[i]) await markWeb(paths[i]);
+        else { await fs.promises.mkdir(path.dirname(paths[i]), { recursive: true }); await fs.promises.writeFile(paths[i], '', { flag: 'a' }); } // boş dosyayı kütüphane oluşturmaz
       }
     } finally {
       clearInterval(timer); it.phase = null; it.peers = 0;

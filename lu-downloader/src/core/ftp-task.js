@@ -6,6 +6,8 @@ const ftp = require('basic-ftp');
 const { LuError, sleep, sanitizeName } = require('./util');
 const { normalize } = require('./http-task');
 
+const plain = (s) => { try { return decodeURIComponent(s); } catch { return s; } }; // "100%.zip" gibi kaçışsız yazılmış adlar
+
 /** FTP / FTPS: tek bağlantı, kaldığı yerden devam eder. */
 class FtpTask {
   constructor(item, ctx) { this.item = item; this.ctx = ctx; this.abort = new AbortController(); this.client = null; this.safe = null; this.tls = false; }
@@ -40,18 +42,18 @@ class FtpTask {
   async once() {
     const it = this.item;
     const u = new URL(it.url);
-    const saved = this.ctx.httpOptions(it).authFor(u.host);
+    const saved = this.ctx.httpOptions(it).authFor(u.host), remote = plain(u.pathname), user = plain(u.username), pass = plain(u.password);
+    if (/[\r\n\0]/.test(remote + user + pass)) throw new LuError('url', null, { fatal: true }); // adrese gizlenmiş ikinci bir komut
     const c = (this.client = new ftp.Client(30000));
     const ftps = u.protocol === 'ftps:';
     await c.access({
       host: u.hostname, port: Number(u.port) || (ftps ? 990 : 21),
-      user: decodeURIComponent(u.username) || (saved && saved.user) || 'anonymous',
-      password: decodeURIComponent(u.password) || (saved && saved.pass) || 'guest',
+      user: user || (saved && saved.user) || 'anonymous',
+      password: pass || (saved && saved.pass) || 'guest',
       secure: ftps && u.port !== '21' ? 'implicit' : ftps || this.tls,
       // ftp:// adresinde şifreleme zaten vaat edilmez; sunucunun kendi imzaladığı sertifika da düz metinden iyidir.
       ...(ftps ? {} : { secureOptions: { rejectUnauthorized: false } }),
     });
-    const remote = decodeURIComponent(u.pathname);
     const size = await c.size(remote).catch(() => -1);
     const fresh = !it.partPath || !it.downloaded || it.size !== size;
     if (fresh) {

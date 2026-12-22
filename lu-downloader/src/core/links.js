@@ -1,15 +1,23 @@
 'use strict';
+const { trimEnd } = require('./util');
+const MAX_URL = 65536;
 
 const URL_RE = /\b(?:https?|ftps?):\/\/[^\s<>"'`\u0000-\u001f]+|magnet:\?[^\s<>"'`]+/gi;
 
-const MEDIA_HOSTS = /(^|\.)(youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com|twitch\.tv|tiktok\.com|instagram\.com|facebook\.com|fb\.watch|twitter\.com|x\.com|reddit\.com|soundcloud\.com|bilibili\.com|streamable\.com|izlesene\.com|rumble\.com|odysee\.com|bandcamp\.com|mixcloud\.com|ok\.ru|vk\.com)$/i;
+const MEDIA_HOSTS = /(^|\.)(youtube(-nocookie)?\.com|youtu\.be|vimeo\.com|dailymotion\.com|twitch\.tv|tiktok\.com|instagram\.com|facebook\.com|fb\.watch|twitter\.com|x\.com|reddit\.com|soundcloud\.com|bilibili\.com|streamable\.com|izlesene\.com|rumble\.com|odysee\.com|bandcamp\.com|mixcloud\.com|ok\.ru|vk\.com)$/i;
 
 function cleanUrl(raw) {
-  let s = raw.replace(/&amp;/g, '&').replace(/[.,;:!?…]+$/, '');
+  if (raw.length > MAX_URL) return null;
+  let s = trimEnd(raw.replace(/&amp;/g, '&'), '.,;:!?…');
   // Metin içinde "(https://...)" gibi sarılmış adreslerin sondaki parantezini at.
   for (const [o, c] of ['()', '[]', '{}']) {
-    while (s.endsWith(c) && s.split(c).length > s.split(o).length) s = s.slice(0, -1).replace(/[.,;:!?]+$/, '');
+    for (let extra = s.split(c).length - s.split(o).length; extra > 0 && s.endsWith(c); extra--) s = trimEnd(s.slice(0, -1), '.,;:!?');
   }
+  return exactUrl(s);
+}
+/** Tek başına verilen adres: sonundaki işaretlere dokunulmaz, yalnızca geçerliliği denetlenir. */
+function exactUrl(s) {
+  if (s.length > MAX_URL) return null;
   if (/^magnet:/i.test(s)) return /xt=urn:bt(ih|mh):/i.test(s) ? s : null;
   try { return new URL(s).href; } catch { return null; }
 }
@@ -26,12 +34,17 @@ function extractLinks(text = '', html = '') {
   return [...out.values()];
 }
 
-/** dosya[01-20].zip, [a-e], {bir,iki} kalıplarını açar. */
+const STEP = /\[(\d+)-(\d+)(?::(\d+))?\]|\[([a-z])-([a-z])\]|\[([A-Z])-([A-Z])\]|\{([^{}]*)\}/g;
+/** Metindeki ilk kalıp: dosya[01-20].zip, [a-e], {bir,iki} */
+function patternIn(s) {
+  if (s.length <= 4096) for (const m of s.matchAll(STEP)) if (m[8] === undefined || m[8].includes(',')) return m;
+  return null;
+}
+/** Kalıpları açar. */
 function expandPattern(pattern, limit = 5000) {
   let list = [pattern];
-  const step = /\[(\d+)-(\d+)(?::(\d+))?\]|\[([a-z])-([a-z])\]|\[([A-Z])-([A-Z])\]|\{([^{}]*,[^{}]*)\}/;
   for (;;) {
-    const m = step.exec(list[0]);
+    const m = patternIn(list[0]);
     if (!m) break;
     let vals = [];
     if (m[1] !== undefined) {
@@ -59,4 +72,10 @@ function kindOf(url) {
   return 'http';
 }
 
-module.exports = { extractLinks, expandPattern, kindOf, cleanUrl, MEDIA_HOSTS };
+/** Elle yazılan "site.com/dosya.zip" satırına adres türünü ekler. Yerel adresler ve özel bağlantı noktaları http sayılır. */
+function withScheme(line) {
+  const m = /^((?:\d{1,3}\.){3}\d{1,3}|localhost|(?:[\p{L}\p{N}-]+\.)+\p{L}{2,})(:\d+)?\/\S+$/iu.exec(line);
+  return !m ? line : (m[2] || /^(localhost|[\d.]+)$/i.test(m[1]) ? 'http://' : 'https://') + line;
+}
+
+module.exports = { exactUrl, withScheme, extractLinks, patternIn, expandPattern, kindOf, cleanUrl, MEDIA_HOSTS };

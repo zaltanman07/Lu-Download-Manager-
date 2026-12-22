@@ -41,6 +41,7 @@ class Phone {
     this.close();
     return new Promise((resolve) => {
       const s = (this.server = http.createServer((q, r) => { this.handle(q, r).catch(() => r.destroy()); }));
+      s.maxConnections = 60; s.requestTimeout = 15000; s.headersTimeout = 10000; // ağdaki biri bağlantı açıp bekleterek yormasın
       s.on('error', (e) => { this.error = e.code; this.server = null; resolve(false); });
       s.listen(port, host, () => { this.error = null; this.port = s.address().port; resolve(true); });
     });
@@ -61,7 +62,7 @@ class Phone {
     for await (const c of req) { body += c; if (body.length > 5e5) return send(413, { error: 'size' }); }
     if (req.url === '/durum') return send(200, { items: this.status() });
     if (req.url !== '/gonder') return send(404, { error: 'path' });
-    let b; try { b = JSON.parse(body); } catch { return send(400, { error: 'json' }); }
+    let b; try { b = Object(JSON.parse(body)); } catch { return send(400, { error: 'json' }); }
     send(200, this.onLinks(String(b.text || ''), String(b.quality || 'best')));
   }
 }

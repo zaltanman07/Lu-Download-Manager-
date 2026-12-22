@@ -1,21 +1,24 @@
 'use strict';
 // Görsel denetim: her ekranı üç pencere boyutunda ve iki dilde açar; taşma, kesik yazı,
 // üst üste binen düğme, pencere dışına çıkan öğe ve düşük kontrast arar.
-// Çalıştır: xvfb-run -a node test/gorsel.js tr|en [ekran görüntüsü klasörü]
+// Çalıştır: xvfb-run -a node test/gorsel.js tr|en [ekran görüntüsü klasörü]   (OLCEK=1.5: Windows'taki %150 ekran ölçeği)
 const { _electron } = require('playwright'); const fs = require('fs'); const os = require('os'); const path = require('path');
-const lang = process.argv[2] || 'tr', out = process.argv[3];
+const lang = process.argv[2] || 'tr', out = process.argv[3], scale = Number(process.env.OLCEK) || 1, port = 17948 + (lang === 'tr' ? 0 : 1) + Math.round(scale * 40);
 
 function audit() {
   const bad = [], vis = (e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && e.getClientRects().length;
   const lum = ([r, g, b]) => { const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
   const rgb = (s) => { const m = s.match(/[\d.]+/g).map(Number); return m.length < 4 ? [...m, 1] : m; };
   const bgOf = (e) => { for (let n = e; n; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c[3] > 0.95) return c; } return [13, 11, 11, 1]; };
-  const top = document.querySelector('.menu') || document.querySelector('#layer')?.lastElementChild || document.querySelector('#app');
+  const layer = document.querySelector('.menu') || document.querySelector('#layer')?.lastElementChild || document.querySelector('#app'), top = { querySelectorAll: (q) => [...layer.querySelectorAll(q), ...document.querySelectorAll('#toasts ' + q)] };
   const id = (e) => `${e.tagName.toLowerCase()}.${String(e.className?.baseVal ?? e.className)} "${(e.innerText || e.value || e.getAttribute('aria-label') || '').slice(0, 40).replace(/\n/g, ' ')}"`;
   for (const e of top.querySelectorAll('*')) {
     if (!vis(e) || e.closest('svg') || e.tagName === 'OPTION') continue;
     const s = getComputedStyle(e), r = e.getBoundingClientRect(), text = [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
     const scroller = (() => { for (let n = e.parentElement; n; n = n.parentElement) if (/auto|scroll/.test(getComputedStyle(n).overflowY)) return n; return null; })();
+    // Kaydırmalı ya da taşanı gizleyen kutu ezilip içeriği görünmez olmuş mu? (canlı içerik en az bir satır yüksekliğinde olmalı)
+    if (/auto|scroll|hidden/.test(s.overflowY) && !e.matches('input,textarea,select,i') && e.innerText?.trim() && e.scrollHeight > 12 && e.clientHeight < Math.min(14, e.scrollHeight)) bad.push(`ezilmiş (${e.clientHeight}/${e.scrollHeight}): ` + id(e));
+    if (e.matches('.det dd') && e.clientWidth < 60) bad.push(`okunmayacak kadar dar (${e.clientWidth}): ` + id(e));
     if (r.width && (r.right > innerWidth + 1 || r.left < -1) ) bad.push('pencere dışında: ' + id(e));
     if (r.height && !scroller && (r.bottom > innerHeight + 1 || r.top < -1)) bad.push('pencere dışında (dikey): ' + id(e));
     if (e.scrollWidth > e.clientWidth + 1 && e.clientWidth && !['INPUT', 'TEXTAREA', 'SELECT', 'CANVAS'].includes(e.tagName) && s.display !== 'inline' && s.textOverflow !== 'ellipsis' && !(e.matches('.sw input'))) bad.push('yatay taşma: ' + id(e));
@@ -32,6 +35,9 @@ function audit() {
       if (e.tagName === 'BUTTON' && !e.innerText.trim() && !e.getAttribute('aria-label')) bad.push('adsız düğme: ' + e.outerHTML.slice(0, 80));
     }
   }
+  const head = [...document.querySelectorAll('.cols>*')], line = document.querySelector('.list .row'); // sütun başlıkları altındaki değerlerle aynı hizada mı?
+  if (line && !document.querySelector('.back')) head.forEach((h, i) => { const c = line.children[i]; if (i && vis(h) && c && Math.abs(h.getBoundingClientRect().left - c.getBoundingClientRect().left) > 1) bad.push(`sütun kaymış (${h.innerText}): ${h.getBoundingClientRect().left} / ${c.getBoundingClientRect().left}`); });
+  const bar = [...document.querySelectorAll('.bar>*')].map((e) => e.getBoundingClientRect()); if (bar.some((r) => r.top >= bar[0].bottom)) bad.push('araç çubuğu alt satıra düştü');
   return [...new Set(bad)];
 }
 
@@ -46,28 +52,31 @@ if (out) fs.mkdirSync(out, { recursive: true });
   items.push(base(3002, { name: 'supercalifragilistic_'.repeat(9) + '.iso', status: 'error', downloaded: 1e6, error: { code: 'http', status: 403, message: 'HTTP 403' } }));
   items.push(base(3003, { name: '日本語ファイル名 🎬 видео.mp4', status: 'error', error: { code: 'login', message: 'x' } }), base(3004, { name: '<img src=x onerror=alert(1)>.pdf', status: 'paused', size: -1, downloaded: 0 }));
   const days = {}; for (let i = 0; i < 14; i++) { const d = new Date(now - i * 864e5); days[`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`] = i % 5 === 3 ? 0 : (i * 7 % 11 + 1) * G; }
-  fs.writeFileSync(path.join(data, 'state.json'), JSON.stringify({ settings: { language: lang, bridgePort: lang === 'tr' ? 17948 : 17949, clipboardWatch: false, phoneOn: true, phonePort: lang === 'tr' ? 17950 : 17951 }, items, stats: { days, total: 1.2e12, count: 3000, cats: { video: { n: 9, b: 8e11 }, archives: { n: 5, b: 3e11 }, other: { n: 1, b: 2e6 } } },
+  fs.writeFileSync(path.join(data, 'state.json'), JSON.stringify({ settings: { language: lang, bridgePort: port, clipboardWatch: false, phoneOn: true, phonePort: port + 2 }, items, stats: { days, total: 1.2e12, count: 3000, cats: { video: { n: 9, b: 8e11 }, archives: { n: 5, b: 3e11 }, other: { n: 1, b: 2e6 } } },
     queues: [{ id: 'main', name: 'Ana kuyruk', max: 0, active: true, schedule: { on: false, from: '02:00', to: '08:00', days: [1] } }, { id: 'g', name: 'Gece indirmeleri için çok uzun adlı kuyruk', max: 1, active: false, schedule: { on: true, from: '03:00', to: '03:01', days: [1] } }], projects: [{ id: 'p', url: 'https://ornek.com/cok/uzun/bir/sayfa/adresi/olsun/ki/tasma/denensin/arsiv/2026/index.html', depth: 1, filter: 'pdf', every: 24, last: now, seen: [], found: 12 }, { id: 'p2', url: 'https://ornek.com/x', depth: 0, filter: '', every: 1, last: now, seen: [], found: 0, error: 'dns' }], logins: [{ id: 'l', host: 'ornek.com', user: 'ali', pass: '' }] }));
-  const app = await _electron.launch({ executablePath: require('electron'), args: [path.join(__dirname, '..'), '--no-sandbox'], env: { ...process.env, LU_DATA: data, LU_DOWNLOADS: root } });
+  const app = await _electron.launch({ executablePath: require('electron'), args: [path.join(__dirname, '..'), '--no-sandbox', `--force-device-scale-factor=${scale}`], env: { ...process.env, LU_DATA: data, LU_DOWNLOADS: root } });
   const w = await app.firstWindow(); const errs = []; w.on('pageerror', (e) => errs.push('JS: ' + e.message)); w.on('console', (m) => m.type() === 'error' && errs.push('konsol: ' + m.text())); w.on('dialog', () => errs.push('XSS!'));
   await w.waitForSelector('.row'); let bad = 0, n = 0;
-  const S1 = { 'liste': async () => {}, 'secili': () => w.locator('.row').nth(3).click(), 'hatali': async () => { await w.click('[data-v=failed]'); await w.locator('.row').first().click(); }, 'bos-gorunum': () => w.click('[data-v=active]'),
+  await w.evaluate(() => { const t = Date.now(); for (const [id, o] of [['i3004', { status: 'queued', retryAt: t + 6e5, error: { code: 'network' } }], ['i3000', { phase: 'extracting' }]]) Object.assign(S.items.get(id), o); });
+  const S1 = { 'liste': async () => {}, 'uyari': async () => { await w.evaluate(() => { toast('Bu bağlantı zaten listende.', { action: 'Yine de indir', run() {} }); toast('Dosya yazılamadı, klasör iznini kontrol et. '.repeat(3), { bad: true }); }); }, 'uyari-pencere': async () => { await w.click('.bar [data-a=add]'); await w.evaluate(() => toast('Bu bağlantı zaten listende.', { action: 'Yine de indir', run() {} })); }, 'secili': () => w.locator('.row').nth(3).click(), 'hatali': async () => { await w.click('[data-v=failed]'); await w.locator('.row').first().click(); }, 'bos-gorunum': () => w.click('[data-v=active]'),
     'ekle': async () => { await w.click('.bar [data-a=add]'); await w.fill('[name=links]', 'http://127.0.0.1:9/a.zip'); await w.waitForSelector('.st.bad'); await w.click('summary'); }, 'toplu': async () => { await w.click('.bar [data-a=add]'); await w.fill('[name=links]', 'http://127.0.0.1:9/uzun-dosya-adi-ornegi-[01-40].jpg'); await w.waitForSelector('.tbl label:nth-child(40)'); },
     'tarayici-araci': () => w.click('[data-a=grab]'), 'istatistik': () => w.click('[data-a=stats]'), 'kuyruk': () => w.click('[data-a=newq]'), 'palet': () => w.keyboard.press('Control+k'), 'menu': () => w.locator('.row').nth(1).click({ button: 'right' }), 'ozellik': async () => { await w.click('[data-v=waiting]'); await w.locator('.row').first().dblclick(); }, 'sil': async () => { await w.click('[data-v=waiting]'); await w.locator('.row').last().click(); await w.keyboard.press('Delete'); }, 'digermenu': () => w.click('[data-a=more]'), 'bitince': () => w.click('.stat [data-a=done]') };
   for (const p of ['Genel', 'İndirme', 'Kategoriler', 'Tarayıcı', 'Telefon', 'Ağ']) S1['ayar-' + p] = async () => { await w.click('.rail [data-a=settings]'); await w.click(`[data-p="${p}"]`); if (p === 'Telefon') await w.waitForSelector('.qr > *'); };
-  for (const [W, H] of [[860, 540], [1180, 760], [1720, 1000]]) {
+  // Yüksek ölçekte sanal ekran küçülür; yalnızca sığan boyutlar denenir.
+  const area = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().workAreaSize);
+  for (const [W, H] of [[760, 480], [860, 540], [1180, 760], [1720, 1000]].filter(([a, b]) => a <= area.width && b <= area.height)) {
     await app.evaluate(({ BrowserWindow }, s) => BrowserWindow.getAllWindows()[0].setContentSize(...s), [W, H]); await w.waitForFunction((x) => Math.abs(innerWidth - x) < 3, W);
     for (const [name, open] of Object.entries(S1)) {
       await w.click('[data-v=all]'); await open(); await w.waitForTimeout(120); const r = await w.evaluate(audit); n++;
       if (r.length) { bad += r.length; console.log(`✗ ${lang} ${W}x${H} ${name}\n   ` + r.slice(0, 8).join('\n   ')); }
       if (out) await w.screenshot({ path: path.join(out, `${lang}-${W}-${name}.png`) });
       for (let k = 0; k < 4 && await w.evaluate(() => !!document.querySelector('.menu,#layer>*')); k++) await w.keyboard.press('Escape');
-      await w.keyboard.press('Escape');
+      await w.keyboard.press('Escape'); await w.evaluate(() => document.querySelector('#toasts').replaceChildren());
     }
   }
   // Akıcılık: 3000 satırda hızlı kaydırma
   await w.click('[data-v=all]'); const ms = await w.evaluate(async () => { const l = document.querySelector('.list'); let worst = 0; for (let i = 0; i < 60; i++) { const t = performance.now(); l.scrollTop = Math.random() * l.scrollHeight; drawRows(); worst = Math.max(worst, performance.now() - t); await new Promise(requestAnimationFrame); } return worst; });
   console.log(`3000 satırda en yavaş kare: ${ms.toFixed(1)} ms, çizilen satır: ${await w.locator('.row').count()}`); if (ms > 60) { bad++; console.log('✗ kaydırma yavaş'); }
   for (const e of errs) { if (/127\.0\.0\.1:9/.test(e)) continue; bad++; console.log('✗ ' + e); }
-  console.log(`${lang}: ${n} ekran denetlendi, ${bad} sorun`); await app.evaluate(({ app }) => app.quit()).catch(() => {}); process.exit(bad ? 1 : 0);
+  console.log(`${lang} %${scale * 100}: ${n} ekran denetlendi, ${bad} sorun`); await app.evaluate(({ app }) => app.quit()).catch(() => {}); process.exit(bad ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

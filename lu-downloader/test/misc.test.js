@@ -83,3 +83,11 @@ test('telefon sunucusu: anahtar, ağ ve ad denetimi', async () => {
   const [c, html] = await call('/', {}, 'GET'); assert.equal(c, 200); assert.ok(!html.includes('dogru')); assert.equal((await call('/', { host: 'kotu.com' }, 'GET'))[0], 403);
   assert.equal((await call('/gonder'))[0], 401); assert.equal((await call('/durum', { 'x-lu-token': 'x' }))[0], 401); assert.equal(got.length, 0); assert.equal((await call('/gonder', { 'x-lu-token': 'dogru' }))[0], 200); assert.deepEqual(got, [['https://a.com/b.zip', '720']]); p.close();
 });
+
+test('eklenti: site listesi uygulamayla aynı, her yazının İngilizcesi var', () => {
+  const dir = path.join(__dirname, '../extension'), read = (f) => fs.readFileSync(path.join(dir, f), 'utf8'), all = ['background.js', 'content.js', 'popup.js', 'popup.html'].map(read).join('\n');
+  assert.ok(all.includes(`const KNOWN = ${require('../src/core/links').MEDIA_HOSTS};`));
+  const ctx = require('vm').createContext({ navigator: { language: 'tr' }, chrome: { storage: { local: { get: () => Promise.resolve({}) } } } }); require('vm').runInContext(read('dil.js'), ctx);
+  const words = new Set(ctx.LuDil.words), used = new Set(); for (const m of all.matchAll(/\b(?:T|say)\('([^']+)'\)|data-t>([^<]+)<|\? '([^']{6,})' :|: '([A-ZÇĞİÖŞÜ][^']{5,})'/g)) used.add(m[1] || m[2] || m[3] || m[4]);
+  assert.deepEqual([...used].filter((x) => /[ıİğĞüÜşŞöÖçÇ ]/.test(x) && !words.has(x) && !/[{}=;]|^Content|^Mozilla/.test(x)), []);
+});
