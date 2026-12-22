@@ -20,6 +20,8 @@ function toast(text, { bad, action, run, ms = 5000, tag } = {}) {
 async function act(p) { try { return await p; } catch (e) { toast(errText(e), { bad: true }); return undefined; } }
 const call = (...a) => act(lu.call(...a));
 
+// Pencere açılınca arkası kararır. Windows'un çizdiği küçült, büyüt, kapat köşesini de ana süreç karartır.
+new MutationObserver(() => lu.call('dim', $('#layer').childElementCount > 0)).observe($('#layer'), { childList: true });
 /** Kip penceresi. body: HTML, foot: düğmeler. close() ile kapanır. */
 function modal({ title, body, foot = '', wide, cls = '', onClose, focus }) {
   const back = document.activeElement, el = document.createElement('div'); el.className = 'back';

@@ -25,7 +25,8 @@ async function server(cfg = {}) {
       if (r.destroyed) return;
       if (p >= drop) return r.destroy();
       if (p > b) return r.end();
-      const e = Math.min(p + size, b + 1); const c = st.data.subarray(p, e); p = e;
+      if (st.left <= 0) return setTimeout(pump, 5); // left: sunucunun daha gönderebileceği bayt
+      const e = Math.min(p + size, b + 1); const c = st.data.subarray(p, e); p = e; if (st.left) st.left -= c.length;
       if (st.delay) { r.write(c); setTimeout(pump, st.delay); } else if (r.write(c)) setImmediate(pump); else r.once('drain', pump);
     };
     pump();
@@ -66,4 +67,12 @@ function baskaDisk(dir) {
   for (const p of ['/dev/shm', 'D:\\', 'C:\\Windows\\Temp', 'C:\\']) try { if (fs.statSync(p).dev !== dev) return fs.mkdtempSync(path.join(p, 'lu-disk-')); } catch {}
   return null;
 }
-module.exports = { baskaDisk, DATA, sha, server, manager, until, settle, zipOf };
+/** Eklenti ilk kez yüklenince tarayıcı dinleyicilerini hemen bağlamaz: sayfadaki yayını görene dek sayfa yenilenir. */
+async function eklentiHazir(page, sw, url) {
+  for (let i = 0; i < 40; i++) {
+    await page.goto(url); await new Promise((r) => setTimeout(r, 250 + i * 25));
+    if (await sw.evaluate(async () => JSON.stringify(await chrome.storage.session.get()).includes('.m3u8'))) return;
+  }
+  throw new Error('eklenti sayfadaki yayını görmedi: ' + JSON.stringify(await sw.evaluate(async () => [chrome.webRequest.onHeadersReceived.hasListeners(), await chrome.storage.session.get()])));
+}
+module.exports = { eklentiHazir, baskaDisk, DATA, sha, server, manager, until, settle, zipOf };

@@ -75,4 +75,13 @@ t('V22 bağlantısı ölen düz video dosyası yeni bağlantıyla sürüyor', as
   const m = mgr(c, { retries: 1 }), id = m.add({ url: s.url + '/film.mp4?olu', kind: 'media', media: {} }), it = m.items.get(id); await until(() => it.downloaded > 12e5, 60000); ara = -1; await until(() => it.status === 'error', 60000); assert.equal(it.error.status, 403, JSON.stringify(it.error));
   veri = baska; await m.renew(id, { url: s.url + '/film.mp4?1' }); await until(() => it.status === 'error', 40000); assert.equal(it.error.code, 'differs', JSON.stringify(it.error)); veri = film; ist.length = 0; await m.renew(id, { url: s.url + '/film.mp4?2' }); await bitti(m, id); ok(it); assert.ok(fs.readFileSync(it.path).equals(film), 'dosya bozuk'); assert.ok(Math.max(...ist) > 9e5, 'baştan inmiş: ' + ist);
 }, 120000);
+t('V24 eskimiş yt-dlp kendiliğinden yenileniyor, video yine bulunuyor ve iniyor', async (c) => {
+  // Eski sürümün yerine yt-dlp komutlarını tanımayan bir program (FFmpeg) konur; yenisi yerel sunucudan iner.
+  const s = await yayin(c), m = mgr(c), T = m.tools, yeni = fs.readFileSync(T.ytdlp), ozet = require('crypto').createHash('sha256').update(yeni).digest('hex'), ist = []; let kapali = false;
+  s.route = (q, r) => { if (!q.url.startsWith('/arac/')) return false; ist.push(q.url.slice(6)); if (kapali) r.writeHead(503); r.end(kapali ? '' : /SHA2/.test(q.url) ? ['yt-dlp.exe', 'yt-dlp_arm64.exe', 'yt-dlp_linux', 'yt-dlp_linux_aarch64', 'yt-dlp_macos'].map((n) => `${ozet}  ${n}\n`).join('') : yeni); return true; };
+  const eskit = () => { for (const f of fs.readdirSync(T.dir)) if (/^yt-dlp/.test(f)) fs.rmSync(path.join(T.dir, f)); T.ytdlp = path.join(T.dir, 'yt-dlp' + T.exe); fs.copyFileSync(T.ffmpeg, T.ytdlp); fs.chmodSync(T.ytdlp, 0o755); const d = new Date(Date.now() - 9 * 864e5); fs.utimesSync(T.ytdlp, d, d); T.tried = 0; T.base = s.url + '/arac/'; ist.length = 0; };
+  eskit(); const o = await m.inspectMedia({ url: s.url + '/ana.m3u8', headers: {} }); assert.deepEqual(o.heights.map((h) => h.height), [720, 360]); assert.equal(ist.length, 2); await m.inspectMedia({ url: s.url + '/ana.m3u8', headers: {} }); assert.equal(ist.length, 2, 'yeni denetlenmişken sormamalı');
+  eskit(); const it = await bitti(m, m.add({ url: s.url + '/ana.m3u8', media: { quality: '360' } })); ok(it); assert.equal(bak(it.path).h, 360); assert.equal(ist.length, 2);
+  eskit(); kapali = true; await assert.rejects(m.inspectMedia({ url: s.url + '/ana.m3u8', headers: {} }), { code: 'media' }); assert.equal(ist.length, 1, 'güncelleme sunucusu kapalıyken asıl hata söylenmeli');
+}, 90000);
 hazirla({ uzun: true }).then(() => go(4));

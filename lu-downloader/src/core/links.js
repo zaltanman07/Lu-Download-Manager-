@@ -1,5 +1,5 @@
 'use strict';
-const { trimEnd } = require('./util');
+const { trimEnd, sanitizeName } = require('./util');
 const MAX_URL = 65536;
 
 const URL_RE = /\b(?:https?|ftps?):\/\/[^\s<>"'`\u0000-\u001f]+|magnet:\?[^\s<>"'`]+/gi;
@@ -62,6 +62,12 @@ function expandPattern(pattern, limit = 5000) {
   return list;
 }
 
+/** Magnet bağlantısının içinde yazan ad; yoksa boş. */
+function magnetName(url) {
+  const m = /^magnet:/i.test(url) && /[?&]dn=([^&]+)/i.exec(url);
+  try { return m ? sanitizeName(decodeURIComponent(m[1].replace(/\+/g, ' '))) : ''; } catch { return ''; }
+}
+
 function kindOf(url) {
   if (/^magnet:/i.test(url)) return 'torrent';
   let u; try { u = new URL(url); } catch { return null; }
@@ -78,4 +84,4 @@ function withScheme(line) {
   return !m ? line : (m[2] || /^(localhost|[\d.]+)$/i.test(m[1]) ? 'http://' : 'https://') + line;
 }
 
-module.exports = { exactUrl, withScheme, extractLinks, patternIn, expandPattern, kindOf, cleanUrl, MEDIA_HOSTS };
+module.exports = { exactUrl, withScheme, extractLinks, patternIn, expandPattern, kindOf, magnetName, cleanUrl, MEDIA_HOSTS };

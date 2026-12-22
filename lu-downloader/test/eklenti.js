@@ -2,7 +2,7 @@
 // Tarayıcı eklentisi tek başına: gerçek Chromium + uygulamanın yerine geçen, gelen istekleri yazan küçük bir sunucu.
 // Çalıştır: xvfb-run -a node test/eklenti.js yakala|video|menu
 const { chromium } = require('playwright'); const assert = require('assert'); const fs = require('fs'); const os = require('os'); const path = require('path'); const http = require('http'); const https = require('https');
-const { DATA } = require('./helpers'); const { execFileSync } = require('child_process');
+const { DATA, eklentiHazir } = require('./helpers'); const { execFileSync } = require('child_process');
 const part = process.argv[2], root = fs.mkdtempSync(path.join(os.tmpdir(), 'lu-ekl-')), ext = path.join(root, 'eklenti'), prof = path.join(root, 'profil'), dl = path.join(root, 'inen');
 const eq = assert.deepEqual, sleep = (ms) => new Promise((r) => setTimeout(r, ms)); let good = 0, bad = 0;
 const wait = async (f, ms = 8000) => { const t0 = Date.now(); for (;;) { const v = await f(); if (v) return v; if (Date.now() - t0 > ms) throw new Error('zaman aşımı: ' + f); await sleep(50); } };
@@ -35,7 +35,7 @@ const wait = async (f, ms = 8000) => { const t0 = Date.now(); for (;;) { const v
   }
   fs.mkdirSync(path.join(prof, 'Default'), { recursive: true }); fs.mkdirSync(dl); fs.writeFileSync(path.join(prof, 'Default/Preferences'), JSON.stringify({ download: { default_directory: dl, prompt_for_download: false } }));
   const b = await chromium.launchPersistentContext(prof, { channel: 'chromium', headless: true, env: { ...process.env, LC_ALL: 'C.UTF-8' }, viewport: { width: 1000, height: 700 }, args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--no-proxy-server', ...args] });
-  const worker = async () => b.serviceWorkers()[0] || b.waitForEvent('serviceworker'); let sw = await worker(); await sleep(600); const id = new URL(sw.url()).host;
+  const worker = async () => b.serviceWorkers()[0] || b.waitForEvent('serviceworker'); let sw = await worker(); pages['/hazir'] = '<script>fetch("/hazir.m3u8")</script>'; { const p = await b.newPage(); await eklentiHazir(p, sw, S + '/hazir'); await p.close(); } const id = new URL(sw.url()).host;
   { const p = await b.newPage(); await p.goto('chrome://extensions'); await p.evaluate(() => chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true })); await p.close(); } // kullanıcıda da açıktır; kapalıyken eklenti kendini yenileyemez
   const page = async (u) => { const p = await b.newPage(); await (await b.newCDPSession(p)).send('Browser.setDownloadBehavior', { behavior: 'default' }); p.setDefaultTimeout(8000); if (u) { await p.goto(u); await sleep(350); } return p; };
   const downs = () => sw.evaluate(() => chrome.downloads.search({})), count = (u) => lu.got.filter(([x]) => x === u).length;

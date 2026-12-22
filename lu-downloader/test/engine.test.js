@@ -76,6 +76,9 @@ t('zip kendiliğinden açılır, klasör dışına yazan arşiv reddedilir', {},
   const make = (n) => { s.data = zipOf(n, 'ok'); };
   make('a/b.txt'); let it = await settle(m, m.add({ url: s.url + '/paket.zip' })); assert.equal(fs.readFileSync(path.join(it.extracted, 'a/b.txt'), 'utf8'), 'ok');
   make('../../kotu.txt'); it = await settle(m, m.add({ url: s.url + '/kotu.zip' })); assert.equal(it.status, 'completed'); assert.equal(it.extracted, false);
+  // Bittiği an "Arşiv açılıyor" denir, arada "Tamamlandı" görünmez; klasör açılamazsa dosya yine tamamlanmış sayılır.
+  make('c.txt'); const evre = m.items.get(m.add({ url: s.url + '/evre.zip' })); while (evre.status !== 'completed') await new Promise(setImmediate); assert.equal(evre.phase, 'extracting'); await settle(m, evre.id); assert.ok(evre.extracted);
+  const { claim } = m.names; m.names.claim = function (d, n, ...x) { if (n === 'ad') throw new Error('klasör yok'); return claim.call(this, d, n, ...x); }; try { it = await settle(m, m.add({ url: s.url + '/ad.zip' })); } finally { m.names.claim = claim; } await until(() => !m.tasks.size); assert.deepEqual([it.status, it.extracted, it.unpackTo, it.phase], ['completed', false, undefined, null]);
   assert.ok(!fs.readdirSync(m.root, { recursive: true }).some((f) => f.endsWith('kotu.txt')));
 });
 t('zip adları: eski Windows kod sayfası, işaretsiz UTF-8, aynı ada düşen dosyalar', {}, { extractZip: true }, async (s, m) => {
@@ -152,7 +155,7 @@ for (const [connections, wait, mb] of [[6, 30, 60], [16, 400, 12]]) test(`yavaş
   fs.promises.open = async (...a) => { const h = await open(...a), w = h.write; if (/\.lupart$/.test(a[0])) h.write = async (...x) => { writes++; await new Promise((r) => setTimeout(r, 5 + Math.random() * wait)); return w.apply(h, x); }; return h; };
   try {
     const id = m.add({ url: s.url + '/a.zip' }), it = m.items.get(id);
-    for (let i = 1; i < 4; i++) { await until(() => it.downloaded > i * 2e6); m.pause(id); await until(() => !m.tasks.size); assert.equal(it.downloaded, got); assert.ok(got < data.length); m.resume(id); }
+    for (let i = 1; i < 4; i++) { s.left = data.length >> 2; await until(() => it.downloaded > i * 2e6); m.pause(id); await until(() => !m.tasks.size); assert.equal(it.downloaded, got); assert.ok(got < data.length); s.left = i < 3 ? 1 : Infinity; m.resume(id); }
     good(await settle(m, id), data); assert.equal(got, data.length); assert.ok(top <= 2 ** 21, `bir bağlantıda ${top} bayt bekledi`); assert.ok(writes < data.length / 65536, `${writes} yazma`);
   } finally { HttpTask.prototype.feed = feed; fs.promises.open = open; await m.close(); s.close(); }
 });

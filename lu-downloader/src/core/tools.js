@@ -31,17 +31,23 @@ const FP_SHA = {
   'darwin-arm64': 'd986a8ec7b030899fe66a8a288ed809a3543338705a3ce178cfb85869c5d80be',
 };
 
+const YT = /^yt-dlp(-[\da-f]{8})?(\.exe)?$/;
+const sha256 = (file) => new Promise((ok, no) => { const h = crypto.createHash('sha256'); fs.createReadStream(file).on('data', (c) => h.update(c)).on('end', () => ok(h.digest('hex'))).on('error', no); });
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 
 class Tools {
   constructor({ dir, proxy = () => '', onProgress = () => {} }) {
     this.dir = dir; this.proxy = proxy; this.onProgress = onProgress; this.pending = null;
-    const exe = process.platform === 'win32' ? '.exe' : '';
-    this.ytdlp = path.join(dir, 'yt-dlp' + exe);
+    this.base = YT_BASE; this.updating = null; this.tried = 0;
+    const exe = (this.exe = process.platform === 'win32' ? '.exe' : '');
     this.ffmpeg = path.join(dir, 'ffmpeg' + exe);
     this.ffprobe = path.join(dir, 'ffprobe' + exe);
-    // Uygulama aniden kapandıysa geride kalan oturum çerezi dosyalarını sil.
-    try { for (const f of fs.readdirSync(dir)) if (f.startsWith('oturum-')) fs.rmSync(path.join(dir, f), { force: true }); } catch {}
+    let all = []; try { all = fs.readdirSync(dir); } catch {}
+    // yt-dlp'nin her sürümü kendi adıyla durur, çalışan sürümün üstüne yazılmaz. En yenisi kullanılır, eskiler açılışta silinir.
+    const date = (f) => { try { return fs.statSync(path.join(dir, f)).mtimeMs; } catch { return 0; } }, yt = all.filter((f) => YT.test(f)).sort((a, b) => date(b) - date(a));
+    this.ytdlp = path.join(dir, yt[0] || 'yt-dlp' + exe);
+    // Uygulama aniden kapandıysa geride kalan oturum çerezi dosyaları ve yarım inen araçlar da gider.
+    for (const f of [...yt.slice(1), ...all.filter((f) => f.startsWith('oturum-') || f.endsWith('.tmp'))]) { try { fs.rmSync(path.join(dir, f), { force: true }); } catch {} }
     // yt-dlp'nin çalışırken açtığı geçici klasörler: sahibi artık çalışmıyorsa sil.
     fs.readdir(os.tmpdir(), (_e, all = []) => { for (const d of all) { const pid = Number((/^lu-yt-(\d+)-/.exec(d) || [])[1]); if (pid && !alive(pid)) fs.rm(path.join(os.tmpdir(), d), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }, () => {}); } });
     // Linux/macOS: sistemde FFmpeg kuruluysa o kullanılır (dağıtıma uygun derlenmiştir).
@@ -81,14 +87,28 @@ class Tools {
     if (!fs.existsSync(this.ffprobe)) await this.fetch(`${FF_BASE}ffprobe-${k.ff}.gz`, this.ffprobe, FP_SHA[k.ff], 'FFprobe', true);
   }
 
-  /** Siteler sık değiştiği için yt-dlp ayarlardan tek tıkla güncellenebilir. */
-  async updateYtdlp() {
+  /**
+   * Siteler sık değiştiği için eskiyen yt-dlp videoları bulamaz olur. Son denetimin (dosyanın tarihi) üstünden bu kadar saat geçtiyse
+   * yenisine bakar; yeni sürüm kurulduysa true döner.
+   */
+  async freshen(hours) {
+    const at = await fs.promises.stat(this.ytdlp).then((s) => s.mtimeMs, () => 0), now = Date.now();
+    if (!this.updating && (now - at < hours * 36e5 || now - this.tried < 36e5)) return false;
+    this.tried = now; return this.updateYtdlp();
+  }
+  /** Son sürüm zaten kuruluysa false döner. */
+  updateYtdlp() { return (this.updating ||= this.latest().finally(() => { this.updating = null; })); }
+  async latest() {
     const file = YT_FILE[this.key().yt];
-    const { res } = await request(YT_BASE + 'SHA2-256SUMS', { proxy: this.proxy });
+    const { res } = await request(this.base + 'SHA2-256SUMS', { proxy: this.proxy, timeout: 10000 });
     if (res.statusCode !== 200) { res.destroy(); throw new LuError('tools', `HTTP ${res.statusCode}`); }
     const line = (await readBody(res, { max: 1e6 })).toString().split('\n').map((l) => l.trim().split(/\s+/)).find((l) => l[1] === file);
-    if (!line) throw new LuError('tools', 'checksum');
-    await this.fetch(YT_BASE + file, this.ytdlp, line[0], 'yt-dlp', false);
+    const sha = line ? line[0].toLowerCase() : '', now = new Date();
+    if (!/^[\da-f]{64}$/.test(sha)) throw new LuError('tools', 'checksum');
+    if ((await sha256(this.ytdlp).catch(() => '')) === sha) { await fs.promises.utimes(this.ytdlp, now, now).catch(() => {}); return false; }
+    const to = path.join(this.dir, `yt-dlp-${sha.slice(0, 8)}${this.exe}`);
+    await this.fetch(this.base + file, to, sha, 'yt-dlp', false);
+    this.ytdlp = to; return true;
   }
 
   async fetch(url, dest, sha, label, gz) {

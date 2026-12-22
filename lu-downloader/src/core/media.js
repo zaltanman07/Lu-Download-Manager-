@@ -87,8 +87,17 @@ async function withSession(ctx, item, url, run) {
   finally { await fs.promises.rm(file, { force: true, maxRetries: 3 }).catch(() => {}); }
 }
 
+/** Siteler değiştikçe eski yt-dlp videoyu bulamaz: bundan kaynaklanabilecek hatada yenisi varsa kurulur, bir kez daha denenir. Sorun yokken de arada yenisine bakılır. */
+async function lively(ctx, run) {
+  let r; try { r = await run(); } catch (e) {
+    if (!['media', 'novideo', 'login', 'http'].includes(e.code) || !(await ctx.tools.freshen(6).catch(() => false))) throw e;
+    return run();
+  }
+  ctx.tools.freshen(72).catch(() => {}); return r;
+}
 /** Sayfadaki videoyu ya da oynatma listesini inceler; seçilebilir kaliteleri döndürür. */
-async function inspect(ctx, { url, headers, jar }) {
+const inspect = (ctx, o) => lively(ctx, () => look(ctx, o));
+async function look(ctx, { url, headers, jar }) {
   await ctx.tools.ensure();
   const at = new URL(url), one = /(^|\.)youtube\.com$/.test(at.hostname) && at.searchParams.get('v') && at.searchParams.get('list');
   const base = await baseArgs(ctx, { headers }, url);
@@ -235,7 +244,7 @@ class MediaTask {
     const want = langs.length ? ['--write-subs', ...(subsAuto ? ['--write-auto-subs'] : []), '--sub-langs', langs.map((l) => l.replace(/[^\w-]/g, '.') + '.*').join(',')] : [];
     let title = '';
     const go = (more) => withSession(ctx, it, it.url, (session) => this.once([...args, ...more, ...session, '--', it.url], (t) => { title = t; }, env));
-    const file = await go(want).catch((e) => { if (want.length && /subtitle/i.test(e.message) && !this.stopped) return go([]); throw e; }).catch(async (e) => { await this.checkpoint().catch(() => {}); throw e; });
+    const file = await lively(ctx, () => go(want).catch((e) => { if (want.length && /subtitle/i.test(e.message) && !this.stopped) return go([]); throw e; })).catch(async (e) => { await this.checkpoint().catch(() => {}); throw e; });
     if (!fs.existsSync(file)) throw new LuError('media', 'dosya bulunamadı', { fatal: true });
     let extras = langs.length ? await this.subtitles(work, file, langs) : [];
     if (extras.length && subsMode !== 'file' && await this.embed(file, extras) && subsMode === 'embed') extras = [];

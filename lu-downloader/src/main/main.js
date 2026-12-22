@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, Tray, Menu, Notification, clipboard, dialog, ipcMain, nativeImage, session, powerSaveBlocker, safeStorage, shell, screen } = require('electron');
+const { app, BrowserWindow, Tray, Menu, Notification, clipboard, dialog, ipcMain, nativeImage, session, powerSaveBlocker, safeStorage, shell, screen, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -86,12 +86,15 @@ function tick() {
 let soonTimer = null;
 function soon() { soonTimer ||= setTimeout(() => { soonTimer = null; tick(); }, 25); }
 
+/** Windows'un çizdiği küçült, büyüt, kapat köşesinin renkleri: olağan ve pencere açıkken (style.css'teki .back ile aynı tona iner). */
+const CORNER = [{ color: '#0d0b0b', symbolColor: '#b3a8a7' }, { color: '#070606', symbolColor: '#6b6463' }];
+const dim = (on) => { if (win && process.platform !== 'darwin') win.setTitleBarOverlay(CORNER[on ? 1 : 0]); };
 function createWindow() {
   const saved = readJson(path.join(app.getPath('userData'), 'window.json'), {}), area = screen.getPrimaryDisplay().workAreaSize;
   const visible = ['x', 'y', 'width', 'height'].every((k) => Number.isInteger(saved[k])) && screen.getAllDisplays().some((d) => saved.x < d.bounds.x + d.bounds.width - 80 && saved.x + saved.width > d.bounds.x + 80 && saved.y >= d.bounds.y - 10 && saved.y < d.bounds.y + d.bounds.height - 60);
   win = new BrowserWindow({
     width: Math.min(1180, area.width), height: Math.min(760, area.height), ...(visible ? { x: saved.x, y: saved.y, width: saved.width, height: saved.height } : {}), minWidth: 760, minHeight: 480, show: false, backgroundColor: '#0d0b0b', title: 'Lu Downloader', icon: path.join(__dirname, 'icon.png'),
-    titleBarStyle: 'hidden', ...(process.platform !== 'darwin' ? { titleBarOverlay: { color: '#0d0b0b', symbolColor: '#b3a8a7', height: 44 } } : { trafficLightPosition: { x: 14, y: 15 } }),
+    titleBarStyle: 'hidden', ...(process.platform !== 'darwin' ? { titleBarOverlay: { ...CORNER[0], height: 44 } } : { trafficLightPosition: { x: 14, y: 15 } }),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
   });
   win.setMenu(null);
@@ -307,7 +310,7 @@ const item = (id) => { const it = m.items.get(id); if (!it) throw Object.assign(
 const each = (ids, f) => { for (const id of [].concat(ids)) f(id); };
 const api = {
   meta: () => meta(),
-  snapshot: () => { uiReady = true; renewing = null; m.dropEarly(); const q = pendingUi; pendingUi = []; setTimeout(() => q.forEach(([a, b]) => send(a, b)), 50); dirty.clear(); return { items: [...m.items.values()].map(view), meta: meta(), history: m.history }; },
+  dim: (on) => dim(on), snapshot: () => { uiReady = true; renewing = null; dim(false); m.dropEarly(); const q = pendingUi; pendingUi = []; setTimeout(() => q.forEach(([a, b]) => send(a, b)), 50); dirty.clear(); return { items: [...m.items.values()].map(view), meta: meta(), history: m.history }; },
   add: (o) => m.add(withTicket(o)), addMany: (l, c) => m.addMany(l.map((x) => withTicket({ ...c, ...x })), c), probe: (u, h, k) => m.probe(u, withTicket({ url: u, headers: h }).headers, k),
   early: (u, h) => m.startEarly(withTicket({ url: u, headers: h })), dropEarly: (id) => m.dropEarly(id), inspect: (o) => inspectVideo(o),
   parse: (t) => {
@@ -361,7 +364,7 @@ ipcMain.handle('lu', async (e, method, args) => {
   if (![win, mini].some((w) => w && !w.isDestroyed() && w.webContents === wc) || !Object.hasOwn(api, method)) return { error: { code: 'denied' } };
   try { return { value: await api[method](...(args || [])) }; }
   catch (x) { const n = /^E[A-Z]+$/.test(x.code) ? normalize(x) : x; return { error: { code: n.code || 'unknown', message: n.message, status: n.status } }; }
-  finally { if (!['meta', 'snapshot', 'parse', 'probe'].includes(method)) soon(); }
+  finally { if (!['meta', 'snapshot', 'parse', 'probe', 'dim'].includes(method)) soon(); }
 });
 
 app.on('second-instance', (_e, argv) => { showWindow(); handleArgv(argv); });
@@ -377,6 +380,7 @@ app.on('before-quit', (e) => {
 });
 
 app.whenReady().then(async () => {
+  nativeTheme.themeSource = 'dark'; // arayüz hep koyu: Windows'un çizdiği pencere kenarı ve simge menüsü de öyle olsun
   const crypt = safeStorage.isEncryptionAvailable() ? { encrypt: (s) => safeStorage.encryptString(s).toString('base64'), decrypt: (s) => safeStorage.decryptString(Buffer.from(s, 'base64')) } : null;
   m = new Manager({ dataDir: app.getPath('userData'), downloadsDir: process.env.LU_DOWNLOADS || app.getPath('downloads'), crypt, systemProxy: (u) => session.defaultSession.resolveProxy(u) });
   m.on('change', (id) => dirty.add(id)); m.on('removed', (id) => { dirty.delete(id); removed.add(id); });

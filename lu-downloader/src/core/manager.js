@@ -15,7 +15,7 @@ const { probe, parsePac, isPage } = require('./http');
 const { listZip } = require('./zipview');
 const { unzip } = require('./archive');
 const { grab } = require('./grabber');
-const { extractLinks, expandPattern, kindOf, cleanUrl, exactUrl } = require('./links');
+const { extractLinks, expandPattern, kindOf, magnetName, cleanUrl, exactUrl } = require('./links');
 const { DEFAULT_CATEGORIES, addExts, categorize, extOf } = require('./categories');
 const { vague, withExt, sniff } = require('./filetype');
 const { LuError, Limiter, sanitizeName, Names, markWeb, moveFile, exists, writeJsonAtomic, writeJsonSafe, readJson, sparse } = require('./util');
@@ -164,7 +164,7 @@ class Manager extends EventEmitter {
       this.items.set(it.id, it);
     }
     this.tasks = new Map();
-    this.early = null; // ekleme penceresi açıkken arkada inen dosya
+    this.early = null; this.earlyNo = 0; this.dropping = Promise.resolve(); // ekleme penceresi açıkken arkada inen dosya; silinmekte olan öncekiler
     if (typeof st.early === 'string' && st.early.endsWith('.lupart')) fs.promises.rm(st.early, { force: true }).catch(() => {}); // o sırada uygulama kapanmış
     this.settling = new Map(); // yeni biten, hâlâ diske işlenen dosyalar
     this.turns = new Map(); // öğe -> bitmiş dosyasıyla sürmekte olan iş
@@ -345,7 +345,7 @@ class Manager extends EventEmitter {
     const headers = cleanHeaders(o.headers);
     let name = o.name ? sanitizeName(o.name) : '';
     if (!name && kind === 'http') { try { name = sanitizeName(decodeURIComponent(new URL(url).pathname.split('/').pop()) || new URL(url).hostname); } catch { name = 'indirme'; } }
-    if (!name && kind === 'torrent') { const m = /[?&]dn=([^&]+)/.exec(url); try { name = m ? sanitizeName(decodeURIComponent(m[1].replace(/\+/g, ' '))) : ''; } catch {} }
+    if (!name && kind === 'torrent') name = magnetName(url);
     const auto = this.typeOf({ kind, name, url, media: obj(o.media) });
     const category = this.categories.some((c) => c.id === o.category) ? o.category : this.categories.some((c) => c.id === auto) ? auto : 'other';
     return {
@@ -364,7 +364,7 @@ class Manager extends EventEmitter {
   // ── Önden indirme ──────────────────────────────────────
   /** Ekleme penceresi açıkken dosya arkada inmeye başlar. Listede görünmez: kullanıcı onaylayınca kaldığı yerden sürer, vazgeçerse silinir. */
   async startEarly(o) {
-    await this.dropEarly();
+    const no = ++this.earlyNo; await this.dropEarly(); if (no !== this.earlyNo) return null; // bu arada başka adrese geçilmiş
     const url = exactUrl(String(o.url || '').trim());
     if (!this.settings.earlyStart || !/^https?:/i.test(url || '') || this.closing || this.quotaUntil || this.tasks.size >= this.settings.maxConcurrent) return null;
     const dup = this.index().urls.get(sameKey({ kind: 'http', url })); if (dup && dup.status !== 'completed') return null; // zaten listede
@@ -372,9 +372,13 @@ class Manager extends EventEmitter {
     e.job = e.task.run(); e.job.then(() => { e.done = true; }, () => { e.failed = true; }).then(() => this.pump());
     return it.id;
   }
-  async dropEarly(id) {
-    const e = this.early; if (!e || (id && e.it.id !== id)) return;
-    this.early = null; e.task.stop(); await e.job.catch(() => {});
+  /** Vazgeçilen indirmeyi siler; silinmesi süren varsa onu da bekler. */
+  dropEarly(id) {
+    const e = this.early; if (!e || (id && e.it.id !== id)) return this.dropping;
+    this.early = null; e.task.stop(); return (this.dropping = this.dropping.then(() => this.clearEarly(e)));
+  }
+  async clearEarly(e) {
+    await e.job.catch(() => {});
     await this.dropPart(e.it); this.itemLimiters.delete(e.it.id); this.counters.delete(e.it.id); this.touch();
     // Yalnızca bunun için açılan klasörler de gider; içinde bir şey varsa durur.
     const busy = (d) => [...this.tasks.keys()].some((k) => (this.items.get(k) || {}).dir === d);
@@ -463,7 +467,7 @@ class Manager extends EventEmitter {
     return null;
   }
   inspectMedia(o) { return inspect(this.ctx({}), o); }
-  extract(text, html) { return extractLinks(text, html).map((url) => ({ url, kind: kindOf(url) })); }
+  extract(text, html) { return extractLinks(text, html).map((url) => { const name = magnetName(url); return { url, kind: kindOf(url), ...(name ? { name } : {}) }; }); }
   expand(p) { return expandPattern(p).map(cleanUrl).filter(Boolean); }
   grab(o) {
     if (this.grabbing) this.grabbing.abort();
@@ -953,22 +957,23 @@ class Manager extends EventEmitter {
     }
     if (it.partPath) await this.place(it, task.outputs); else this.names.release(it.path);
     if (it.recat) { delete it.recat; await this.refile(it).catch(() => {}); }
-    Object.assign(it, { status: 'completed', finished: Date.now(), segments: [], finalUrl: null, syncAt: Date.now(), error: null, autoRetry: 0, behind: false });
+    const zip = this.settings.extractZip && it.path && extOf(it.path) === 'zip';
+    Object.assign(it, { status: 'completed', phase: zip ? 'extracting' : null, finished: Date.now(), segments: [], finalUrl: null, syncAt: Date.now(), error: null, autoRetry: 0, behind: false });
     for (const k of ['Cookie', 'Authorization']) delete it.headers[k];
     delete it.jar;
     if (it.kind === 'http' && (it.tracks || it.texts)) this.addTexts(it).catch(() => {}); else { delete it.tracks; delete it.texts; }
-    if (this.settings.extractZip && it.path && extOf(it.path) === 'zip') await this.inTurn(it, () => this.unpack(it));
+    if (zip) await this.inTurn(it, () => this.unpack(it));
     this.stats.count++; const c = (this.stats.cats[it.category] ||= { n: 0, b: 0 }); c.n++; c.b += Math.max(0, it.size);
     this.tell('done', it);
   }
 
   /** Arşivi yanındaki klasöre açar. unpackTo kayıtta durur: uygulama bu sırada kapanırsa açılışta aynı klasöre baştan açılır. */
   async unpack(it) {
-    const dest = it.unpackTo || (it.unpackTo = await this.names.claim(it.dir, path.basename(it.path, path.extname(it.path))));
     it.phase = 'extracting'; this.changed(it);
-    try { await unzip(it.path, dest, () => this.closing || !this.items.has(it.id)); it.extracted = dest; }
-    catch { if (this.closing) return; it.extracted = false; }
-    finally { this.names.release(dest); it.phase = null; }
+    try {
+      it.unpackTo ||= await this.names.claim(it.dir, path.basename(it.path, path.extname(it.path)));
+      await unzip(it.path, it.unpackTo, () => this.closing || !this.items.has(it.id)); it.extracted = it.unpackTo;
+    } catch { if (this.closing) return; it.extracted = false; } finally { if (it.unpackTo) this.names.release(it.unpackTo); it.phase = null; }
     delete it.unpackTo; this.changed(it);
   }
 

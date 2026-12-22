@@ -1,6 +1,6 @@
 'use strict';
 const test = require('node:test'); const assert = require('node:assert'); const http = require('http'); const fs = require('fs'); const os = require('os'); const path = require('path');
-const { extractLinks, expandPattern, kindOf } = require('../src/core/links'); const { sanitizeName } = require('../src/core/util');
+const { extractLinks, expandPattern, kindOf, magnetName } = require('../src/core/links'); const { sanitizeName } = require('../src/core/util');
 const { categorize, DEFAULT_CATEGORIES } = require('../src/core/categories'); const { parsePage } = require('../src/core/grabber'); const { Bridge } = require('../src/core/bridge');
 const { manager, server, until, sha, settle, DATA } = require('./helpers');
 const crypto = require('crypto');
@@ -8,6 +8,9 @@ const crypto = require('crypto');
 test('panodan bağlantı çıkarma', () => {
   assert.deepEqual(extractLinks('bak (https://a.com/x_(1).zip), https://a.com/x_(1).zip ve ftp://b.com/c.iso. son magnet:?xt=urn:btih:abc&dn=x', '<a href="https://c.com/d.pdf?a=1&amp;b=2">d</a>'),
     ['https://a.com/x_(1).zip', 'ftp://b.com/c.iso', 'magnet:?xt=urn:btih:abc&dn=x', 'https://c.com/d.pdf?a=1&b=2']);
+});
+test('magnet bağlantısının içindeki ad', () => {
+  for (const [u, n] of [['magnet:?xt=urn:btih:a&dn=Bir+%C5%9Fey%20%281%29&tr=x', 'Bir şey (1)'], ['MAGNET:?DN=a/../b&xt=1', 'a_.._b'], ['magnet:?xt=1', ''], ['magnet:?dn=%E0%A4%A&xt=1', ''], ['magnet:?dn=&xt=1', ''], ['https://a.com/x.torrent?dn=b', '']]) assert.equal(magnetName(u), n, u);
 });
 test('toplu kalıp', () => {
   assert.deepEqual(expandPattern('h/[08-10].jpg'), ['h/08.jpg', 'h/09.jpg', 'h/10.jpg']); assert.equal(expandPattern('[1-3]{a,b}[a-c]').length, 18); assert.deepEqual(expandPattern('[1-99999999]'), []);
