@@ -37,6 +37,8 @@ class Tools {
     this.ytdlp = path.join(dir, 'yt-dlp' + exe);
     this.ffmpeg = path.join(dir, 'ffmpeg' + exe);
     this.ffprobe = path.join(dir, 'ffprobe' + exe);
+    // Uygulama aniden kapandıysa geride kalan oturum çerezi dosyalarını sil.
+    try { for (const f of fs.readdirSync(dir)) if (f.startsWith('oturum-')) fs.rmSync(path.join(dir, f), { force: true }); } catch {}
     // Linux/macOS: sistemde FFmpeg kuruluysa o kullanılır (dağıtıma uygun derlenmiştir).
     this.ffdir = dir;
     if (process.platform !== 'win32') {

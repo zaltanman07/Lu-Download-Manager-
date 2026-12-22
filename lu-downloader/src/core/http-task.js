@@ -1,15 +1,22 @@
 'use strict';
 const fs = require('fs');
-const path = require('path');
-const zlib = require('zlib');
-const { request, parseHead, httpError } = require('./http');
+const { request, parseHead, httpError, decompress, isPage } = require('./http');
+const { FILE_EXTS, extOf } = require('./categories');
 const { LuError, sleep } = require('./util');
 
 const MIN_SPLIT = 128 * 1024; // bundan küçük parça bölünmez
 const MIN_GAIN = 0.35; // sn: bitmesine bundan az kalan parçayı bölmek zaman kazandırmaz
-const STALL_MS = 30000;
+const STALL_MS = 15000; // veri akarken duran bağlantı bu kadar beklenir
+const STALL_FAST = 6000; // diğer bağlantılar akarken takılan bağlantı bu kadar beklenir
+const SILENT_MS = 8000, STEAL_MS = 2500; // hiç yanıt vermeyen bağlantı: başkaları akarken bu kadar beklenir / işsiz kalan bağlantı parçasını bu kadar sonra alabilir
+const STALL_PLAIN = 120000; // kaldığı yerden sürmeyen indirmede koparmak baştan başlatır, sabırlı ol
 const AUTO_START = 16, AUTO_MAX = 32;
 const TUNE_SETTLE = 600, TUNE_WINDOW = 1000; // ms: ısınma ve ölçüm süresi
+const MAX_GAP = 256 * 1024; // sıradaki parçaya ulaşmak için bu kadarını atlamak yeni istekten ucuzdur
+const REFUSED = [403, 429, 503, 509];
+const PAGE_START = /^\s*(<!--|<\?xml|<!doctype|<(html|head|body|script|meta|title|style|div|p|center|h1)\b)/i;
+const TEXT_EXTS = new Set(['txt', 'csv', 'md', 'srt', 'ass', 'rtf']);
+const copy = (segs) => segs.map((g) => ({ ...g }));
 
 /**
  * Tek bir HTTP indirmesi. Dosya önce tek bağlantıyla başlar (ayrı bir yoklama
@@ -25,26 +32,33 @@ class HttpTask {
     this.abort = new AbortController();
     this.workers = new Set();
     this.maxWorkers = 1;
+    this.running = 0;
     this.fh = null;
     this.error = null;
     this.badMirrors = new Set();
     this.turn = 0;
+    this.lastData = 0;
+    this.peak = 0; // sunucunun aynı anda kabul ettiği en çok bağlantı
+    this.cap = Infinity; // sunucu bağlantı reddettiyse geçerli üst sınır
+    this.capAt = 0; this.capWait = 3000; this.capFails = 0; this.capStep = 0;
+    this.safe = null; // diske indiği kesin olan ilerleme
+    this.via = null; // yönlendirme sonrası adres ve orada geçerli çerez
+    this.ttfb = 0; // ms: sunucunun yanıta başlama süresi
   }
 
   stop() { this.abort.abort(); for (const w of this.workers) w.kill(); }
 
   get remaining() { return this.item.segments.reduce((n, g) => n + Math.max(0, g.e - g.p + 1), 0); }
+  get live() { let n = 0; for (const w of this.workers) if (w.open) n++; return n; }
 
   async run() {
     const it = this.item;
-    const watchdog = setInterval(() => {
-      const now = Date.now();
-      for (const w of this.workers) if (w.waitingSince && now - w.waitingSince > STALL_MS) w.kill(new LuError('timeout'));
-    }, 2000);
+    const watchdog = setInterval(() => this.watch(), 1000);
     try {
       if (it.segments && it.segments.length && it.size > 0 && it.partPath && it.resumable) {
         const st = await fs.promises.stat(it.partPath).catch(() => null);
         if (!st || st.size !== it.size) this.reset();
+        else this.safe = { segments: copy(it.segments), downloaded: it.downloaded };
       } else this.reset();
 
       await this.first();
@@ -53,21 +67,80 @@ class HttpTask {
       if (it.size > 0 && it.segments.length && this.remaining > 0) throw new LuError('incomplete');
     } finally {
       clearInterval(watchdog); clearInterval(this.tuner);
+      // Sınır öğrenildiyse sonraki indirme baştan ona göre açılır.
+      if (this.cap < Infinity) this.ctx.learn(it, this.cap, true); else if (this.known && this.known.cap) this.ctx.learn(it, 0);
       this.stopWorkersQuietly();
-      if (this.fh) { await this.fh.close().catch(() => {}); this.fh = null; }
+      const fh = this.fh; this.fh = null;
+      if (fh) {
+        if (it.segments.length && this.remaining > 0) await fh.datasync().catch(() => {}); // yarım kalan indirme sonra buradan sürecek
+        await fh.close().catch(() => {});
+      }
     }
   }
 
   stopWorkersQuietly() { for (const w of this.workers) w.kill(); }
 
+  /** Takılan bağlantıyı koparır; bağlantı kaldığı yerden yeniden kurulur. */
+  watch() {
+    const now = Date.now(), pooled = !!this.finish, others = now - this.lastData < 1500 || this.running < this.maxWorkers;
+    if (pooled && this.live) this.drop(SILENT_MS);
+    for (const w of this.workers) {
+      if (!w.waitingSince) continue;
+      const idle = now - w.waitingSince, limit = !pooled ? STALL_PLAIN : w.got && others ? STALL_FAST : STALL_MS;
+      if (idle > limit) w.kill(new LuError('timeout'));
+    }
+    if (pooled && this.running < this.maxWorkers) this.fill(); // boşta yer varsa yanıtsız kalanların parçasını al
+  }
+
+  /** Bağlantı isteği bu kadardır yanıtsız mı? Genelde geç yanıt veren sunucuya daha çok süre tanınır. */
+  silent(w, ms) { return !w.open && !w.resting && w.since && Date.now() - w.since > Math.max(ms, this.ttfb * 4); }
+  /** Bu kadardır yanıt vermeyen bağlantılardan vazgeçer; parçaları başkalarına kalır. */
+  drop(ms) { for (const w of this.workers) if (this.silent(w, ms)) { w.seg = null; w.since = 0; this.refuse(w); w.ac.abort(); } }
+
+  /** O ana kadar inenleri diske işler: elektrik kesilse bile "inmiş" sayılan bölüm gerçekten yerinde olur. */
+  async checkpoint() {
+    if (!this.fh || !this.item.segments.length) return;
+    const snap = { segments: copy(this.item.segments), downloaded: this.item.downloaded };
+    await this.fh.datasync();
+    this.safe = snap;
+  }
+
   reset() {
     const it = this.item;
-    it.segments = []; it.downloaded = 0; it.size = it.size > 0 && !it.resumable ? it.size : -1;
+    it.segments = []; it.downloaded = 0; it.size = -1;
     it.etag = null; it.lastModified = null; it.resumable = null;
+    this.safe = null;
   }
 
   opts(extra) {
     return { ...this.ctx.httpOptions(this.item), signal: this.abort.signal, ...extra };
+  }
+
+  /** Dosyanın değişmediğini sunucuya denetletecek başlık değeri. */
+  get validator() {
+    const it = this.item;
+    if (this.loose) return null; // sunucu bu denetimi yanlış yorumluyor
+    return it.etag && !it.etag.startsWith('W/') ? it.etag : it.lastModified;
+  }
+
+  /** Sunucu aralık isteğini yok sayıp aynı dosyayı baştan mı gönderiyor? */
+  sameFile(head) {
+    const it = this.item;
+    if (head.status !== 200 || head.encoded || head.size !== it.size) return false;
+    if (it.lastModified && head.lastModified) return it.lastModified === head.lastModified;
+    return it.etag && head.etag ? it.etag === head.etag : true;
+  }
+
+  /** Dosya beklenirken giriş ya da hata sayfası gelmişse kaydetme. */
+  async refusePage(res, head) {
+    const it = this.item, json = head.type === 'application/json';
+    if (!(isPage(head.type) || json) || head.attachment) return;
+    const wanted = [it.name, new URL(it.url).pathname].map(extOf).find((e) => FILE_EXTS.has(e));
+    if (!wanted || (json && TEXT_EXTS.has(wanted))) return;
+    // Türü yanlış bildirilen gerçek dosyayı elememek için içeriğin başına bak.
+    if (!head.encoded && !(json ? /^\s*[{[]/ : PAGE_START).test((await peek(res)).toString('latin1').replace(/^\u00ef\u00bb\u00bf/, ''))) return;
+    res.destroy();
+    throw new LuError('webpage', null, { fatal: true });
   }
 
   /** İlk bağlantıyı kurar; dosya bilgisini bu yanıttan öğrenir. */
@@ -80,46 +153,53 @@ class HttpTask {
       if (resuming && !seg) return;
       const before = it.downloaded;
       try {
-        const o = this.opts();
+        const o = this.opts({ timeout: 90000 }); // dosyayı o an hazırlayan sunucular geç yanıt verir
         o.headers = { ...o.headers, Range: `bytes=${seg ? seg.p : 0}-${seg ? seg.e : ''}` };
-        if (seg) {
-          const v = it.etag && !it.etag.startsWith('W/') ? it.etag : it.lastModified;
-          if (v) o.headers['If-Range'] = v;
-        }
-        let { res, url } = await request(it.url, o);
+        if (seg && this.validator) o.headers['If-Range'] = this.validator;
+        let { res, url, cookie } = await request(it.url, o);
         if (res.statusCode === 416 && !seg) {
           // Boş dosya ya da Range başlığını reddeden sunucu.
           res.destroy();
-          const p = this.opts();
-          ({ res, url } = await request(it.url, p));
+          ({ res, url, cookie } = await request(it.url, this.opts({ timeout: 90000 })));
         }
-        if (res.statusCode >= 400) { res.destroy(); throw httpError(res); }
+        this.via = url !== it.url ? { url, cookie } : null;
+        if (res.statusCode >= 400 && !(res.statusCode === 416 && seg)) { res.destroy(); throw httpError(res); }
         const head = parseHead(res, url, it.url);
-        if (seg && (!head.partial || head.size !== it.size || head.rangeStart !== seg.p)) {
-          // Dosya sunucuda değişmiş: eski parçalarla karıştırma, baştan başla.
-          res.destroy();
-          if (this.fh) { await this.fh.close(); this.fh = null; }
-          this.reset();
-          continue;
+        let skip = 0;
+        if (seg && !(head.partial && head.size === it.size && head.rangeStart === seg.p)) {
+          if (this.sameFile(head)) {
+            if (this.validator) { this.loose = true; res.destroy(); continue; } // denetim başlığı olmadan bir daha sor
+            skip = seg.p; this.flat = true;
+          }
+          else if (isPage(head.type) && !isPage(it.type)) { res.destroy(); throw new LuError('webpage', null, { fatal: true }); }
+          else {
+            // Dosya sunucuda değişmiş: eski parçalarla karıştırma, baştan başla.
+            res.destroy();
+            if (this.fh) { await this.fh.close(); this.fh = null; }
+            this.reset();
+            continue;
+          }
         }
-        it.finalUrl = url;
         if (!seg) {
+          await this.refusePage(res, head);
+          if (this.fh) { await this.fh.close(); this.fh = null; } // yarım kalan önceki deneme
           Object.assign(it, { size: head.size, resumable: head.resumable, etag: head.etag, lastModified: head.lastModified, type: head.type });
+          it.finalUrl = url;
           await this.ctx.onMeta(it, head);
-        }
+        } else it.finalUrl = url;
         if (!this.fh) {
           this.fh = await fs.promises.open(it.partPath, seg ? 'r+' : 'w+');
           if (!seg && it.resumable) await this.allocate(it.size);
         }
         if (!it.resumable) { await this.plain(res, head); return; }
         if (!seg) it.segments = [{ s: 0, e: it.size - 1, p: 0 }];
-        await this.pool(seg || it.segments[0], res);
+        await this.pool(seg || it.segments[0], res, skip);
         return;
       } catch (e) {
         if (this.abort.signal.aborted) throw new LuError('aborted');
         const err = normalize(e);
         if (it.downloaded > before) attempt = 0;
-        if (err.fatal || ++attempt > this.ctx.retries) throw err;
+        if (err.fatal || ++attempt > (err.code === 'badreply' ? 2 : this.ctx.retries)) throw err;
         await sleep(backoff(attempt, err), this.abort.signal);
       }
     }
@@ -138,15 +218,13 @@ class HttpTask {
     await this.fh.truncate(0);
     let stream = res;
     if (head.encoded) {
-      const enc = res.headers['content-encoding'].toLowerCase();
-      const z = enc.includes('br') ? zlib.createBrotliDecompress() : enc.includes('deflate') ? zlib.createInflate() : zlib.createGunzip();
-      res.once('close', () => { if (!res.complete) z.destroy(new LuError('incomplete')); });
-      stream = res.pipe(z);
+      stream = decompress(res, head.decode);
+      res.once('close', () => { if (!res.complete) stream.destroy(new LuError('incomplete')); });
     }
     const w = this.makeWorker(null, res);
     let pos = 0;
     try {
-      w.waitingSince = Date.now();
+      w.waitingSince = Date.now(); w.open = true;
       for await (const chunk of stream) {
         w.waitingSince = 0;
         await this.throttle(chunk.length);
@@ -164,8 +242,10 @@ class HttpTask {
   }
 
   makeWorker(seg, res) {
+    const ac = new AbortController();
     const w = {
-      seg, res, waitingSince: 0, killError: null,
+      seg, res, ac, signal: AbortSignal.any([this.abort.signal, ac.signal]), since: 0, lost: false,
+      waitingSince: 0, killError: null, open: false, resting: false, got: 0, end: seg ? seg.e : 0, skip: 0, refusals: 0,
       kill(err) { this.killError = err || null; if (this.res) this.res.destroy(err); },
     };
     this.workers.add(w);
@@ -177,13 +257,14 @@ class HttpTask {
   }
 
   /** Bağlantı havuzu: ilk yanıtı kullanır, kalanları parça bölerek açar. */
-  pool(seg, res) {
+  pool(seg, res, skip) {
     this.maxWorkers = this.wanted();
+    const known = (this.known = this.ctx.learned(this.item));
+    if (known && known.cap && known.n < this.maxWorkers) { this.cap = known.n; this.capAt = Date.now(); if (Date.now() - known.at > 6e5) this.capWait = 800; }
     this.running = 0;
-    this.lastError = null;
     return new Promise((resolve) => {
       this.finish = resolve;
-      this.launch(seg, res);
+      this.launch(seg, res, skip);
       this.tuner = setInterval(() => this.tune(), 100);
     });
   }
@@ -194,7 +275,7 @@ class HttpTask {
     if (!auto) { this.probe = null; return Math.max(1, this.ctx.connections(this.item)); }
     if (!this.probe) {
       const known = this.ctx.learned(this.item);
-      this.probe = { n: known || AUTO_START, prev: 0, base: 0, done: !!known, t: 0, from: 0 };
+      this.probe = { n: known && !known.cap ? known.n : AUTO_START, prev: 0, base: 0, done: !!known, t: 0, from: 0 };
     }
     return this.probe.n;
   }
@@ -205,9 +286,10 @@ class HttpTask {
    */
   tune() {
     const p = this.probe, now = Date.now();
-    if (!p || p.done || this.error || this.abort.signal.aborted) return;
-    // Hız sınırı varken ya da sunucu bağlantı reddettiyse ölçüm anlamsız.
-    if (this.cap) { p.done = true; return; }
+    if (this.error || this.abort.signal.aborted) return;
+    // Sunucu bağlantı reddettiyse ölçüm değil, sınır belirler.
+    if (this.cap < Infinity) { if (p) p.done = true; return this.regrow(now); }
+    if (!p || p.done) return;
     if (this.running < p.n || this.ctx.limiters.some((l) => l.rate)) { p.t = 0; return; }
     if (!p.t) { p.t = now; p.from = -1; return; }
     if (p.from < 0) { if (now - p.t >= TUNE_SETTLE) { p.t = now; p.from = this.item.downloaded; } return; }
@@ -221,11 +303,27 @@ class HttpTask {
     this.fill();
   }
 
+  /** Sunucu bu bağlantıyı istemedi: kalanlarla sürdür. Az önceki artış tutmadıysa sonraki deneme daha geç. */
+  refuse(w) {
+    w.lost = true;
+    if (this.capStep) this.capFails++;
+    this.cap = Math.max(1, [...this.workers].filter((x) => !x.lost).length);
+    this.capAt = Date.now(); this.capStep = 0; this.capWait = Math.min(120000, 3000 * 2 ** this.capFails);
+  }
+  /** Sınırı ara ara yoklar: geçici yoğunluk bitince hız geri gelir. Her başarılı artış öncekinin iki katıdır. */
+  regrow(now) {
+    if (this.running < this.cap || this.live < this.cap || now - this.capAt < this.capWait) return;
+    if (this.capStep) this.capFails = 0;
+    this.capStep = this.capStep ? this.capStep * 2 : 1;
+    this.cap += this.capStep; this.capAt = now; this.capWait = 1000;
+    if (this.cap >= this.wanted()) this.cap = Infinity;
+    this.fill();
+  }
+
   /** Bağlantı sayısı çalışırken değiştirilebilir. */
   fill(rate) {
     if (!this.finish || this.error || this.abort.signal.aborted) return;
-    this.maxWorkers = Math.min(this.cap || Infinity, this.wanted());
-    while (this.running < this.maxWorkers) {
+    while (this.running < (this.maxWorkers = Math.min(this.cap, this.wanted()))) {
       const seg = this.nextSegment(rate);
       rate = 0; // yalnızca boşa çıkan bağlantı için geçerli
       if (!seg) break;
@@ -234,14 +332,23 @@ class HttpTask {
     if (this.running === 0) this.finish();
   }
 
+  /** Parça alınabilir mi? Çalışan sahibi varsa hayır; yeniden denemeyi bekleyenden ya da yanıt alamayandan alınır. */
+  take(g, owner) {
+    if (!owner) return true;
+    if (this.silent(owner, STEAL_MS)) { this.drop(STEAL_MS); return true; }
+    if (!owner.resting) return false;
+    owner.seg = null;
+    return true;
+  }
+  owners() { return new Map([...this.workers].filter((w) => w.seg).map((w) => [w.seg, w])); }
+
   /**
    * Sıradaki parça: önce sahipsiz olan, yoksa bitmesi en uzun sürecek olan bölünür.
    * Bölme noktası iki bağlantının ölçülen hızına göre seçilir ki ikisi birlikte bitsin;
    * böylece sonda tek bir yavaş bağlantı beklenmez. rate: işi alacak bağlantının hızı.
    */
   nextSegment(rate) {
-    const it = this.item;
-    const busy = new Map([...this.workers].map((w) => [w.seg, w]));
+    const it = this.item, busy = this.owners();
     const known = [...this.workers].map(rateOf).filter(Boolean);
     const avg = known.length ? known.reduce((a, b) => a + b, 0) / known.length : 0;
     let best = null, bestTime = 0, bestRate = 1;
@@ -249,7 +356,7 @@ class HttpTask {
       const left = g.e - g.p + 1;
       if (left <= 0) continue;
       const w = busy.get(g);
-      if (!w) return g;
+      if (this.take(g, w)) return g;
       if (left < MIN_SPLIT * 2) continue;
       const v = rateOf(w) || avg || 1, time = left / v;
       if (time > bestTime && (!avg || time > MIN_GAIN)) { best = g; bestTime = time; bestRate = v; }
@@ -277,20 +384,26 @@ class HttpTask {
     }
   }
 
-  launch(seg, res) {
+  /** Parçası biten bağlantının yanıtı sürüyorsa, ileride sahipsiz bir parça varsa aynı yanıtla ona geçer. */
+  follow(w) {
+    const at = w.seg.e + 1, busy = this.owners();
+    const g = this.item.segments.find((x) => x.s >= at && x.p <= x.e);
+    if (!g || g.p > w.end || (!this.flat && g.p - at > MAX_GAP) || !this.take(g, busy.get(g))) return null;
+    w.seg = g; w.skip = g.p - at;
+    return g;
+  }
+
+  launch(seg, res, skip = 0) {
     const w = this.makeWorker(seg, res);
-    w.firstEnd = seg.e; // ilk yanıtın istenen aralığı
+    if (skip) { w.skip = skip; w.end = this.item.size - 1; } // sunucu dosyayı baştan gönderiyor
     this.running++;
     this.work(w).catch((e) => {
       if (this.abort.signal.aborted) return;
       const err = normalize(e);
       // Başka bağlantılar çalışıyorsa sunucunun sınırına uy, indirmeyi düşürme.
-      if (this.running > 1 && !['disk', 'space'].includes(err.code)) {
-        this.cap = Math.max(1, this.running - 1);
-        if (this.probe && err.code === 'http' && [429, 503, 509].includes(err.status)) this.ctx.learn(this.item, this.cap);
-      }
-      else this.error = err;
-      if (this.error) this.stopWorkersQuietly();
+      if (this.running > 1 && !['disk', 'space'].includes(err.code)) return this.refuse(w);
+      this.error = err;
+      this.stopWorkersQuietly();
     }).finally(() => {
       this.workers.delete(w);
       this.running--;
@@ -305,86 +418,130 @@ class HttpTask {
     return list[++this.turn % list.length];
   }
 
+  /** Parçanın kalanını ister; yanıt birebir tutuyorsa bağlantıya verir. */
+  async connect(w, attempt) {
+    // Şimdiye dek hızlı yanıt veren sunucunun susması yarım dakika beklenmez.
+    const it = this.item, seg = w.seg, from = seg.p, o = this.opts({ signal: w.signal, timeout: Math.min(30000, Math.max(SILENT_MS, this.ttfb * 8)) });
+    o.headers = { ...o.headers, Range: `bytes=${seg.p}-${seg.e}` };
+    w.end = seg.e; w.got = 0; w.skip = 0;
+    const { Cookie, Authorization, ...clean } = o.headers;
+    const fits = (h) => h.partial && h.rangeStart === from && (h.size === it.size || h.size === -1) && !(this.loose && it.etag && h.etag && h.etag !== it.etag);
+    for (let m; (m = this.pickMirror());) {
+      // Ayna sunucu: çerez/kimlik gönderilmez, boyut birebir tutmalı.
+      const got = await request(m, { ...o, headers: clean, auth: null }).catch(() => null);
+      if (w.signal.aborted) throw new LuError('aborted');
+      if (got && got.res.statusCode === 206 && fits(parseHead(got.res, m))) { w.res = got.res; return; }
+      if (got) got.res.destroy();
+      this.badMirrors.add(m);
+    }
+    if (this.validator) o.headers['If-Range'] = this.validator;
+    let got = null;
+    // Yönlendirilmiş adresi doğrudan kullan. Süresi dolmuşsa asıl adresten yenisi alınır.
+    const via = this.via;
+    if (attempt === 0 && via) {
+      got = await request(via.url, { ...o, cookie: via.cookie, headers: { ...clean, 'If-Range': o.headers['If-Range'] } });
+      if (got.res.statusCode !== 206 && ![429, 503, 509].includes(got.res.statusCode)) { got.res.destroy(); got = null; if (this.via === via) this.via = null; }
+    }
+    if (!got) got = { ...(await request(it.url, o)), fresh: true };
+    const { res, url, cookie } = got;
+    if (res.statusCode >= 400) { res.destroy(); throw httpError(res); }
+    const head = parseHead(res, url, it.url);
+    if (fits(head)) {
+      it.finalUrl = url; w.res = res;
+      if (got.fresh) this.via = url !== it.url ? { url, cookie } : null;
+      return;
+    }
+    if (this.sameFile(head)) {
+      // Aynı dosyayı farklı etiketle sunan yedek sunucular: etiket yerine tarihle denetle.
+      if (it.etag && head.etag !== it.etag) { it.etag = null; res.destroy(); return this.connect(w, attempt); }
+      if (this.validator) { this.loose = true; res.destroy(); return this.connect(w, attempt); }
+      if (this.running === 1) { this.flat = true; w.skip = from; w.end = it.size - 1; w.res = res; return; }
+      res.destroy(); throw new LuError('norange', null, { refused: true });
+    }
+    res.destroy();
+    // Fazla bağlantıya hata yerine web sayfasıyla yanıt veren siteler de var.
+    const page = isPage(head.type) && !isPage(it.type);
+    throw new LuError(page ? 'webpage' : 'changed', null, { fatal: true, refused: page });
+  }
+
   async work(w) {
     const it = this.item;
-    const { seg } = w;
     let attempt = 0;
-    while (seg.p <= seg.e) {
-      const before = seg.p;
+    while (w.seg && w.seg.p <= w.seg.e) {
       try {
-        if (w.res) w.end = w.firstEnd;
-        else {
-          w.end = seg.e;
-          const o = this.opts();
-          o.headers = { ...o.headers, Range: `bytes=${seg.p}-${seg.e}` };
-          const mirror = this.pickMirror();
-          if (mirror) {
-            // Ayna sunucu: çerez/kimlik gönderilmez, boyut birebir tutmalı.
-            const { Cookie, Authorization, ...clean } = o.headers;
-            const got = await request(mirror, { ...o, headers: clean, auth: null }).catch(() => null);
-            if (this.abort.signal.aborted) throw new LuError('aborted');
-            const h = got && got.res.statusCode === 206 ? parseHead(got.res, mirror) : null;
-            if (!h || !h.partial || h.size !== it.size || h.rangeStart !== seg.p) {
-              if (got) got.res.destroy();
-              this.badMirrors.add(mirror);
-              continue;
-            }
-            w.res = got.res;
-          } else {
-            const v = it.etag && !it.etag.startsWith('W/') ? it.etag : it.lastModified;
-            if (v) o.headers['If-Range'] = v;
-            // Yönlendirilmiş adresi doğrudan kullan; hata verirse asıl adrese dön.
-            const direct = it.finalUrl && it.finalUrl !== it.url && attempt === 0 && !o.headers.Cookie && !o.auth;
-            const { res } = await request(direct ? it.finalUrl : it.url, o);
-            if (res.statusCode >= 400) { res.destroy(); throw httpError(res); }
-            const head = parseHead(res, it.finalUrl || it.url);
-            if (!head.partial || head.rangeStart !== seg.p || head.size !== it.size) {
-              res.destroy();
-              throw new LuError('changed', null, { fatal: true });
-            }
-            w.res = res;
-          }
+        if (!w.res) {
+          w.since = Date.now();
+          await this.connect(w, attempt);
+          this.ttfb = Math.max(this.ttfb * 0.8, Date.now() - w.since); w.since = 0;
+          if (!w.seg) { w.res.destroy(); return; } // bu arada parçası başkasına verilmiş
         }
+        w.open = w.met = true; this.peak = Math.max(this.peak, this.live);
         // İlk bağlantı veri akıtmaya başlayınca diğerlerini aç.
         if (this.running < this.maxWorkers) setImmediate(() => this.fill());
-        w.waitingSince = Date.now();
-        for await (const raw of w.res) {
-          w.waitingSince = 0;
-          let chunk = raw;
-          await this.throttle(chunk.length);
-          const left = seg.e - seg.p + 1; // seg.e bölünmeyle küçülmüş olabilir
-          if (left <= 0) break;
-          if (chunk.length > left) chunk = chunk.subarray(0, left);
-          await writeAll(this.fh, chunk, seg.p);
-          const n = Math.min(chunk.length, seg.e - seg.p + 1);
-          seg.p += n;
-          it.downloaded += n;
-          measure(w, n);
-          this.ctx.onBytes(it, chunk.length);
-          // Yanıt tam bu parçada bitiyorsa akışı sonuna kadar oku: bağlantı yeniden kullanılabilsin.
-          if (seg.p > seg.e && w.end !== seg.e) break;
-          w.waitingSince = Date.now();
-        }
-        w.waitingSince = 0;
-        w.res = null;
-        if (seg.p <= seg.e) throw new LuError('incomplete');
+        await this.read(w);
+        w.waitingSince = 0; w.open = false; w.res = null;
+        if (w.seg.p <= w.seg.e) throw new LuError('incomplete');
       } catch (e) {
-        w.waitingSince = 0;
+        w.waitingSince = 0; w.open = false; w.since = 0;
         if (w.res) { w.res.destroy(); w.res = null; }
         if (this.abort.signal.aborted) throw new LuError('aborted');
-        if (this.error) return;
+        if (this.error || w.lost) return;
         const err = normalize(w.killError || e);
         w.killError = null;
-        if (seg.p > before) attempt = 0;
+        if (w.got) { attempt = 0; w.refusals = 0; w.got = 0; }
         attempt++;
-        const refused = err.code === 'http' && [403, 429, 503, 509].includes(err.status);
-        if (refused && this.running > 1) throw err; // sunucu ek bağlantı istemiyor
-        if (err.fatal && !(err.code === 'http' && attempt < 3)) throw err;
-        if (attempt > this.ctx.retries) throw err;
-        await sleep(backoff(attempt, err), this.abort.signal);
+        let wait = backoff(attempt, err);
+        if (this.running > 1 && (err.refused || (err.code === 'http' && REFUSED.includes(err.status)))) {
+          // Sunucu ek bağlantı istemiyor. Az önce bu kadarına izin vermişse kapanan bağlantıyı henüz saymış olabilir: kısa bir süre sonra yine dene.
+          if (err.refused || this.running > this.peak || ++w.refusals > 3) throw err;
+          wait = err.retryAfter || 200 * w.refusals;
+        } else {
+          if (err.fatal && !(err.code === 'http' && attempt < 3)) throw err;
+          // Hiç kurulamayan ek bağlantı: başkaları akarken ısrar etme, sunucu sınır koymuş olabilir.
+          if (attempt > this.ctx.retries || (attempt > (w.met ? 2 : 1) && this.running > 1 && this.live)) throw err;
+        }
+        // Beklerken parça boş durmasın: isteyen çalışan bağlantı alabilir.
+        w.resting = true;
+        try { await sleep(wait, this.abort.signal); } finally { w.resting = false; }
       }
     }
   }
+
+  /** Yanıtı parçaya yazar; parça biterse ve yanıt sürüyorsa sahipsiz sonraki parçayla devam eder. */
+  async read(w) {
+    const it = this.item;
+    w.waitingSince = Date.now();
+    for await (let chunk of w.res) {
+      w.waitingSince = 0; w.got += chunk.length; this.lastData = Date.now();
+      while (chunk.length) {
+        if (w.skip) { const n = Math.min(w.skip, chunk.length); w.skip -= n; chunk = chunk.subarray(n); continue; }
+        const g = w.seg, left = g.e - g.p + 1; // g.e bölünmeyle küçülmüş olabilir
+        if (left > 0) {
+          const part = chunk.length > left ? chunk.subarray(0, left) : chunk;
+          await this.throttle(part.length);
+          await writeAll(this.fh, part, g.p);
+          const n = Math.min(part.length, g.e - g.p + 1); // yazarken bölünmüşse fazlası sonraki parçanındır
+          if (n > 0) { g.p += n; it.downloaded += n; chunk = chunk.subarray(n); measure(w, n); this.ctx.onBytes(it, n); }
+        }
+        if (g.p > g.e) {
+          // Yanıt tam bu parçada bitiyorsa akışı sonuna kadar oku: bağlantı yeniden kullanılabilsin.
+          if (w.end <= g.e) break;
+          if (!this.follow(w)) return;
+        }
+      }
+      w.waitingSince = Date.now();
+    }
+  }
+}
+
+/** Akışın başındaki veriyi tüketmeden okur. */
+function peek(res) {
+  return new Promise((resolve, reject) => {
+    const end = (f, v) => { res.off('readable', on); res.off('end', on); res.off('close', on); res.off('error', no); f(v); };
+    const on = () => { const c = res.read(); if (c === null && !res.readableEnded && !res.destroyed) return; if (c) res.unshift(c); end(resolve, c || Buffer.alloc(0)); };
+    const no = (e) => end(reject, e);
+    res.on('readable', on); res.on('end', on); res.on('close', on); res.on('error', no);
+  });
 }
 
 /** Bağlantının son birkaç saniyedeki hızı (bayt/sn). */
@@ -410,12 +567,14 @@ function backoff(attempt, err) {
 
 function normalize(e) {
   if (e instanceof LuError) return e;
-  if (e.code === 'ENOSPC') return new LuError('space', e.message, { fatal: true });
-  if (['EACCES', 'EPERM', 'EROFS', 'EISDIR', 'ENOENT', 'EIO', 'EFBIG', 'EINVAL'].includes(e.code)) return new LuError('disk', e.message, { fatal: true });
-  if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY/.test(e.code || '')) return new LuError('tls', e.message, { fatal: true });
-  if (e.code === 'ENOTFOUND' || e.code === 'EAI_AGAIN') return new LuError('dns', e.message);
-  if (e.code === 'ERR_INVALID_CHAR' || e.code === 'ERR_INVALID_URL') return new LuError('url', e.message, { fatal: true });
-  return new LuError('network', e.message);
+  const code = String((e && e.code) || ''), msg = (e && e.message) || String(e);
+  if (code === 'ENOSPC' || code === 'EDQUOT') return new LuError('space', msg, { fatal: true });
+  if (['EACCES', 'EPERM', 'EROFS', 'EISDIR', 'ENOTDIR', 'ENOENT', 'EIO', 'EFBIG', 'EINVAL', 'EBUSY', 'EBADF', 'ENAMETOOLONG'].includes(code)) return new LuError('disk', msg, { fatal: true });
+  if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY/.test(code)) return new LuError('tls', msg, { fatal: true });
+  if (/^HPE_|^Z_|^EPROTO$|^ERR_(BROTLI|ZSTD|SSL|TLS)/.test(code)) return new LuError('badreply', msg);
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return new LuError('dns', msg);
+  if (['ERR_INVALID_CHAR', 'ERR_INVALID_URL', 'ERR_UNESCAPED_CHARACTERS'].includes(code) || e instanceof URIError) return new LuError('url', msg, { fatal: true });
+  return new LuError('network', msg);
 }
 
-module.exports = { HttpTask, normalize, MIN_SPLIT, partName: (p) => path.basename(p) + '.lupart' };
+module.exports = { HttpTask, normalize, MIN_SPLIT };

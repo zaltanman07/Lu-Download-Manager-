@@ -14,7 +14,7 @@ function statusText(i) {
   if (i.status === 'verifying') return T('Doğrulanıyor');
   if (i.status === 'paused') return T('Duraklatıldı');
   if (i.status === 'queued') return i.retryAt > Date.now() ? T('Yeniden denenecek') : (S.meta.queues.find((q) => q.id === i.queue) || {}).active === false ? T('Kuyruk durduruldu') : T('Sırada');
-  if (i.phase === 'merging') return T('Birleştiriliyor'); if (i.phase === 'metadata') return T('Eşler aranıyor');
+  if (i.phase === 'merging') return T('Birleştiriliyor'); if (i.phase === 'metadata') return T('Eşler aranıyor'); if (i.phase === 'checking') return T('Doğrulanıyor');
   return T('İndiriliyor');
 }
 

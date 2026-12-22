@@ -4,7 +4,6 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
-const { pathToFileURL } = require('url');
 const { Manager } = require('../core/manager');
 const { Bridge } = require('../core/bridge');
 const { Phone, lanAddresses } = require('../core/phone');
@@ -224,7 +223,7 @@ function handleArgv(argv) {
   const list = argv.slice(1).filter((a) => /^(https?|ftps?|magnet):/i.test(a));
   const tor = argv.slice(1).filter((a) => /\.torrent$/i.test(a) && !/^https?:/i.test(a) && fs.existsSync(a));
   if (list.length) ui('add', { links: list });
-  for (const f of tor) api.addTorrentFile(path.resolve(f));
+  for (const f of tor) api.addTorrentFile(path.resolve(f)).catch((e) => ui('toast', { error: e.code, message: e.message }));
 }
 
 // ── Arayüzün çağırabildiği işlemler ──────────────────────
@@ -235,7 +234,7 @@ const api = {
   add: (o) => m.add(o), addMany: (l, c) => m.addMany(l, c), probe: (u, h) => m.probe(u, h), inspect: (o) => m.inspectMedia(o),
   parse: (t) => { const lines = String(t).split(/\r?\n/).map((x) => x.trim()).filter(Boolean); const pat = lines.filter((x) => /^(https?|ftps?):\/\/\S*(\[\w+-\w+(:\d+)?\]|\{[^{}]*,[^{}]*\})\S*$/.test(x)); return m.extract([...pat.flatMap((p) => m.expand(p)), ...lines.filter((x) => !pat.includes(x))].join('\n')); },
   clipboard: async () => (await readClip()).map((url) => ({ url, kind: kindOf(url) })),
-  addTorrentFile: (p) => { if (extOf(p) !== 'torrent') throw Object.assign(new Error(), { code: 'url' }); return m.add({ url: pathToFileURL(p).href, localTorrent: true, name: path.basename(p, '.torrent') }); },
+  addTorrentFile: async (p) => { if (extOf(p) !== 'torrent') throw Object.assign(new Error(), { code: 'url' }); return m.addTorrentFile(p); },
   start: (ids) => each(ids, (i) => m.start(i)), resume: (ids) => each(ids, (i) => m.resume(i)), pause: (ids) => each(ids, (i) => m.pause(i)),
   pauseAll: () => m.pauseAll(), resumeAll: () => m.resumeAll(), redownload: (ids) => each(ids, (i) => m.redownload(i)),
   remove: (ids, files) => m.remove(ids, files), clearCompleted: () => m.clearCompleted(), move: (ids, d) => m.move(ids, d),

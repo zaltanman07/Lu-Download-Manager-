@@ -10,6 +10,7 @@ class LuError extends Error {
     this.fatal = !!opts.fatal;
     this.status = opts.status;
     this.retryAfter = opts.retryAfter;
+    this.refused = !!opts.refused; // sunucu ek bağlantı istemiyor
   }
 }
 
@@ -46,10 +47,25 @@ class Limiter {
   }
 }
 
-const RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i;
+const RESERVED = /^(con|prn|aux|nul|conin\$|conout\$|com[\d¹²³]|lpt[\d¹²³])(\..*)?$/i;
+
+/** Adı ve uzantıyı ayırır. "x.tar.gz" bütün kalır; "Dr. Kim vs. Hyde" gibi cümle parçaları uzantı sayılmaz. */
+function splitExt(name) {
+  const m = /^(.+?)((?:\.tar)?\.[\p{L}\p{N}_~-]{1,16})$/iu.exec(name);
+  return m ? [m[1], m[2]] : [name, ''];
+}
+
+/** Adı bayt sınırına sığdırır; uzantı korunur, emoji ortasından bölünmez. */
+function fitName(name, max) {
+  if (Buffer.byteLength(name) <= max) return name;
+  const [base, ext] = splitExt(name), room = Math.max(8, max - Buffer.byteLength(ext));
+  let out = '', size = 0;
+  for (const ch of base) { size += Buffer.byteLength(ch); if (size > room) break; out += ch; }
+  return out.replace(/[. ]+$/, '') + ext;
+}
 
 function sanitizeName(name) {
-  let n = String(name || '')
+  let n = String(name || '').toWellFormed()
     .replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
     .replace(/[<>:"/\\|?*]/g, '_')
     .replace(/\s+/g, ' ')
@@ -58,34 +74,63 @@ function sanitizeName(name) {
   if (!n || /^\.+$/.test(n)) n = 'indirme';
   if (RESERVED.test(n)) n = '_' + n;
   // Dosya sistemleri 255 bayt ile sınırlı; ".lupart" ve " (n)" için pay bırak.
-  if (Buffer.byteLength(n) > 220) {
-    const ext = path.extname(n).slice(0, 20);
-    let base = n.slice(0, n.length - path.extname(n).length);
-    while (Buffer.byteLength(base + ext) > 220) base = base.slice(0, -1);
-    n = base + ext;
-  }
-  return n;
+  return fitName(n, 220);
 }
 
 function exists(p) {
-  return fs.promises.access(p).then(() => true, () => false);
+  return fs.promises.lstat(p).then(() => true, () => false);
 }
 
-/** Klasörde boş bir ad bulur: dosya.zip, dosya (2).zip, ... */
-async function uniquePath(dir, name, taken = () => false) {
-  const ext = path.extname(name);
-  const base = name.slice(0, name.length - ext.length);
-  for (let i = 1; ; i++) {
-    const p = path.join(dir, i === 1 ? name : `${base} (${i})${ext}`);
-    if (!taken(p) && !(await exists(p))) return p;
+/**
+ * Boş ad dağıtır: dosya.zip, dosya (2).zip, ... Verilen ad bırakılana kadar başkasına verilmez;
+ * yoksa aynı anda başlayan ya da biten iki indirme birbirinin üstüne yazar.
+ */
+class Names {
+  constructor() { this.held = new Set(); }
+  // Windows ve macOS büyük/küçük harf ayırmaz.
+  key(p) { return path.resolve(p).toUpperCase(); }
+  hold(p) { if (p) this.held.add(this.key(p)); }
+  release(p) { if (p) this.held.delete(this.key(p)); }
+  * candidates(dir, name, suffix) {
+    if (process.platform === 'win32') name = fitName(name, Math.max(40, 240 - dir.length)); // eski programlar 260 karakterden uzun yolu açamaz
+    const [base, ext] = splitExt(name);
+    for (let i = 1; i < 10000; i++) {
+      const p = path.join(dir, (i === 1 ? name : `${base} (${i})${ext}`) + suffix);
+      if (!this.held.has(this.key(p))) yield p;
+    }
+    throw new LuError('disk', 'boş ad bulunamadı', { fatal: true });
+  }
+  async claim(dir, name, suffix = '') {
+    for (const p of this.candidates(dir, name, suffix)) { this.hold(p); if (!(await exists(p))) return p; this.release(p); }
+  }
+  claimSync(dir, name) {
+    for (const p of this.candidates(dir, name, '')) if (!fs.existsSync(p)) { this.hold(p); return p; }
+  }
+}
+
+/** Windows'ta virüs tarayıcı ya da dizin oluşturucu dosyayı kısa süre kilitleyebilir; vazgeçmeden önce bekleyip dene. */
+async function moveFile(from, to) {
+  for (let i = 0; ; i++) {
+    try { return await fs.promises.rename(from, to); }
+    catch (e) {
+      if (process.platform !== 'win32' || i > 11 || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e;
+      await sleep(Math.min(1000, 50 * 2 ** i));
+    }
   }
 }
 
 function writeJsonAtomic(file, data) {
   const tmp = file + '.tmp';
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 });
+  fs.writeFileSync(tmp, JSON.stringify(data), { mode: 0o600, flush: true });
   fs.renameSync(tmp, file);
+}
+/** Arayüzü bekletmeden yazar. Diske inmeden eskisinin yerine geçmez; keep() hayır derse yazılan atılır. */
+async function writeJsonSafe(file, data, keep = () => true) {
+  const tmp = file + '.yeni';
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
+  await fs.promises.writeFile(tmp, JSON.stringify(data), { mode: 0o600, flush: true });
+  if (keep()) fs.renameSync(tmp, file); else await fs.promises.rm(tmp, { force: true });
 }
 
 function readJson(file, fallback) {
@@ -97,4 +142,4 @@ function readJson(file, fallback) {
   }
 }
 
-module.exports = { LuError, sleep, Limiter, sanitizeName, uniquePath, exists, writeJsonAtomic, readJson };
+module.exports = { LuError, sleep, Limiter, sanitizeName, fitName, splitExt, Names, moveFile, exists, writeJsonAtomic, writeJsonSafe, readJson };

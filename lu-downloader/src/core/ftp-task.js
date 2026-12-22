@@ -8,7 +8,7 @@ const { normalize } = require('./http-task');
 
 /** FTP / FTPS: tek bağlantı, kaldığı yerden devam eder. */
 class FtpTask {
-  constructor(item, ctx) { this.item = item; this.ctx = ctx; this.abort = new AbortController(); this.client = null; }
+  constructor(item, ctx) { this.item = item; this.ctx = ctx; this.abort = new AbortController(); this.client = null; this.safe = null; this.tls = false; }
   stop() { this.abort.abort(); if (this.client) this.client.close(); }
 
   async run() {
@@ -17,6 +17,8 @@ class FtpTask {
       try { return await this.once(); }
       catch (e) {
         if (this.abort.signal.aborted) throw new LuError('aborted');
+        // Sunucu şifreli bağlantı istiyor: hemen TLS ile yeniden bağlan.
+        if (e instanceof ftp.FTPError && !this.tls && !/^ftps:/i.test(this.item.url) && /\b(tls|ssl)\b|encrypt|secure/i.test(e.message)) { this.tls = true; attempt = 0; continue; }
         const err = e instanceof ftp.FTPError
           ? new LuError(e.code === 530 ? 'auth' : 'ftp', e.message, { fatal: [530, 550, 553].includes(e.code) })
           : normalize(e);
@@ -27,16 +29,27 @@ class FtpTask {
     }
   }
 
+  /** O ana kadar inenleri diske işler (bkz. HttpTask.checkpoint). */
+  async checkpoint() {
+    if (!this.fh) return;
+    const snap = { segments: [], downloaded: this.item.downloaded };
+    await this.fh.datasync();
+    this.safe = snap;
+  }
+
   async once() {
     const it = this.item;
     const u = new URL(it.url);
     const saved = this.ctx.httpOptions(it).authFor(u.host);
     const c = (this.client = new ftp.Client(30000));
+    const ftps = u.protocol === 'ftps:';
     await c.access({
-      host: u.hostname, port: Number(u.port) || (u.protocol === 'ftps:' ? 990 : 21),
+      host: u.hostname, port: Number(u.port) || (ftps ? 990 : 21),
       user: decodeURIComponent(u.username) || (saved && saved.user) || 'anonymous',
       password: decodeURIComponent(u.password) || (saved && saved.pass) || 'guest',
-      secure: u.protocol === 'ftps:' ? 'implicit' : false,
+      secure: ftps && u.port !== '21' ? 'implicit' : ftps || this.tls,
+      // ftp:// adresinde şifreleme zaten vaat edilmez; sunucunun kendi imzaladığı sertifika da düz metinden iyidir.
+      ...(ftps ? {} : { secureOptions: { rejectUnauthorized: false } }),
     });
     const remote = decodeURIComponent(u.pathname);
     const size = await c.size(remote).catch(() => -1);
@@ -46,10 +59,11 @@ class FtpTask {
       await this.ctx.onMeta(it, { name: sanitizeName(path.posix.basename(remote)), type: '' });
     }
     const st = fresh ? null : await fs.promises.stat(it.partPath).catch(() => null);
-    const start = st ? st.size : 0;
+    const start = st ? Math.min(st.size, it.downloaded) : 0;
     it.downloaded = start;
+    this.safe = { segments: [], downloaded: start };
     if (size > 0 && start === size) return;
-    const fh = await fs.promises.open(it.partPath, start ? 'r+' : 'w');
+    const fh = (this.fh = await fs.promises.open(it.partPath, start ? 'r+' : 'w'));
     let pos = start;
     try {
       const sink = new Writable({
@@ -65,7 +79,11 @@ class FtpTask {
         },
       });
       await c.downloadTo(sink, remote, start);
-    } finally { await fh.close(); }
+    } finally {
+      this.fh = null;
+      if (pos !== size) await fh.datasync().catch(() => {});
+      await fh.close();
+    }
     if (size >= 0 && pos !== size) throw new LuError('incomplete');
     it.size = pos;
   }

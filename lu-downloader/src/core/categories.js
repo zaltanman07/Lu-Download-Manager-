@@ -13,6 +13,9 @@ const DEFAULT_CATEGORIES = [
   { id: 'other', name: 'Diğer', dir: 'Diğer', hosts: [], exts: [] },
 ];
 
+/** İndirilebilir dosya uzantıları; web sayfası ve betik uzantıları bunların dışındadır. */
+const FILE_EXTS = new Set(DEFAULT_CATEGORIES.flatMap((c) => c.exts));
+
 function extOf(name) { return path.extname(name || '').slice(1).toLowerCase(); }
 
 function hostMatches(host, rule) {
@@ -35,4 +38,4 @@ function categorize(cats, { name, url, type }) {
   return cats.some((c) => c.id === 'other') ? 'other' : cats[cats.length - 1].id;
 }
 
-module.exports = { DEFAULT_CATEGORIES, categorize, extOf, hostMatches };
+module.exports = { DEFAULT_CATEGORIES, FILE_EXTS, categorize, extOf, hostMatches };
