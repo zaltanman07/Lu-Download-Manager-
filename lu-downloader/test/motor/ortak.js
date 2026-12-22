@@ -17,7 +17,7 @@ async function go(par = 6) {
   for (const s of skipped) console.log('ATLANDI:', s);
   console.log(`${path.basename(process.argv[1], '.js')}: ${cases.length - bad.length} deneme geçti, ${bad.length} sorun${skipped.length ? `, ${skipped.length} atlandı` : ''}`); process.exit(bad.length ? 1 : 0);
 }
-const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), name));
+const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), name + 'Çağrı ğüşİı ')); // Türkçe harfli, boşluklu klasör her yerde sınansın
 const mgr = (clean, s, dir) => { const m = h.manager(s, dir); clean(async () => { await m.close(); fs.rmSync(m.root, { recursive: true, force: true, maxRetries: 5 }); }); return m; };
 const srv = async (clean, c) => { const s = await h.server(c); clean(() => s.close()); return s; };
 /** 127.0.0.1 için kendinden imzalı sertifika. */

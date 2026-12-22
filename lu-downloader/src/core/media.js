@@ -8,7 +8,8 @@ const { MEDIA_HOSTS } = require('./links');
 const { LuError, sanitizeName, trimEnd } = require('./util');
 
 async function baseArgs(ctx, item, url) {
-  const a = ['--ignore-config', '--no-warnings', '--no-update', '--ffmpeg-location', ctx.tools.ffdir, '--socket-timeout', '30',
+  // Kodlama verilmezse yt-dlp Windows'ta yerel kod sayfasıyla yazar: Türkçe harfli klasör ve başlık bozulur.
+  const a = ['--ignore-config', '--no-warnings', '--no-update', '--encoding', 'utf-8', '--ffmpeg-location', ctx.tools.ffdir, '--socket-timeout', '30',
     // YouTube imza çözümü bir JS çalıştırıcısı ister; uygulamanın kendi Node'u kullanılır.
     '--js-runtimes', `node:${process.execPath}`,
     // Boş değer yt-dlp'ye "doğrudan bağlan" demektir; ortam değişkenine düşmesin.

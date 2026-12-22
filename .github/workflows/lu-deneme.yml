@@ -18,18 +18,11 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
       - run: npm ci --omit=dev
-      - run: git fetch -q --depth 5 origin claude/gallant-volta-7d16as && git worktree add -f ../eski2 821a3ac && cp -r node_modules ../eski2/lu-downloader/ && cp test/hiz.js test/helpers.js ../eski2/lu-downloader/test/
-      - name: Eski ve yeni motor
+      - name: Hangi adım sınırlıyor
         run: |
           A=https://redirector.gvt1.com/edgedl/android/studio/ide-zips/2024.2.1.11/android-studio-2024.2.1.11-windows.zip
-          for i in 1 2 3; do for k in ../eski2/lu-downloader .; do echo "== $k"; node $k/test/hiz.js ag $A 1; done; done
-          for n in 16 32 32 16; do echo "== yeni, $n bağlantı"; node test/hiz.js ag $A 1 $n; done
-          for i in 1 2 3; do for k in ../eski2/lu-downloader .; do echo "== $k"; node $k/test/hiz.js ag https://dl.google.com/go/go1.23.4.windows-amd64.zip 3; done; done
-      - name: exFAT disk
-        run: |
-          printf 'create vdisk file=C:\\ex.vhdx maximum=6000 type=expandable\nselect vdisk file=C:\\ex.vhdx\nattach vdisk\ncreate partition primary\nformat fs=exfat quick\nassign letter=X\n' > dp.txt; diskpart //s dp.txt | tail -3
-          export LU_DIZIN='X:\\'; node test/hiz.js ag https://dl.google.com/go/go1.23.4.windows-amd64.zip 3
-      - run: node test/hiz.js profil https://redirector.gvt1.com/edgedl/android/studio/ide-zips/2024.2.1.11/android-studio-2024.2.1.11-windows.zip
+          node test/tavan.js $A "at:16 tek:16 toplu:16 ham:16 isci2:16 curl:16 at:32 tek:32 toplu:32 ham:32 isci2:32 curl:32" 2
+          node test/tavan.js https://dl.google.com/go/go1.23.4.windows-amd64.zip "tek:16 toplu:16 ham:16 isci2:16 curl:16" 4
   motor:
     if: ${{ contains(github.event.head_commit.message, '[deneme]') }}
     runs-on: windows-latest

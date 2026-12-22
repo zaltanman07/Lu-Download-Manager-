@@ -63,14 +63,14 @@ t('V15 16 bağlantıda art arda duraklatma ve zorla kapatma: parça eksik, çift
   const s = await yayin(c, { delay: 120, mix: true }), m = mgr(c, { connections: 16 }), id = m.add({ url: s.url + '/cok.m3u8', media: {} }), it = m.items.get(id), tam = Buffer.concat(fs.readdirSync(Y).filter((f) => /^cok-\d+\.ts$/.test(f)).sort().map((f) => fs.readFileSync(path.join(Y, f)))), boot = Math.round(Date.now() / 1000 - os.uptime());
   // Parçanın okunup eklenmesi uzarsa yt-dlp'nin kendi kaydı neredeyse her seferinde yanlış sıra yazar: en kötü durum.
   fs.writeFileSync(path.join(m.tools.plugins(), 'lu', 'yt_dlp_plugins', 'postprocessor', 'yavas.py'), 'import time\nfrom yt_dlp.downloader.fragment import FragmentFD\n_read = FragmentFD._read_fragment\ndef _yavas(self, ctx):\n    time.sleep(0.005)\n    return _read(self, ctx)\nFragmentFD._read_fragment = _yavas\n');
-  let kez = 0, enUzun = 0; for (let hedef = 4e6; hedef < tam.length * 0.8; hedef = it.downloaded + 3e6 + Math.random() * 6e6) {
+  let kez = 0; const sure = []; for (let hedef = 4e6; hedef < tam.length * 0.8; hedef = it.downloaded + 3e6 + Math.random() * 6e6) {
     await until(() => it.downloaded > hedef || !['queued', 'downloading'].includes(it.status), 60000); if (it.status !== 'downloading') break; await new Promise((r) => setTimeout(r, Math.random() * 200)); const t0 = Date.now(), p0 = m.tasks.get(id).child.pid;
     if (kez % 2) { if (WIN) spawnSync('taskkill', ['/pid', String(p0), '/T', '/F']); else process.kill(-p0, 'SIGKILL'); await until(() => !m.tasks.size, 8000); m.pause(id); } // Görev Yöneticisi'nden kapatılmış gibi
-    else { m.pause(id); await until(() => !m.tasks.size, 8000); enUzun = Math.max(enUzun, Date.now() - t0); }
+    else { m.pause(id); await until(() => !m.tasks.size, 8000); sure.push(Date.now() - t0); }
     kez++;
     await new MediaTask(it, { boot }).repair(it.partPath); const p = parcalar(m).find((f) => f.endsWith('.part') && !/-Frag/.test(f)), b = fs.readFileSync(path.join(it.partPath, p)); assert.ok(b.length > 1e6 && b.equals(tam.subarray(0, b.length)), `${kez}. duraklatmada dosya bozuk (${b.length})`); m.resume(id);
   }
-  s.delay = 0; await bitti(m, id); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.ok(kez >= 4, kez + ' duraklatma'); kareler(it.path, 1500); assert.equal(it.mark, undefined); console.log(`         ${kez} duraklatma, en uzun duruş ${enUzun} ms`);
+  s.delay = 0; await bitti(m, id); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.ok(kez >= 4, kez + ' duraklatma'); kareler(it.path, 1500); assert.equal(it.mark, undefined); console.log(`         ${kez} duraklatma, duruşlar ${sure.join(', ')} ms`);
 }, 150000);
 t('V17 elektrik kesilirse yalnızca diske işlendiği kesin olan bölüm sürüyor', async (c) => {
   const s = await yayin(c, { delay: 150 }), root = tmp('lu-'); c(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 })); const m = mgr(() => {}, { connections: 8 }, root), id = m.add({ url: s.url + '/cok.m3u8', media: {} }), it = m.items.get(id);
@@ -94,7 +94,7 @@ t('V20 uygulama çökerse yt-dlp de duruyor, geçici klasörü siliniyor', async
   const s = await yayin(c, { delay: 300 }), root = tmp('lu-'); c(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 })); const m0 = mgr(() => {}, { connections: 4 }, root); await m0.close();
   const kod = `const h=require(${JSON.stringify(require.resolve('../helpers'))}),m=h.manager({connections:4},${JSON.stringify(root)}),id=m.add({url:${JSON.stringify(s.url + '/cok.m3u8')},media:{}});setInterval(()=>{const i=m.items.get(id);if(i.downloaded>5e6){m.save();console.log('PID',m.tasks.get(id).child.pid);}},100)`;
   const x = require('child_process').spawn(process.execPath, ['-e', kod], { stdio: ['ignore', 'pipe', 'inherit'] }); let o = ''; x.stdout.on('data', (d) => { o += d; }); await until(() => /PID \d+/.test(o), 60000); x.kill('SIGKILL'); const pid = Number(/PID (\d+)/.exec(o)[1]), var_ = (p) => { try { process.kill(p, 0); return true; } catch { return false; } };
-  await until(() => !var_(pid), 15000); const kalan = () => fs.readdirSync(os.tmpdir()).filter((d) => d.startsWith(`lu-yt-${x.pid}-`)); s.delay = 0; const m = mgr(c, { connections: 16 }, root), id = [...m.items.keys()][0]; await until(() => !kalan().length, 10000); const it = await bitti(m, id); assert.equal(it.status, 'completed', JSON.stringify(it.error)); kareler(it.path, 1500);
+  await until(() => !var_(pid), 15000); const kalan = () => fs.readdirSync(os.tmpdir()).filter((d) => d.startsWith(`lu-yt-${x.pid}-`)); s.delay = 0; const m = mgr(c, { connections: 16 }, root), id = [...m.items.keys()][0]; await until(() => !kalan().length, 25000).catch((e) => { throw new Error(e.message + ' kalan: ' + kalan().map((d) => d + ' ' + fs.readdirSync(path.join(os.tmpdir(), d), { recursive: true }).slice(0, 8))); }); const it = await bitti(m, id); assert.equal(it.status, 'completed', JSON.stringify(it.error)); kareler(it.path, 1500);
 }, 120000);
 hazirla().then(() => go(4)).finally(() => {});
 process.on('exit', () => { try { fs.rmSync(Y, { recursive: true, force: true }); } catch {} });

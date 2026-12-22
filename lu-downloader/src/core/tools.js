@@ -43,7 +43,7 @@ class Tools {
     // Uygulama aniden kapandıysa geride kalan oturum çerezi dosyalarını sil.
     try { for (const f of fs.readdirSync(dir)) if (f.startsWith('oturum-')) fs.rmSync(path.join(dir, f), { force: true }); } catch {}
     // yt-dlp'nin çalışırken açtığı geçici klasörler: sahibi artık çalışmıyorsa sil.
-    fs.readdir(os.tmpdir(), (_e, all = []) => { for (const d of all) { const pid = Number((/^lu-yt-(\d+)-/.exec(d) || [])[1]); if (pid && !alive(pid)) fs.rm(path.join(os.tmpdir(), d), { recursive: true, force: true }, () => {}); } });
+    fs.readdir(os.tmpdir(), (_e, all = []) => { for (const d of all) { const pid = Number((/^lu-yt-(\d+)-/.exec(d) || [])[1]); if (pid && !alive(pid)) fs.rm(path.join(os.tmpdir(), d), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }, () => {}); } });
     // Linux/macOS: sistemde FFmpeg kuruluysa o kullanılır (dağıtıma uygun derlenmiştir).
     this.ffdir = dir;
     if (process.platform !== 'win32') {
