@@ -170,6 +170,17 @@ for (const [name, stall, slow] of [['susan', true, 0], ['çok yavaş', false, 40
   } }), m = manager({ connections: 6 });
   try { const t = Date.now(), it = await settle(m, m.add({ url: s.url + '/a.zip' })), ms = Date.now() - t; good(it); assert.equal(bad, 3); assert.ok(ms < 3000, `${ms} ms sürdü`); } finally { await m.close(); s.close(); }
 });
+test('Windows: inen dosya internetten geldi diye işaretli kalıyor', { skip: process.platform !== 'win32' && 'yalnızca Windows' }, async () => {
+  const mark = (f) => fs.readFileSync(f + ':Zone.Identifier', 'utf8'), web = /ZoneId=3/;
+  for (const [o, path] of [[{ delay: 6 }, '/a.zip'], [{ noRange: true }, '/b.zip'], [{ delay: 6, data: require('crypto').randomBytes(3e7) }, '/c.exe']]) {
+    const s = await server(o), m = manager({ connections: 6 });
+    try {
+      const id = m.add({ url: s.url + path }), it = m.items.get(id);
+      if (o.delay) { await until(() => it.downloaded > 1e6); m.pause(id); await until(() => it.status === 'paused' && !m.tasks.has(id)); assert.match(mark(it.partPath), web); m.resume(id); }
+      await settle(m, id); assert.equal(it.status, 'completed'); assert.match(mark(it.path), web);
+    } finally { await m.close(); s.close(); }
+  }
+});
 t('inen program hemen açılabiliyor', { data: fs.readFileSync(process.execPath) }, { connections: 8 }, async (s, m) => {
   const it = await settle(m, m.add({ url: s.url + (process.platform === 'win32' ? '/a.exe' : '/a.bin') })); assert.ok(m.settled(it.id)); await m.settled(it.id); fs.chmodSync(it.path, 0o755);
   assert.equal(require('child_process').execFileSync(it.path, ['-p', '6*7']).toString().trim(), '42');

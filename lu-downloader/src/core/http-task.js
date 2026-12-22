@@ -2,11 +2,11 @@
 const fs = require('fs');
 const { request, parseHead, httpError, decompress, isPage } = require('./http');
 const { FILE_EXTS, extOf } = require('./categories');
-const { LuError, sleep, sparse } = require('./util');
+const { LuError, sleep, sparse, markWeb } = require('./util');
 
 const MIN_SPLIT = 128 * 1024; // bundan küçük parça bölünmez
 const RESCUE_MS = 250; // sonlarda, susan bağlantının kalanı en erken bu kadar sonra boştakine geçer
-const MIN_GAIN = 0.35; // sn: bitmesine bundan az kalan parçayı bölmek zaman kazandırmaz
+const MIN_GAIN = 0.35; // sn: bitmesine bundan az kalan parçayı bölmek zaman kazandırmaz (çabuk yanıt veren sunucuda daha da azı, bkz. gain)
 const STALL_MS = 15000; // veri akarken duran bağlantı bu kadar beklenir
 const STALL_FAST = 6000; // diğer bağlantılar akarken takılan bağlantı bu kadar beklenir
 const SILENT_MS = 8000, STEAL_MS = 2500; // hiç yanıt vermeyen bağlantı: başkaları akarken bu kadar beklenir / işsiz kalan bağlantı parçasını bu kadar sonra alabilir
@@ -160,7 +160,7 @@ class HttpTask {
     for (;;) {
       const resuming = it.segments.length > 0;
       const seg = resuming ? it.segments.find((g) => g.p <= g.e) : null;
-      if (resuming && !seg) return;
+      if (resuming && !seg) return markWeb(it.partPath); // hepsi inmiş, yalnızca adını almamış
       const before = it.downloaded;
       try {
         const o = this.opts({ timeout: 90000 }); // dosyayı o an hazırlayan sunucular geç yanıt verir
@@ -199,6 +199,7 @@ class HttpTask {
         } else it.finalUrl = url;
         if (!this.fh) {
           this.fh = await fs.promises.open(it.partPath, seg ? 'r+' : 'w+');
+          await markWeb(it.partPath); // sonda yapılsa Windows diske yazmakla meşgulken yarım saniye beklerdi; ad değişince de kalır
           if (it.resumable) await this.prepare(!seg);
         }
         if (!it.resumable) { await this.plain(res, head); return; }
@@ -356,6 +357,7 @@ class HttpTask {
     const it = this.item, busy = this.owners();
     const known = [...this.workers].map(rateOf).filter(Boolean);
     const avg = known.length ? known.reduce((a, b) => a + b, 0) / known.length : 0;
+    const gain = this.ttfb ? Math.min(MIN_GAIN, Math.max(0.06, (this.ttfb * 3) / 1000)) : MIN_GAIN; // yeni isteğin yanıtı da beklenecek
     let best = null, bestTime = 0, bestRate = 1;
     for (const g of it.segments) {
       const w = busy.get(g), left = g.e - g.p + 1 - (w ? w.held : 0);
@@ -363,7 +365,7 @@ class HttpTask {
       if (this.take(g, w)) return this.near(g);
       if (left < MIN_SPLIT * 2) continue;
       const v = rateOf(w) || avg || 1, time = left / v;
-      if (time > bestTime && (!avg || time > MIN_GAIN)) { best = g; bestTime = time; bestRate = v; }
+      if (time > bestTime && (!avg || time > gain)) { best = g; bestTime = time; bestRate = v; }
     }
     if (!best) return this.rescue(busy);
     const at = best.p + (busy.has(best) ? busy.get(best).held : 0), left = best.e - at + 1, mine = rate || avg || bestRate; // at: sıradaki alınacak bayt

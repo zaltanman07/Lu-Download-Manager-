@@ -5,9 +5,10 @@
 const http = require('http'); const crypto = require('crypto'); const fs = require('fs'); const os = require('os'); const path = require('path');
 const { spawn, spawnSync } = require('child_process'); const { manager, until, sha } = require('./helpers');
 const IDM = process.argv[2]; const D = crypto.randomBytes(80 * 2 ** 20); const want = sha(D);
-let seed = 1; let size = D.length; let open = 0; let peak = 0;
+let seed = 1; let size = D.length; let open = 0; let peak = 0; let hello = 0; // hello: ilk isteğin geldiği an
 const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
 const srv = http.createServer((q, r) => {
+  hello ||= Date.now(); if (q.url.includes('kucuk')) return r.end(D.subarray(0, 50000));
   const s = q.socket; s.rate ||= (0.25 + 2.25 * rnd() ** 2) * 2 ** 20;
   const m = /(\d+)-(\d*)/.exec(q.headers.range || ''); let p = m ? +m[1] : 0; const e = m && m[2] ? +m[2] : D.length - 1;
   peak = Math.max(peak, ++open); r.on('close', () => open--);
@@ -27,6 +28,11 @@ async function idm(url, name, _, again = true) {
   let done = 0;
   try { await until(() => { if (!fs.existsSync(f) || !fs.statSync(f).size) return false; done ||= Date.now(); try { fs.closeSync(fs.openSync(f, 'r+')); return true; } catch { return false; } }, 45000 + size / 4e4); } catch { shot('idm-takildi-' + name); console.log('IDM indirmeyi bitirmedi:', name, 'geçici klasöründe:', spawnSync('powershell', ['-NoProfile', '-Command', 'Get-ChildItem $env:APPDATA\\IDM\\DwnlData -Recurse -File | Sort-Object LastWriteTime | Select-Object -Last 12 | % { $_.Name + " " + $_.Length + " " + $_.LastWriteTime.ToString("HH:mm:ss") }'], { encoding: 'utf8' }).stdout.replace(/\s+/g, ' '), fs.readdirSync(dir)); return again ? idm(url, 'y' + name, _, false) : { s: NaN }; }
   return { s: (done - t) / 1000, k: (Date.now() - t) / 1000, h: sha(fs.readFileSync(f)) };
+}
+/** IDM komut satırından, Lu programın içinden başlatılıyor: IDM'in komutu alıp ilk isteği göndermesi (sn) ayrıca ölçülür ki fark olduğundan büyük görünmesin. */
+async function lag(base) {
+  const a = []; for (let i = 0; i < 7; i++) { const n = `kucuk${process.hrtime.bigint()}.bin`, t = Date.now(); hello = 0; await idm(`${base}/${n}`, n); if (hello) a.push((hello - t) / 1000); }
+  console.log('IDM ilk isteğe kadar:', a.map((x) => x.toFixed(2)).join(' '), 'sn'); return med(a);
 }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 /** IDM'in bağlantı sayısı ayarı kayıt defterindedir; açılışta okunur. Tutup tutmadığı sunucudaki bağlantı sayısından görülür. */
@@ -53,10 +59,10 @@ const best = (T) => `${T.lu.filter((x, i) => x < T.idm[i]).length}/${T.idm.filte
   if (only.includes('varsayilan')) await race('varsayilan', [111, 122, 133, 144, 155, 166], 0);
   if (only.includes('en-yuksek')) { await idmWith(32); await race('en-yuksek', [211, 222, 233, 244, 255, 266], 0); }
   // Gerçek internet: aynı dosyalar, dönüşümlü; IDM o anki ayarıyla, Lu otomatik
-  if (only.includes('internet')) for (const n of [32, 0]) for (const [real, rounds] of (await idmWith(n), [['https://nodejs.org/dist/v22.12.0/node-v22.12.0-win-x64.zip', 5], ['https://dl.google.com/go/go1.23.4.windows-amd64.zip', 5], ['https://redirector.gvt1.com/edgedl/android/studio/ide-zips/2024.2.1.11/android-studio-2024.2.1.11-windows.zip', 3]])) {
+  if (only.includes('internet')) for (const n of [32, 0]) { await idmWith(n); const late = await lag(base); for (const [real, rounds] of [['https://nodejs.org/dist/v22.12.0/node-v22.12.0-win-x64.zip', 7], ['https://dl.google.com/go/go1.23.4.windows-amd64.zip', 7], ['https://redirector.gvt1.com/edgedl/android/studio/ide-zips/2024.2.1.11/android-studio-2024.2.1.11-windows.zip', 3]]) {
     const R = { lu: [], idm: [], k: [] }, host = `${new URL(real).hostname}, IDM ${n || 'varsayılan'}`; let same = new Set();
     for (let i = 0; i < rounds; i++) for (const who of i % 2 ? ['idm', 'lu'] : ['lu', 'idm']) { const u = `${real}?${who}${n}${i}`, f = `g${who}${n}${i}.zip`; size = 0; for await (const c of (await fetch(u)).body) size += c.length; /* sunucunun önbelleği iki program için de dolu olsun */ const r = await (who === 'lu' ? lu : idm)(u, f, 0); R[who].push(r.s); if (r.k) R.k.push(r.k); if (r.h) same.add(r.h); console.log(`${host} | ${who} | ${r.s.toFixed(2)} sn${r.k ? ` (bıraktığı an ${r.k.toFixed(2)})` : ''} | ${(r.h || '').slice(0, 12)}`); }
-    sum.push(`${host}: Lu ${med(R.lu).toFixed(2)} IDM ${med(R.idm).toFixed(2)} (${med(R.k).toFixed(2)}) sn, Lu ${best(R)} turda önde${same.size > 1 ? ', DOSYALAR FARKLI' : ''}`);
-  }
+    sum.push(`${host}: Lu ${med(R.lu).toFixed(2)} IDM ${med(R.idm).toFixed(2)} (${med(R.k).toFixed(2)}) sn, Lu ${best(R)} turda önde; IDM'in başlama payı (${late.toFixed(2)} sn) düşülünce ${(med(R.idm) - late).toFixed(2)} sn, ${best({ lu: R.lu, idm: R.idm.map((x) => x - late) })}${same.size > 1 ? ', DOSYALAR FARKLI' : ''}`);
+  } }
   console.log('ORTANCA\n' + sum.join('\n')); process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

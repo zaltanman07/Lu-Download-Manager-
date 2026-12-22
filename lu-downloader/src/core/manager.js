@@ -772,7 +772,7 @@ class Manager extends EventEmitter {
     } finally { this.names.release(to); }
     it.path = to; it.name = path.basename(to); it.replacePath = null;
     if (outputs) await this.dropPart(it); else { it.partPath = null; this.names.release(part); }
-    await markWeb(to);
+    if (it.kind !== 'http') await markWeb(to); // HTTP indirmesi baştan işaretlenir
     const s = this.settle(to, it.kind === 'http' && it.size >= sparse.min).catch(() => {}).finally(() => { if (this.settling.get(it.id) === s) this.settling.delete(it.id); });
     this.settling.set(it.id, s);
   }
