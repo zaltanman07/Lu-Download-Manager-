@@ -8,6 +8,8 @@ const test = (v) => VIEWS[v] || (v.startsWith('c:') ? (i) => i.category === v.sl
 const pct = (i) => (i.status === 'completed' ? 1 : i.size > 0 ? Math.min(1, i.downloaded / i.size) : 0);
 const eta = (i) => (i.status === 'downloading' && i.speed > 0 && i.size > 0 ? (i.size - i.downloaded) / i.speed : NaN);
 
+/** Canlı yayın kaydı duraklatılmaz, bitirilir. */
+const taping = (i) => i.onair && i.status === 'downloading';
 /** Bağlantısı ölmüş olabilir mi? O zaman satırda yeni bağlantı düğmesi de çıkar. */
 const dead = (i) => i.status === 'error' && i.kind !== 'torrent' && ((i.error.code === 'http' && [401, 403, 404, 410].includes(i.error.status)) || ['webpage', 'differs', 'dns'].includes(i.error.code));
 
@@ -19,7 +21,7 @@ function statusText(i) {
   if (i.status === 'paused') return T('Duraklatıldı');
   if (i.status === 'queued') return i.behind ? T('Site ikinci indirmeye izin vermedi, öteki bitince başlar') : i.retryAt > Date.now() ? T('Yeniden denenecek') : (S.meta.queues.find((q) => q.id === i.queue) || {}).active === false ? T('Kuyruk durduruldu') : T('Sırada');
   if (i.phase === 'merging') return T('Birleştiriliyor'); if (i.phase === 'metadata') return T('Eşler aranıyor'); if (i.phase === 'checking') return T('Doğrulanıyor');
-  return T('İndiriliyor');
+  return T(i.onair ? 'Canlı yayın kaydediliyor' : 'İndiriliyor');
 }
 
 function renderShell() {
@@ -80,13 +82,13 @@ function paintRow(r, i) {
   const c = r.children, sel = S.sel.has(i.id), run = i.status === 'downloading', done = i.status === 'completed';
   r.classList.toggle('sel', sel); r.setAttribute('aria-selected', sel);
   set(c[0], 'innerHTML', icon(i.category in P ? i.category : 'folder')); set(c[1].children[0], 'textContent', i.name); set(c[1].children[0], 'title', i.name);
-  const strip = c[1].children[1], sub = c[1].children[2], behind = i.status === 'queued' && i.behind, retry = behind || (i.status === 'queued' && i.retryAt > Date.now()), bar = !done && !retry && i.status !== 'error' && (i.downloaded > 0 || run);
+  const strip = c[1].children[1], sub = c[1].children[2], behind = i.status === 'queued' && i.behind, retry = behind || (i.status === 'queued' && i.retryAt > Date.now()), bar = !done && !retry && i.status !== 'error' && !taping(i) && (i.downloaded > 0 || run); // canlı yayının sonu belli değil, çubuk yerine durumu yazılır
   strip.style.display = bar ? '' : 'none'; if (bar) paintSegs(strip, i, 4);
   sub.style.display = bar ? 'none' : ''; set(sub, 'textContent', retry && !behind ? `${errText(i.error)} · ${T('Yeniden denenecek')}` : done && !i.phase ? `${T('Tamamlandı')} · ${new Date(i.finished).toLocaleString(LANG, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : statusText(i)); sub.classList.toggle('bad', (retry && !behind) || i.status === 'error');
   set(c[2], 'textContent', done || !i.downloaded ? (i.size >= 0 ? fmtSize(i.size) : '—') : i.size > 0 ? `${fmtPct(pct(i) * 100)} / ${fmtSize(i.size)}` : fmtSize(i.downloaded));
   set(c[3], 'textContent', run && !i.phase ? fmtSpeed(i.speed) : done || retry || i.status === 'error' ? '' : statusText(i)); set(c[4], 'textContent', run ? fmtTime(eta(i)) : '');
   const b = (a, ic, t) => `<button class="ib" tabindex="-1" data-r="${a}" title="${T(t)}" aria-label="${T(t)}">${icon(ic, 16)}</button>`;
-  set(c[5], 'innerHTML', (done ? b('reveal', 'folder', 'Klasörde göster') : ['downloading', 'queued'].includes(i.status) ? b('pause', 'pause', 'Duraklat') : i.status === 'error' ? (dead(i) ? b('renew', 'link', 'Yeni bağlantıyla sürdür') : '') + b('resume', 'retry', 'Sürdür') : i.status === 'paused' ? b('resume', 'play', 'Sürdür') : '') + b('remove', 'x', 'Sil'));
+  set(c[5], 'innerHTML', (done ? b('reveal', 'folder', 'Klasörde göster') : taping(i) ? b('pause', 'stop', 'Kaydı bitir') : ['downloading', 'queued'].includes(i.status) ? b('pause', 'pause', 'Duraklat') : i.status === 'error' ? (dead(i) ? b('renew', 'link', 'Yeni bağlantıyla sürdür') : '') + b('resume', 'retry', 'Sürdür') : i.status === 'paused' ? b('resume', 'play', 'Sürdür') : '') + b('remove', 'x', 'Sil'));
 }
 /** Dosyanın gerçekten inmiş aralıklarını çizer. */
 function paintSegs(cv, i, h) {
@@ -132,7 +134,7 @@ function itemMenu(x, y) {
   const ids = [...S.sel], its = ids.map((i) => S.items.get(i)).filter(Boolean), one = its.length === 1 ? its[0] : null, any = (f) => its.some(f); if (!its.length) return;
   menu(x, y, [
     ...(one && one.status === 'completed' ? [{ t: T('Aç'), k: 'Enter', run: () => call('open', one.id) }] : []), { t: T('Klasörde göster'), off: !one, run: () => call('reveal', one.id) }, null,
-    { t: T('Sürdür'), off: !any((i) => ['paused', 'error'].includes(i.status)), run: () => call('resume', ids) }, { t: T('Yeni bağlantıyla sürdür') + '…', off: !one || one.status === 'completed' || one.kind === 'torrent', run: () => renewDialog(one) }, { t: T('Hemen başlat'), off: !any((i) => ['paused', 'error', 'queued'].includes(i.status)), run: () => call('start', ids) }, { t: T('Duraklat'), off: !any((i) => ['downloading', 'queued'].includes(i.status)), run: () => call('pause', ids) }, { t: T('Yeniden indir'), off: any((i) => i.status === 'downloading'), run: () => call('redownload', ids) }, null,
+    { t: T('Sürdür'), off: !any((i) => ['paused', 'error'].includes(i.status)), run: () => call('resume', ids) }, { t: T('Yeni bağlantıyla sürdür') + '…', off: !one || one.status === 'completed' || one.kind === 'torrent' || taping(one), run: () => renewDialog(one) }, { t: T('Hemen başlat'), off: !any((i) => ['paused', 'error', 'queued'].includes(i.status)), run: () => call('start', ids) }, { t: T(its.every(taping) ? 'Kaydı bitir' : 'Duraklat'), off: !any((i) => ['downloading', 'queued'].includes(i.status)), run: () => call('pause', ids) }, { t: T('Yeniden indir'), off: any((i) => i.status === 'downloading'), run: () => call('redownload', ids) }, null,
     { t: T('En üste taşı'), run: () => call('move', ids, S.sort.d > 0 ? 'top' : 'bottom') }, { t: T('Yukarı taşı'), run: () => call('move', ids, S.sort.d > 0 ? 'up' : 'down') }, { t: T('Aşağı taşı'), run: () => call('move', ids, S.sort.d > 0 ? 'down' : 'up') }, { t: T('En alta taşı'), run: () => call('move', ids, S.sort.d > 0 ? 'bottom' : 'top') }, null,
     { t: T('Kategoriye taşı') + '…', run: () => menu(x, y, S.meta.categories.map((c) => ({ t: T(c.name), on: its.every((i) => i.category === c.id), run: () => call('update', ids, { category: c.id }) }))) }, { t: T('Bağlantıyı kopyala'), k: 'Ctrl C', run: copySel }, { t: T('Özellikler'), k: 'F2', off: !one, run: () => propsDialog(one) }, null, { t: T('Sil'), k: 'Del', danger: true, run: () => removeDialog(ids) },
   ]);

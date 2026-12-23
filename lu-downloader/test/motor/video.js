@@ -1,7 +1,7 @@
 'use strict';
 // Video indirme: şifreli HLS, DASH, düz dosya; duraklatma, ani kapanma, ölen bağlantı
 const { t, go, until, fs, tmp, WIN } = require('./ortak'); const os = require('os'); const assert = require('assert'); const path = require('path'); const { spawnSync } = require('child_process');
-const { hazirla, yayin, mgr, bitti, bak, dosya, ok, kareler, Y, HAVUZ } = require('./yayin');
+const { hazirla, yayin, canli, mgr, bitti, bak, dosya, ok, kareler, Y, HAVUZ } = require('./yayin');
 
 t('V1 şifreli HLS, ayrı ses, altyazı', async (c) => { const s = await yayin(c), m = mgr(c); const o = await m.inspectMedia({ url: s.url + '/ana.m3u8', headers: {} }); assert.deepEqual(o.heights.map((h) => h.height), [720, 360]); assert.ok(o.heights[0].size > 0, 'boyut tahmini yok'); assert.deepEqual(o.subtitles, ['tr']);
   const it = await bitti(m, m.add({ url: s.url + '/ana.m3u8', media: { quality: 'best', subs: 'tr' } })); ok(it); const b = bak(it.path); assert.equal(b.h, 720); assert.ok(b.tur.includes('audio'), JSON.stringify(b)); assert.ok(Math.abs(b.sure - 12) < 0.5); assert.deepEqual(dosya(m).sort(), ['Video/' + it.name, 'Video/' + it.name.replace('.mp4', '.srt')]); console.log('        ', it.name, it.size); }, 80000);
@@ -84,4 +84,33 @@ t('V24 eskimiş yt-dlp kendiliğinden yenileniyor, video yine bulunuyor ve iniyo
   eskit(); const it = await bitti(m, m.add({ url: s.url + '/ana.m3u8', media: { quality: '360' } })); ok(it); assert.equal(bak(it.path).h, 360); assert.equal(ist.length, 2);
   eskit(); kapali = true; await assert.rejects(m.inspectMedia({ url: s.url + '/ana.m3u8', headers: {} }), { code: 'media' }); assert.equal(ist.length, 1, 'güncelleme sunucusu kapalıyken asıl hata söylenmeli');
 }, 90000);
+// ── Canlı yayın ──
+const suruyor = async (s) => { const n = s.hits.length; await new Promise((r) => setTimeout(r, 1500)); return s.hits.length > n; };
+t('V25 canlı yayın: ilerleme görünüyor, ayar değişince baştan başlamıyor, durdurunca o ana kadarki kayıt dosya oluyor', async (c) => {
+  const s = await canli(c), m = mgr(c), url = s.url + '/canli.m3u8'; assert.equal((await m.inspectMedia({ url, headers: {} })).live, true); s.t0 = 0;
+  const id = m.add({ url, media: { quality: 'best' } }), it = m.items.get(id); await until(() => it.downloaded > 3e6 && it.speed > 0, 60000); assert.deepEqual([it.onair, it.size, it.status], [true, -1, 'downloading']);
+  m.setSettings({ limitOn: true, limitKB: 9000 }); m.update(id, { limitKB: 8000 }); const once = it.downloaded; await until(() => it.downloaded > once + 2e6, 30000);
+  m.pause(id); m.pause(id); await bitti(m, id); ok(it); const n = kareler(it.path); assert.ok(n > 100 && n >= s.parca.length * 3 - 45, `${s.parca.length} parçadan ${n} kare`); assert.equal(new Set(s.parca).size, s.parca.length, 'kayıt baştan başlamış');
+  assert.equal(it.size, fs.statSync(it.path).size); assert.equal(it.onair, undefined); assert.deepEqual(dosya(m), ['Video/' + it.name]); assert.equal(await suruyor(s), false, 'arkada kayıt sürüyor'); assert.equal(m.items.size, 1);
+  // Silinen kayıttan geriye bir şey kalmaz.
+  const id2 = m.add({ url: url + '?2', media: { quality: 'best' } }), y = m.items.get(id2); await until(() => y.downloaded > 1e6, 30000); await m.remove([id2], true); await until(() => dosya(m).length === 1, 15000); assert.equal(await suruyor(s), false, 'silinen kayıt sürüyor');
+}, 90000);
+t('V26 canlı yayın kendiliğinden bitince kayıt eksiksiz, yeni kayıt başlamıyor', async (c) => {
+  const s = await canli(c, { ses: true }), m = mgr(c), id = m.add({ url: s.url + '/canli.m3u8', media: { quality: 'best' } }), it = m.items.get(id); await until(() => it.downloaded > 3e6, 60000); s.dur = s.bitti = true;
+  await bitti(m, id); ok(it); const b = bak(it.path); assert.deepEqual(b.tur.sort(), ['audio', 'video']); const ilk = Number(/\d+/.exec(s.parca.find((f) => /cok/.test(f)))[0]); kareler(it.path, (s.son - ilk) * 3); await new Promise((r) => setTimeout(r, 7000)); assert.equal(m.items.size, 1);
+}, 90000);
+t('V27 canlı yayının bağlantısı koparsa ya da yayın donarsa kayıt kalıyor, devamı yeni dosyaya alınıyor', async (c) => {
+  for (const nasil of ['kop', 'dur']) {
+    const s = await canli(c, { ses: true }), m = mgr(c), ctx = m.ctx; m.ctx = (i) => ({ ...ctx.call(m, i), idle: 4000 }); let bos = 0; m.on('idle', () => { bos++; }); const id = m.add({ url: s.url + '/canli.m3u8', media: { quality: 'best' }, name: 'Maç', keepName: true }), it = m.items.get(id);
+    await until(() => it.downloaded > 2e6, 60000); s[nasil] = true; await bitti(m, id); ok(it); s[nasil] = false; assert.deepEqual(bak(it.path).tur.sort(), ['audio', 'video']); assert.ok(kareler(it.path) > 60);
+    await until(() => m.items.size === 2, 40000); assert.equal(bos, 0, 'devamı beklenirken hepsi bitti sayılmış'); const y = [...m.items.values()][1]; await until(() => y.downloaded > 1e6, 40000); m.pause(y.id); await bitti(m, y.id); ok(y); assert.deepEqual([it.name, y.name], ['Maç.mp4', 'Maç (2).mp4']); assert.ok(kareler(y.path) > 30); assert.deepEqual(bak(y.path).tur.sort(), ['audio', 'video']);
+  }
+}, 150000);
+t('V28 uygulama canlı yayın kaydederken çökerse kayıt kaybolmuyor, arkada tek başına sürmüyor', async (c) => {
+  const s = await canli(c, { ses: true }), root = tmp('lu-'); c(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 })); const m0 = mgr(() => {}, {}, root); await m0.close();
+  const kod = `const h=require(${JSON.stringify(require.resolve('../helpers'))}),m=h.manager({},${JSON.stringify(root)}),id=m.add({url:${JSON.stringify(s.url + '/canli.m3u8')},media:{}});setInterval(()=>{const i=m.items.get(id);if(i.downloaded>3e6){m.save();console.log('TAMAM');}},100)`;
+  const x = require('child_process').spawn(process.execPath, ['-e', kod], { stdio: ['ignore', 'pipe', 'inherit'] }); let o = ''; x.stdout.on('data', (d) => { o += d; }); await until(() => /TAMAM/.test(o), 60000); x.kill('SIGKILL');
+  for (let n = 0; await suruyor(s); n++) assert.ok(n < 8, 'uygulama kapandı ama kayıt arkada sürüyor');
+  const once = s.hits.length, m = mgr(c, {}, root), id = [...m.items.keys()][0], it = await bitti(m, id); ok(it); assert.equal(s.hits.length, once, 'yayına yeniden bağlanmış'); assert.ok(kareler(it.path) > 100); assert.deepEqual(bak(it.path).tur.sort(), ['audio', 'video']); assert.deepEqual(dosya(m), ['Video/' + it.name]);
+}, 120000);
 hazirla({ uzun: true }).then(() => go(4));

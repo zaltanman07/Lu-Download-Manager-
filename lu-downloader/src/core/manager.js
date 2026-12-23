@@ -166,7 +166,7 @@ class Manager extends EventEmitter {
       this.items.set(it.id, it);
     }
     this.tasks = new Map();
-    this.early = null; this.earlyNo = 0; this.dropping = Promise.resolve(); // ekleme penceresi açıkken arkada inen dosya; silinmekte olan öncekiler
+    this.early = null; this.earlyNo = 0; this.chasing = 0; this.dropping = Promise.resolve(); // ekleme penceresi açıkken arkada inen dosya; silinmekte olan öncekiler
     if (typeof st.early === 'string' && st.early.endsWith('.lupart')) fs.promises.rm(st.early, { force: true }).catch(() => {}); // o sırada uygulama kapanmış
     this.settling = new Map(); // yeni biten, hâlâ diske işlenen dosyalar
     this.turns = new Map(); // öğe -> bitmiş dosyasıyla sürmekte olan iş
@@ -357,6 +357,7 @@ class Manager extends EventEmitter {
       headers, mirrors: mirrorList(o.mirrors),
       connections: o.connections ? int(o.connections, 1, 32, 16) : 0, limitKB: o.limitKB ? int(o.limitKB, 1, 10485760, 0) : 0,
       checksum: normalizeSum(o.checksum), media: o.media || null, order,
+      ...(kind === 'media' && o.again ? { again: true } : {}), // kopan canlı yayının devamı
       ...(kind === 'media' && rows(o.jar).length ? { jar: rows(o.jar).slice(0, 300) } : {}),
       ...(['media', 'http'].includes(kind) && cleanTracks(o.tracks).length ? { tracks: cleanTracks(o.tracks) } : {}),
       ...(kind === 'torrent' && HASH.test(magnetHash(url)) ? { infoHash: magnetHash(url) } : {}),
@@ -646,13 +647,13 @@ class Manager extends EventEmitter {
   pause(id, to = 'paused') {
     const it = this.items.get(id);
     if (!it || !['queued', 'downloading'].includes(it.status)) return;
+    const t = this.tasks.get(id); if (t && it.onair && t.finish()) return this.changed(it); // canlı yayında duraklatmak kaydı bitirir
     it.status = to; it.speed = 0;
-    const t = this.tasks.get(id);
     if (t) t.stop();
     this.changed(it);
     if (!t) this.pump();
   }
-  restart(id) { const it = this.items.get(id), t = this.tasks.get(id); if (it && t && it.status === 'downloading') { it.rerun = true; t.stop(); } }
+  restart(id) { const it = this.items.get(id), t = this.tasks.get(id); if (it && t && it.status === 'downloading' && !it.onair) { it.rerun = true; t.stop(); } }
   pauseAll() { this.batch(() => { for (const i of this.items.keys()) this.pause(i); }); }
   resumeAll() { this.batch(() => { for (const i of this.items.values()) if (['paused', 'error'].includes(i.status)) this.resume(i.id); }); }
 
@@ -739,7 +740,7 @@ class Manager extends EventEmitter {
   }
   /** Bağlantıyı değiştirip kaldığı yerden sürdürür. fresh: dosya başka, inen kısmı bırakıp baştan indir. */
   async renew(id, { url, headers, jar, tracks, fresh }) {
-    const it = this.items.get(id), t = this.tasks.get(id); if (!it || it.status === 'completed') throw new LuError('notfound');
+    const it = this.items.get(id), t = this.tasks.get(id); if (!it || it.status === 'completed' || (t && it.onair)) throw new LuError('notfound'); // canlı yayın kaydında yenilenecek yarım dosya yok
     this.newUrl(it, url); // geçersizse hiçbir şeye dokunmadan
     if (fresh && t) { this.pause(id); await t.finished; }
     this.update(id, { url, headers, jar });
@@ -910,7 +911,7 @@ class Manager extends EventEmitter {
       if (this.closing) return;
       this.pump();
       // Kullanıcının durdurduğu ya da sildiği indirme "hepsi bitti" sayılmaz; bilgisayarı kapatma buna bağlı.
-      if (here && ['completed', 'error'].includes(it.status) && !this.tasks.size && ![...this.items.values()].some((i) => i.status === 'queued' && this.queue(i.queue).active)) this.emit('idle');
+      if (here && ['completed', 'error'].includes(it.status)) this.rest();
     });
   }
 
@@ -959,15 +960,30 @@ class Manager extends EventEmitter {
       }
     }
     if (it.partPath) await this.place(it, task.outputs); else this.names.release(it.path);
+    delete it.onair; // kayıt yerine konmadan silinmez: taşınırken uygulama kapanırsa açılışta yeniden çevrilir
     if (it.recat) { delete it.recat; await this.refile(it).catch(() => {}); }
     const zip = this.settings.extractZip && it.path && extOf(it.path) === 'zip';
     Object.assign(it, { status: 'completed', phase: zip ? 'extracting' : null, finished: Date.now(), segments: [], finalUrl: null, syncAt: Date.now(), error: null, autoRetry: 0, behind: false });
+    if (task.broke) this.follow({ url: it.url, headers: { ...it.headers }, jar: it.jar, media: it.media, queue: it.queue, again: true, ...(it.nameFixed ? { name: it.name, keepName: true } : {}), ...(it.categoryFixed ? { category: it.category } : {}), ...(it.dirFixed ? { dir: it.dir } : {}) });
     for (const k of ['Cookie', 'Authorization']) delete it.headers[k];
     delete it.jar;
     if (it.kind === 'http' && (it.tracks || it.texts)) this.addTexts(it).catch(() => {}); else { delete it.tracks; delete it.texts; }
     if (zip) await this.inTurn(it, () => this.unpack(it));
     this.stats.count++; const c = (this.stats.cats[it.category] ||= { n: 0, b: 0 }); c.n++; c.b += Math.max(0, it.size);
     this.tell('done', it);
+  }
+
+  /** İnecek bir şey kalmadıysa haber verir. */
+  rest() { if (!this.closing && !this.chasing && !this.tasks.size && ![...this.items.values()].some((i) => i.status === 'queued' && this.queue(i.queue).active)) this.emit('idle'); }
+
+  /** Canlı yayının bağlantısı koptu. O ana kadarki kayıt dosya oldu; yayın sürüyorsa kalanı yeni bir kayda alınır. */
+  async follow(o) {
+    this.chasing++; // bu sırada "hepsi bitti" sayılmaz, bilgisayar kapanmasın
+    for (let wait = 5000, v = null; !v && wait < 2e5 && !this.closing; wait *= 2) {
+      v = await this.inspectMedia(o).catch((e) => (e.fatal ? {} : null)); if (this.closing) return;
+      if (v && v.live) { try { this.add({ ...o, kind: 'media' }); } catch {} } else if (!v) await new Promise((r) => setTimeout(r, wait).unref());
+    }
+    this.chasing--; this.rest();
   }
 
   /** Arşivi yanındaki klasöre açar. unpackTo kayıtta durur: uygulama bu sırada kapanırsa açılışta aynı klasöre baştan açılır. */

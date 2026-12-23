@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const { MEDIA_HOSTS } = require('./links');
 const subs = require('./subs');
-const { LuError, sanitizeName, trimEnd, moveFile } = require('./util');
+const { LuError, sanitizeName, trimEnd, moveFile, steady } = require('./util');
 
 async function baseArgs(ctx, item, url) {
   // Kodlama verilmezse yt-dlp Windows'ta yerel kod sayfasıyla yazar: Türkçe harfli klasör ve başlık bozulur.
@@ -28,7 +28,7 @@ async function baseArgs(ctx, item, url) {
 let runs = 0;
 /** yt-dlp'yi kendi geçici klasörüyle başlatır: tek dosyalık program oraya 85 MB açar ve zorla kapatılırsa silmez. */
 function launch(ctx, args, more) {
-  const tmp = path.join(os.tmpdir(), `lu-yt-${process.pid}-${++runs}`), env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1', ...more };
+  const tmp = path.join(os.tmpdir(), `lu-yt-${process.pid}-${++runs}`), env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1', LU_PID: process.pid, ...more };
   try { fs.mkdirSync(tmp); Object.assign(env, { TMP: tmp, TEMP: tmp, TMPDIR: tmp }); } catch {}
   const clean = () => fs.rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }, () => {});
   return spawn(ctx.tools.ytdlp, args, { env, windowsHide: true, detached: process.platform !== 'win32' }).on('close', clean).on('error', clean);
@@ -37,7 +37,10 @@ function launch(ctx, args, more) {
 function killTree(child) {
   if (!child || child.exitCode !== null || child.signalCode) return;
   if (process.platform === 'win32') execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], () => {});
-  else { try { process.kill(-child.pid, 'SIGTERM'); } catch { child.kill(); } }
+  else {
+    const send = (s) => { try { process.kill(-child.pid, s); } catch { child.kill(s); } }, hard = setTimeout(send, 3000, 'SIGKILL'); // yanıt vermeyen sunucuyu bekleyen FFmpeg ilk işarette kapanmıyor
+    child.once('close', () => clearTimeout(hard)); send('SIGTERM');
+  }
 }
 
 /** yt-dlp'nin hata çıktısını uygulamanın hata koduna çevirir. Asıl neden, ardından gelen genel hataların altında kalmasın. */
@@ -127,7 +130,7 @@ async function look(ctx, { url, headers, jar }) {
     if (size >= (heights.get(height) || 0)) heights.set(height, size);
   }
   return {
-    playlist: false, title: j.title || '', duration: j.duration || 0, uploader: j.uploader || '',
+    playlist: false, live: !!j.is_live, title: j.title || '', duration: j.duration || 0, uploader: j.uploader || '',
     thumbnail: /^https:/.test(j.thumbnail || '') ? j.thumbnail : '',
     heights: [...heights].sort((a, b) => b[0] - a[0]).map(([height, size]) => ({ height, size })),
     audioSize: audio,
@@ -152,6 +155,7 @@ function formatArgs(q = 'best', url = '') {
 const FRAG = /-Frag(\d+)(\.part)?$/, stem = (p) => path.basename(p, path.extname(p));
 /** "1:30" ya da "90" -> milisaniye */
 const span = (t, or) => { const p = String(t || '').trim().split(':').map(Number); return t && p.every(Number.isFinite) ? p.reduce((a, b) => a * 60 + b, 0) * 1000 : or; };
+const LOST = /Failed to reload playlist|failed too many times|Input\/output error|Error during demuxing|Connection (reset|refused|timed out)|timed out|unreachable/i; // FFmpeg yayını kopunca böyle bitirir
 const KEPT = '.eski'; // bağlantısı değişen videoda dosyanın ayrılan son bölümü; yenisi bununla aynı değilse eklenti (parca.py) durdurur
 /** Eklentinin (parca.py) günlüğü: dosyaya eklenen parçaların [sırası, eklenince dosyanın boyu]. Yarım satır sayılmaz. */
 function journal(part) {
@@ -165,6 +169,44 @@ class MediaTask {
   stop() {
     this.stopped = true; const c = this.child; if (!c) return;
     c.stdout.destroy(); setTimeout(() => killTree(c), 1500);
+  }
+
+  // ── Canlı yayın: boyu bilinmez, kaldığı yerden sürmez; durdurmak kaydı bitirmek demektir ──
+  /** Kaydın yazıldığı dosya: [yol, boy]. Dosyayı FFmpeg yazar, ne kadar yazdığını söylemez. */
+  taken() {
+    let best = [null, 0]; const dir = this.item.partPath;
+    try { for (const f of fs.readdirSync(dir)) if (f.startsWith('v-') && !f.includes('.temp.')) { const p = path.join(dir, f), n = fs.statSync(p).size; if (n > best[1]) best = [p, n]; } } catch {}
+    return best;
+  }
+  /** Kaydı bitirir; o ana kadar yazılan bölüm dosya olur. Kayıtta bir şey yoksa false döner, indirme olağan biçimde durur. */
+  finish() {
+    if (this.over) return true; // zaten bitti, dosyaya çevriliyor
+    if (!this.item.onair || this.stopped || !this.child || !this.taken()[1]) return false;
+    this.over = true; killTree(this.child); return true;
+  }
+  /** Kaydı her oynatıcının açtığı dosyaya çevirir. done: yt-dlp'nin bitirdiği dosya; yoksa yarıda kesilen alınır. Hiç kayıt yoksa null. */
+  async wrap(done) {
+    this.over = true;
+    const src = done || this.taken()[0], q = (this.item.media || {}).quality, audio = AUDIO.includes(q); if (!src) return null;
+    const own = path.extname(src.replace(/\.part$/, '')).toLowerCase(), to = (ext) => path.join(path.dirname(src), 'kayit' + ext), copy = ['-map', '0:v?', '-map', '0:a?', '-c', 'copy'];
+    const h = await fs.promises.open(src, 'r'), b = Buffer.alloc(4); try { await h.read(b, 0, 4, 0); } finally { await h.close(); }
+    const real = b[0] === 0x47 ? '.ts' : b.readUInt32BE(0) === 0x1a45dfa3 ? (own === '.webm' ? own : '.mkv') : ''; if (done && (!real || real === own)) return done;
+    // Ses isteyene ses verilir; aslı kopyalanamıyorsa çevrilir. Kendi türünde açılabilen kayıt türünü korur (radyo yayını .mp3 kalır).
+    const ways = q === 'mp3' ? [['.mp3', ['-vn', '-c:a', 'libmp3lame', '-q:a', '0']]] : audio ? [['.m4a', ['-vn', '-c:a', 'copy']], ['.m4a', ['-vn', '-c:a', 'aac', '-b:a', '192k']]] : [[/^\.(mp3|m4a|aac|ogg|opus|flac|webm|mkv)$/.test(own) ? own : '.mp4', copy], ['.mkv', copy]];
+    this.item.phase = 'merging';
+    try {
+      for (const [ext, how] of ways) {
+        if (await this.ffmpeg(['-y', '-nostdin', '-v', 'error', '-i', src, ...how, ...(/\.(mp4|m4a)$/.test(ext) ? ['-movflags', '+faststart'] : []), to(ext)])) return to(ext);
+        if (this.stopped) return null; await fs.promises.rm(to(ext), { force: true, maxRetries: 5 }).catch(() => {});
+      }
+    } finally { this.item.phase = null; }
+    const raw = path.join(path.dirname(src), 'v-kayit' + (real || own || '.mp4')); if (raw !== src) await moveFile(src, raw); return raw; // çevrilemeyen kayıt da atılmaz (diskte yer kalmamış olabilir)
+  }
+  ffmpeg(args) {
+    return new Promise((ok) => {
+      const c = (this.child = spawn(this.ctx.tools.ffmpeg, args, { windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'ignore'] }));
+      c.on('error', () => ok(false)); c.on('close', (code) => ok(code === 0 && !this.stopped));
+    });
   }
 
   /**
@@ -229,7 +271,7 @@ class MediaTask {
       // Eksik parçayı sessizce atlayıp kesik video bırakma; kullanıcı yine de isterse m.gaps ile atlanır.
       m.gaps ? '--skip-unavailable-fragments' : '--abort-on-unavailable-fragments',
       '--progress-template', 'download:LU|%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes,progress.total_bytes_estimate)s|%(info.format_id)s',
-      '--print', 'before_dl:LUNAME|%(filesize,filesize_approx)s|%(duration)s|%(title)s', '--print', 'after_move:LUFILE|%(filepath)s',
+      '--print', 'before_dl:LUNAME|%(filesize,filesize_approx)s|%(duration)s|%(is_live)s|%(title)s', '--print', 'after_move:LUFILE|%(filepath)s',
       '-P', work, '-o', 'v-%(format_id).60B.%(ext)s'];
     if (m.chapters) args.push('--embed-chapters');
     if (m.thumbnail) args.push('--embed-thumbnail');
@@ -242,11 +284,12 @@ class MediaTask {
     // Altyazıyı eklenti (parca.py) seçip arka planda indirir. Eklenti çalışmazsa yt-dlp kendisi iner; o zaman altyazı hatası videoyu düşürebildiğinden altyazısız yinelenir.
     const env = langs.length ? { LU_ALTYAZI: JSON.stringify({ langs: langs.map(subs.aliases), known: [...subs.KNOWN.keys()], auto: subsAuto }) } : {};
     const want = langs.length ? ['--write-subs', ...(subsAuto ? ['--write-auto-subs'] : []), '--sub-langs', langs.map((l) => l.replace(/[^\w-]/g, '.') + '.*').join(',')] : [];
-    let title = '';
+    let title = '', file = null;
+    if (it.onair) { file = await this.wrap(); if (this.stopped) throw new LuError('aborted'); if (!file) { delete it.onair; this.over = false; } } // uygulama kayıt sürerken kapanmış: baştan başlamak eldekini silerdi
     const go = (more) => withSession(ctx, it, it.url, (session) => this.once([...args, ...more, ...session, '--', it.url], (t) => { title = t; }, env));
-    const file = await lively(ctx, () => go(want).catch((e) => { if (want.length && /subtitle/i.test(e.message) && !this.stopped) return go([]); throw e; })).catch(async (e) => { await this.checkpoint().catch(() => {}); throw e; });
+    file ||= await lively(ctx, () => go(want).catch((e) => { if (want.length && /subtitle/i.test(e.message) && !this.stopped) return go([]); throw e; })).catch(async (e) => { await this.checkpoint().catch(() => {}); throw e; });
     if (!fs.existsSync(file)) throw new LuError('media', 'dosya bulunamadı', { fatal: true });
-    let extras = langs.length ? await this.subtitles(work, file, langs) : [];
+    let extras = langs.length && !it.onair ? await this.subtitles(work, file, langs) : [];
     if (extras.length && subsMode !== 'file' && await this.embed(file, extras) && subsMode === 'embed') extras = [];
     if (this.stopped) throw new LuError('aborted');
     const st = await fs.promises.stat(file), ext = path.extname(file);
@@ -286,20 +329,33 @@ class MediaTask {
       ...list.flatMap(({ lang, auto }, i) => { const three = lang && Object.hasOwn(subs.CODES, lang) ? subs.CODES[lang].split(' ').pop() : 'und', name = (lang ? subs.nameIn(lang, lang) : '') + (auto ? ' (auto)' : ''); return [`-c:s:${i}`, codec, `-metadata:s:s:${i}`, `language=${three}`, ...(name ? [`-metadata:s:s:${i}`, `title=${name}`, `-metadata:s:s:${i}`, `handler_name=${name}`] : [])]; }),
       ...(codec === 'mov_text' ? ['-movflags', '+faststart'] : []), out];
     this.item.phase = 'merging';
-    const done = await new Promise((ok) => {
-      const c = (this.child = spawn(this.ctx.tools.ffmpeg, args, { windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'ignore'] }));
-      c.on('error', () => ok(false)); c.on('close', (code) => ok(code === 0 && !this.stopped));
-    });
+    const done = await this.ffmpeg(args);
     this.item.phase = null;
     if (done) { try { await moveFile(out, file); return true; } catch {} }
     await fs.promises.rm(out, { force: true, maxRetries: 5 }).catch(() => {});
     return false;
   }
 
-  /** yt-dlp'yi çalıştırır, ilerlemesini izler, çıkan dosyanın yolunu döndürür. */
-  once(args, named, env) {
+  /** yt-dlp'yi çalıştırır; canlı yayın yarıda kalırsa ya da bitirilirse o ana kadarki kaydı döndürür. */
+  async once(args, named, env) {
+    const it = this.item, t0 = steady();
+    // Yayın bitmedi de bağlantı mı koptu? Arka arkaya kısacık kopan yayının peşine düşülmez.
+    const lost = () => !this.over && (this.stuck || LOST.test(this.tail)) && (!it.again || steady() - t0 > 60000);
+    let done, why;
+    try { done = await this.launch(args, named, env); if (!it.onair) return done; } catch (e) { if (!it.onair || this.stopped) throw e; why = e; }
+    const broke = lost(), asked = this.over, file = await this.wrap(done);
+    if (!file) { this.over = false; throw asked || this.stopped ? new LuError('aborted') : why; }
+    this.broke = broke; return file;
+  }
+  /** Süreci başlatır, ilerlemesini izler, çıkan dosyanın yolunu döndürür. */
+  launch(args, named, env) {
     const it = this.item, ctx = this.ctx;
     let base = 0, last = 0, total = 0, expected = 0, fmt = null, file = '', err = '', buf = '';
+    let grew = steady(); this.tail = '';
+    const watch = setInterval(() => {
+      if (!it.onair || this.over || it.phase) return; const n = this.taken()[1], now = steady();
+      if (n > last) { ctx.onBytes(it, n - last); it.downloaded = last = n; grew = now; } else if (now - grew > (ctx.idle || 180000) && !this.stuck) { this.stuck = true; killTree(this.child); } // yayın durmuş ama bittiği söylenmemiş
+    }, 500);
     const line = (l) => {
       if (l.startsWith('LU|')) {
         const [, state, got, all, id] = l.split('|'), g = Number(got) || 0, t = Number(all) || 0;
@@ -313,7 +369,7 @@ class MediaTask {
         it.phase = state === 'finished' ? 'merging' : null;
         if (it.phase) this.checkpoint().catch(() => {});
       } else if (l.startsWith('LUNAME|')) {
-        const [, size, sec, ...name] = l.split('|'); expected = Number(size) || 0; if (Number(sec) > 0 && !it.renewed) it.len = Number(sec);
+        const [, size, sec, live, ...name] = l.split('|'); if (live === 'True') it.onair = true; else delete it.onair; expected = Number(size) || 0; if (Number(sec) > 0 && !it.renewed) it.len = Number(sec);
         named(name.join('|').trim());
         if (!it.nameFixed && name.join('').trim()) it.name = tidy(name.join('|').trim());
         if (expected) it.size = expected;
@@ -322,13 +378,13 @@ class MediaTask {
       else if (l.startsWith('LUSUBS|')) this.offered = l.slice(7).trim().split(',').filter(Boolean);
     };
     return new Promise((resolve, reject) => {
-      if (this.stopped) return reject(new LuError('aborted'));
+      if (this.stopped) { clearInterval(watch); return reject(new LuError('aborted')); }
       const c = (this.child = launch(ctx, args, env));
       c.stdout.setEncoding('utf8').on('data', (d) => { buf += d; const ls = buf.split(/\r?\n/); buf = ls.pop(); ls.forEach(line); });
       c.stderr.setEncoding('utf8').on('data', (d) => { err = (err + d).slice(-8000); });
-      c.on('error', (x) => reject(new LuError('tools', x.message)));
+      c.on('error', (x) => { clearInterval(watch); reject(new LuError('tools', x.message)); });
       c.on('close', (code) => {
-        if (buf) line(buf);
+        clearInterval(watch); if (buf) line(buf); this.tail = err.slice(-1500);
         it.phase = null;
         if (this.stopped) reject(new LuError('aborted'));
         else if (code === 0 && file) resolve(file);

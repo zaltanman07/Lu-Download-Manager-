@@ -15,6 +15,7 @@ async function hazirla({ uzun = false } = {}) {
   ff('-i', 'hepsi.mkv', '-map', '0:0', '-map', '0:2', '-c', 'copy', '-movflags', '+faststart', 'film.mp4'); ff('-i', 'hepsi.mkv', '-map', '0:2', 'yalniz.mp3'); ff('-i', 'hepsi.mkv', '-map', '0', '-c', 'copy', '-f', 'dash', '-seg_duration', '2', '-use_timeline', '1', '-adaptation_sets', 'id=0,streams=v id=1,streams=a', 'dash.mpd');
   // Çok parçalı yayın: 60 saniye, 3 karelik 500 parça
   if (uzun) ff('-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=25:d=60', '-vf', 'noise=alls=60:allf=t', '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-g', '3', '-keyint_min', '3', '-sc_threshold', '0', '-b:v', '9M', '-maxrate', '9M', '-bufsize', '3M', '-f', 'hls', '-hls_time', '0.12', '-hls_playlist_type', 'vod', '-hls_segment_filename', 'cok-%03d.ts', 'cok.m3u8');
+  if (uzun) ff('-f', 'lavfi', '-i', 'sine=d=60', '-c:a', 'aac', '-f', 'hls', '-hls_time', '0.12', '-hls_playlist_type', 'vod', '-hls_segment_filename', 'cos-%03d.ts', 'cos.m3u8');
   w('alt.vtt', 'WEBVTT\n\n00:00.000 --> 00:03.000\nMerhaba ğüş\n\n00:04.000 --> 00:06.000\nİkinci satır\n'); w('alt.m3u8', '#EXTM3U\n#EXT-X-TARGETDURATION:12\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:12,\nalt.vtt\n#EXT-X-ENDLIST\n');
   const v = (bw, res, c, n) => `#EXT-X-STREAM-INF:BANDWIDTH=${bw},RESOLUTION=${res},CODECS="${c},mp4a.40.2",AUDIO="a",SUBTITLES="s"\n${n}.m3u8\n`;
   w('ana.m3u8', '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Türkçe",LANGUAGE="tr",DEFAULT=YES,AUTOSELECT=YES,URI="ses.m3u8"\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="Türkçe",LANGUAGE="tr",URI="alt.m3u8"\n' + v(2000000, '1280x720', 'avc1.64001f', 'v720') + v(700000, '640x360', 'avc1.64001e', 'v360'));
@@ -38,7 +39,17 @@ const ok = (it) => assert.equal(it.status, 'completed', JSON.stringify(it.error)
 /** Bütün video karelerinin zamanı eşit aralıkla artıyorsa eksik, çift ya da yeri değişmiş parça yoktur. */
 function kareler(f, n) {
   const z = execFileSync(tools.ffprobe, ['-v', 'error', '-select_streams', 'v', '-show_entries', 'packet=pts_time', '-of', 'csv=p=0', f], { encoding: 'utf8', maxBuffer: 64e6 }).split('\n').map(parseFloat).filter((x) => x >= 0).sort((a, b) => a - b);
-  assert.equal(z.length, n, `${z.length} kare`); z.forEach((x, i) => { if (i && Math.abs(x - z[i - 1] - 0.04) > 0.003) throw new Error(`${i}. karede atlama: ${z[i - 1]} → ${x}`); });
+  if (n) assert.equal(z.length, n, `${z.length} kare`); z.forEach((x, i) => { if (i && Math.abs(x - z[i - 1] - 0.04) > 0.003) throw new Error(`${i}. karede atlama: ${z[i - 1]} → ${x}`); }); return z.length;
+}
+/** Canlı yayın: kayan listeli HLS, saniyede 30 parça (3,6 sn görüntü) ilerler. İstemcinin almadığı parça listeden düşmez. ses: sesi ayrı gelsin. kop: bütün istekler kopar; son: yeni parça gelmez, bitti: yayın sona erer. */
+async function canli(clean, { ses } = {}) {
+  const alinan = { cok: 0, cos: 0 }, st = await yayin(clean, { parca: [], route: (q, r) => {
+    const f = path.basename(q.url.split('?')[0]), m = /^(cok|cos)-(\d+)\.ts$/.exec(f), l = /^canli-(cok|cos)\.m3u8$/.exec(f); if (st.kop) { q.socket.destroy(); return true; } if (m) { st.parca.push(f); alinan[m[1]] = Number(m[2]); return false; }
+    if (f !== 'canli.m3u8' && !l) return false; st.t0 ||= Date.now(); r.writeHead(200, { 'Content-Type': TYPE.m3u8 });
+    if (!l) { r.end('#EXTM3U\n' + (ses ? '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="tr",DEFAULT=YES,AUTOSELECT=YES,URI="canli-cos.m3u8"\n' : '') + `#EXT-X-STREAM-INF:BANDWIDTH=9000000,RESOLUTION=640x360,CODECS="avc1.42c01e${ses ? ',mp4a.40.2",AUDIO="a' : ''}"\ncanli-cok.m3u8\n`); return true; }
+    const n = (st.son = Math.min(st.dur ? st.son : 500, 10 + Math.floor((Date.now() - st.t0) * 0.03))), ilk = Math.max(0, Math.min(n - 10, alinan[l[1]]));
+    r.end(`#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:${ilk}\n` + Array.from({ length: n - ilk }, (_, i) => `#EXTINF:0.12,\n${l[1]}-${String(ilk + i).padStart(3, '0')}.ts\n`).join('') + (st.bitti ? '#EXT-X-ENDLIST\n' : '')); return true;
+  } }); return st;
 }
 process.on('exit', () => { try { fs.rmSync(Y, { recursive: true, force: true }); } catch {} });
-module.exports = { hazirla, yayin, mgr, bitti, bak, dosya, ok, kareler, Y, HAVUZ, araclar: () => tools };
+module.exports = { hazirla, yayin, canli, mgr, bitti, bak, dosya, ok, kareler, Y, HAVUZ, araclar: () => tools };

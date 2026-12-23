@@ -5,16 +5,48 @@
 # 3. LU_ALTYAZI verilmişse istenen dillerin altyazısını video inerken arka planda indirir; dosyaları uygulama işler (subs.js).
 #    Altyazı videoyu ne bekletir ne düşürür: bulunamayan, inmeyen ya da takılan altyazı atlanır.
 # 4. Sitenin altyazı listesi okunamazsa video yine açılır.
+# 5. Canlı yayın, nerede kesilirse kesilsin açılabilen bir biçimde yazılır (MP4 yarıda kesilince açılmaz); uygulama bitince çevirir.
+#    Yanıt vermeyen bağlantı sonsuza dek beklenmez, FFmpeg'in neden durduğu da uygulamaya ulaşır.
+# 6. Uygulama çökerse yt-dlp de FFmpeg'iyle birlikte kapanır. Canlı yayında ekrana bir şey yazmadığından uygulamanın gittiğini
+#    kendisi fark etmez, arkada tek başına sonsuza dek kaydederdi.
 import json
 import os
 import re
+import signal
+import subprocess
 import sys
+import threading
+import time
 
 
 def stop():
     sys.stderr.write('ERROR: LUDIFFERS\n')
     sys.stderr.flush()
     os._exit(1)
+
+
+def watch(app):
+    if os.name == 'nt':
+        import ctypes
+        kernel = ctypes.WinDLL('kernel32')
+        kernel.OpenProcess.restype = ctypes.c_void_p
+        kernel.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        handle = kernel.OpenProcess(0x00100000, False, app)
+        if not handle or kernel.WaitForSingleObject(handle, 0xFFFFFFFF) != 0:
+            return
+        subprocess.Popen(['taskkill', '/pid', str(os.getpid()), '/t', '/f'], creationflags=0x08000000)
+    else:
+        while True:
+            time.sleep(1)
+            try:
+                os.kill(app, 0)
+            except ProcessLookupError:
+                os.killpg(0, signal.SIGTERM)
+                return
+
+
+if os.environ.get('LU_PID', '').isdigit():
+    threading.Thread(target=watch, args=(int(os.environ['LU_PID']),), daemon=True).start()
 
 
 try:
@@ -71,6 +103,27 @@ try:
         return _download(self, filename, info_dict)
 
     HttpFD.real_download = real_download
+except Exception:
+    pass
+
+try:
+    from yt_dlp.downloader.external import FFmpegFD
+
+    _ffmpeg = FFmpegFD._call_downloader
+
+    def _call_downloader(self, tmpfilename, info_dict):
+        if info_dict.get('is_live'):
+            more = {**(info_dict.get('downloader_options') or {})}
+            more['ffmpeg_args'] = ['-rw_timeout', '30000000', *(more.get('ffmpeg_args') or [])]
+            out = ['-loglevel', 'warning']
+            if not str(info_dict.get('protocol')).startswith('rtmp'):
+                codec = str(info_dict.get('vcodec') or 'avc').lower()
+                out += ['-f', 'mpegts' if re.match('avc|h26|hvc|hev|dvh|none', codec) else 'matroska']
+            more['ffmpeg_args_out'] = [*(more.get('ffmpeg_args_out') or []), *out]
+            info_dict = {**info_dict, 'downloader_options': more}
+        return _ffmpeg(self, tmpfilename, info_dict)
+
+    FFmpegFD._call_downloader = _call_downloader
 except Exception:
     pass
 
