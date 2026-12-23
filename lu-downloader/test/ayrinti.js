@@ -271,6 +271,16 @@ const parts = {
       await row('sor.zip').click({ button: 'right' }); assert.ok(await w.locator('.menu button:has-text("Yeni bağlantıyla sürdür")').isDisabled()); await u.esc(); s.olu = false; s.delay = 100; await call('add', { url: s.url + '/inerken.zip?eski', connections: 8 }); await wait(async () => (await named('inerken'))?.downloaded > 2e6); await row('inerken.zip').click({ button: 'right' }); await u.menu('Yeni bağlantıyla sürdür…'); await w.waitForSelector('.modal [name=url]');
       await w.fill('[name=url]', s.url + '/inerken.zip?yeni'); await not('kaldığı yerden sürecek'); s.delay = 0; await w.click('.modal .go'); await bitti('inerken.zip'); assert.match((await named('inerken')).url, /yeni$/);
     });
+    await t(u, 'tek kullanımlık bağlantı: ikinci yanıt kısa bir iletiyse dosya tarayıcıda kalıyor', async () => {
+      const ver = (type, body, len) => { s.route = (q, r) => { if (!q.url.includes('tek.zip')) return false; r.writeHead(200, { 'Content-Type': type, ...(len ? { 'Content-Length': body.length } : {}) }); r.write(body.slice(0, 9)); r.end(body.slice(9)); return true; }; }, sor = (size) => ask('/add', { url: s.url + '/tek.zip', file: true, name: 'tek.zip', mime: 'application/zip', size });
+      for (const [type, len, size] of [['application/json', false, 9e6], ['application/json', false, -1], ['text/plain; charset=utf-8', false, -1], ['application/zip', true, -1]]) { ver(type, Buffer.from('{"hata":"bağlantının süresi doldu"}'), len); eq([type, size, (await sor(size)).refused], [type, size, 'changed']); }
+      eq(await u.modal(), 0); ver('text/plain', DATA.subarray(0, 4e6), true); eq((await sor(4e6)).refused, undefined); await w.waitForSelector('.modal.add .st:has-text("MB")'); s.route = null; // türü yanlış yazılmış gerçek dosya yine alınır
+    });
+    await t(u, 'pencere açıkken başka sayfadan gelen indirme kendi sayfasının bilgisiyle iniyor', async () => {
+      s.route = (q, r) => { const n = /\/(bir|iki|uc)\.zip/.exec(q.url); if (!n || q.headers.referer === `https://${n[1]}.test/`) return false; r.writeHead(403); r.end(); return true; }; const gelsin = (n) => ask('/add', { url: `${s.url}/${n}.zip`, file: true, name: n + '.zip', referer: `https://${n}.test/` });
+      eq((await gelsin('bir')).refused, undefined); await w.waitForSelector('.modal.add .st:has-text("MB")'); await gelsin('iki'); await w.waitForSelector('.tbl label:nth-child(2)'); await wait(async () => (await w.locator('.tbl [data-s]').allInnerTexts()).every(Boolean)); await pic('7-iki-sayfa'); eq(await w.locator('.tbl [data-s]').allInnerTexts(), ['12,0 MB', '12,0 MB']); await w.click('.modal .go'); for (const n of ['bir.zip', 'iki.zip']) { await wait(() => named(n)); await bitti(n); eq((await named(n)).referer, `https://${n.slice(0, 3)}.test/`); }
+      await w.click('.bar [data-a=add]'); await gelsin('uc'); await w.waitForSelector('.modal.add .st:has-text("MB")'); eq(await w.inputValue('[name=ref]'), 'https://uc.test/'); await w.click('.modal .go'); await wait(() => named('uc.zip')); await bitti('uc.zip'); s.route = null;
+    });
     baska.close(); kisa.close(); return u;
   },
   /** Göze batan küçük kusurlar: hazır bir listede gerçek fare ve klavyeyle. */

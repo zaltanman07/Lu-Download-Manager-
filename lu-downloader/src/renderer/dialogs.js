@@ -10,7 +10,7 @@ let addOpen = null;
 
 /** Tek pencere her şeyi karşılar: bir dosya, bir video ya da yüzlerce bağlantı. */
 function addDialog({ links = [], headers = {}, name = '', kind } = {}) {
-  if (addOpen) { if (links.length) addOpen.append(links); return; }
+  if (addOpen) { if (links.length) addOpen.append(links, headers); return; }
   const d = modal({
     title: T('Yeni indirme'), wide: true, cls: 'add',
     body: `${field('Bağlantılar', `<textarea name="links" rows="${links.length > 1 ? 4 : 3}" spellcheck="false">${esc(links.join('\n'))}</textarea>`, 'Her satıra bir bağlantı. Kalıp da yazabilirsin: site.com/foto[01-20].jpg')}<div class="res body" style="padding:0;overflow:visible"></div>`,
@@ -19,17 +19,19 @@ function addDialog({ links = [], headers = {}, name = '', kind } = {}) {
   });
   const el = d.el, ta = $('textarea', el), res = $('.res', el), go = $('.go', el), later = $('.later', el), note = $('footer .sub', el);
   let seq = 0, mode = null, rows = [], timer, forced = kind, info = {}, sending = false, early = null;
+  /** Her bağlantı kendi sayfasının bilgisiyle istenir: pencere açıkken tarayıcıda başka sayfadan da indirme gelebilir. */
+  const own = new Map(links.map((u) => [u, headers])), from = (u) => own.get(u) || headers;
   /** Dosya, pencere açıkken arkada inmeye başlar; vazgeçilirse silinir. */
   const dropEarly = () => { if (early) call('dropEarly', early); early = null; };
-  const startEarly = async (url, my) => { const id = await lu.call('early', url, headers).catch(() => null); if (my === seq) early = id; else if (id) call('dropEarly', id); };
+  const startEarly = async (url, my) => { const id = await lu.call('early', url, from(url)).catch(() => null); if (my === seq) early = id; else if (id) call('dropEarly', id); };
   const setGo = (on, t) => { go.disabled = later.disabled = !on; go.textContent = T(t || 'İndir'); go.classList.toggle('red', t !== 'Ayrı indir'); };
 
-  const common = (multi) => `<div class="g2">${field('Kategori', `<select name="cat">${catOpts('', true)}</select>`)}${field('Kuyruk', `<select name="queue">${queueOpts('main')}</select>`)}</div>
+  const common = (multi, ref = headers.Referer) => `<div class="g2">${field('Kategori', `<select name="cat">${catOpts('', true)}</select>`)}${field('Kuyruk', `<select name="queue">${queueOpts('main')}</select>`)}</div>
     ${field('Klasör', `<div class="inl"><input name="dir" placeholder="${T('Otomatik')}" readonly><button type="button" class="btn dir">${T('Seç')}</button></div>`)}
     <details><summary>${T('Gelişmiş')}</summary><div class="g2">${field('Bağlantı sayısı', `<input name="conn" type="number" min="1" max="32" placeholder="${S.meta.settings.autoConnections ? T('Otomatik') : S.meta.settings.connections}">`)}${field('Hız sınırı (KB/sn)', `<input name="limit" type="number" min="1" placeholder="${T('Sınırsız')}">`)}</div>
-    ${field('Referans sayfa', `<input name="ref" value="${esc(headers.Referer || '')}">`)}${multi ? '' : field('Doğrulama özeti (MD5 / SHA)', '<input name="sum" spellcheck="false">') + field('Ayna adresler (her satıra bir tane)', '<textarea name="mirrors" rows="2" spellcheck="false"></textarea>')}</details>`;
-  /** Bağlantılar değişince bölüm baştan yazılır; kullanıcının seçtikleri (yalnızca o dosyaya özgü ad ve özet dışında) yeniden yerine konur. */
-  const kept = {}, keep = () => { for (const k of ['cat', 'queue', 'dir', 'conn', 'limit', 'ref', 'q', 'subs']) { const x = $(`[name=${k}]`, res); if (x) kept[k] = x.value; } const m = $('details', res); if (m) kept.open = m.open; };
+    ${field('Referans sayfa', `<input name="ref" value="${esc(ref || '')}">`)}${multi ? '' : field('Doğrulama özeti (MD5 / SHA)', '<input name="sum" spellcheck="false">') + field('Ayna adresler (her satıra bir tane)', '<textarea name="mirrors" rows="2" spellcheck="false"></textarea>')}</details>`;
+  /** Bağlantılar değişince bölüm baştan yazılır; kullanıcının seçtikleri (yalnızca o dosyaya özgü ad ve özet, bir de elle değiştirilmemiş referans sayfa dışında) yeniden yerine konur. */
+  const kept = {}, keep = () => { for (const k of ['cat', 'queue', 'dir', 'conn', 'limit', 'ref', 'q', 'subs']) { const x = $(`[name=${k}]`, res); if (k === 'ref' && x && x.value === x.defaultValue) delete kept.ref; else if (x) kept[k] = x.value; } const m = $('details', res); if (m) kept.open = m.open; };
   const wire = () => { for (const k in kept) { const x = $(`[name=${k}]`, res); if (x && (x.tagName !== 'SELECT' || [...x.options].some((o) => o.value === kept[k]))) x.value = kept[k]; } $('details', res).open = !!kept.open; const b = $('.dir', res); if (b) b.onclick = async () => { const p = await call('pickDir'); if (p) $('[name=dir]', res).value = p; }; };
 
   async function parse() {
@@ -45,10 +47,10 @@ function addDialog({ links = [], headers = {}, name = '', kind } = {}) {
 
   async function single(one, my) {
     mode = 'single'; info = one;
-    res.innerHTML = `<div class="info"><div><b>${esc(name || one.name || one.url)}</b><span class="sub st">${T('Bilgi alınıyor')}…</span></div></div>${one.kind === 'torrent' ? '' : field('Dosya adı', `<input name="name" value="${esc(name)}">`)}${common()}`;
+    res.innerHTML = `<div class="info"><div><b>${esc(name || one.name || one.url)}</b><span class="sub st">${T('Bilgi alınıyor')}…</span></div></div>${one.kind === 'torrent' ? '' : field('Dosya adı', `<input name="name" value="${esc(name)}">`)}${common(false, from(one.url).Referer)}`;
     wire(); setGo(true);
     if (one.kind !== 'http') { $('.st', res).textContent = one.kind.toUpperCase(); return; }
-    const p = await call('probe', one.url, headers, one.kind);
+    const p = await call('probe', one.url, from(one.url), one.kind);
     if (my !== seq || !p) return;
     const st = $('.st', res);
     if (p.error) { st.textContent = errText({ code: p.error, message: p.message }); st.classList.add('bad'); return; }
@@ -62,20 +64,20 @@ function addDialog({ links = [], headers = {}, name = '', kind } = {}) {
       const b = $('.half .btn', res); if (document.activeElement === go) b.focus();
       b.onclick = async () => {
         b.disabled = true;
-        try { if ((await lu.call('checkRenewal', half.id, one.url, headers)).differ) throw Object.assign(new Error(), { code: 'differs' }); await lu.call('renew', half.id, { url: one.url, headers }); d.close(); }
+        try { if ((await lu.call('checkRenewal', half.id, one.url, from(one.url))).differ) throw Object.assign(new Error(), { code: 'differs' }); await lu.call('renew', half.id, { url: one.url, headers: from(one.url) }); d.close(); }
         catch (e) { toast(errText(e), { bad: true }); b.disabled = false; }
       };
     }
     if (/\.zip$/i.test(p.name) && p.resumable) {
       const b = document.createElement('button'); b.className = 'btn'; b.textContent = T('İçeriğe bak'); $('.info', res).append(b);
-      b.onclick = async () => { b.disabled = true; const z = await call('zipList', one.url, headers); if (!z) { b.disabled = false; return; } if (my !== seq) return; b.remove(); $('.info', res).insertAdjacentHTML('afterend', `<div class="tbl zip" tabindex="0">${z.files.map((f) => `<div><span title="${esc(f.name)}">${esc(f.name)}</span><span class="sub">${fmtSize(f.size)}</span></div>`).join('')}</div>`); };
+      b.onclick = async () => { b.disabled = true; const z = await call('zipList', one.url, from(one.url)); if (!z) { b.disabled = false; return; } if (my !== seq) return; b.remove(); $('.info', res).insertAdjacentHTML('afterend', `<div class="tbl zip" tabindex="0">${z.files.map((f) => `<div><span title="${esc(f.name)}">${esc(f.name)}</span><span class="sub">${fmtSize(f.size)}</span></div>`).join('')}</div>`); };
     }
     if (/html/.test(p.type || '')) { const b = document.createElement('button'); b.className = 'btn'; b.textContent = T('Sayfadaki videoyu indir'); b.onclick = () => { forced = 'media'; parse(); }; $('.info', res).append(b); }
   }
 
   async function video(url, my) {
     mode = null; res.innerHTML = `<div class="info"><span class="sub st" data-tools>${T(S.meta.toolsReady ? 'Video inceleniyor' : 'Video araçları hazırlanıyor')}…</span></div>`;
-    let v; try { v = await lu.call('inspect', { url, headers }); }
+    let v; try { v = await lu.call('inspect', { url, headers: from(url) }); }
     catch (e) {
       if (my !== seq) return;
       res.innerHTML = `<div class="info"><div><span class="sub bad">${esc(errText(e))}</span>${e.message && e.code === 'media' ? `<small>${esc(e.message)}</small>` : ''}</div></div>`; return;
@@ -85,15 +87,15 @@ function addDialog({ links = [], headers = {}, name = '', kind } = {}) {
     if (v.playlist) { many(v.entries.map((e) => ({ url: e.url, kind: 'media', name: e.title, size: e.duration ? fmtTime(e.duration) : '' })), v.title, `<div class="g2">${q([2160, 1440, 1080, 720, 480].map((h) => [h, h + 'p']))}${field('Altyazı', `<select name="subs">${subOpts()}</select>`)}</div>`); return; }
     mode = 'video'; info = { url, kind: 'media', title: v.title, fixed: v.fixed };
     res.innerHTML = `<div class="info">${v.thumbnail ? `<img src="${esc(v.thumbnail)}" alt="">` : ''}<div><b>${esc(v.title || url)}</b><span class="sub">${esc([v.uploader, v.live ? T('Canlı yayın') : v.duration ? fmtTime(v.duration) : ''].filter(Boolean).join(' · '))}</span></div></div>
-      <div class="g2">${q(v.heights.map((h) => [h.height, `${h.height}p${h.size ? ` (${fmtSize(h.size)})` : ''}`]))}${field('Altyazı', `<select name="subs">${subOpts(v.subtitles)}</select>`)}</div>${common(true)}`;
+      <div class="g2">${q(v.heights.map((h) => [h.height, `${h.height}p${h.size ? ` (${fmtSize(h.size)})` : ''}`]))}${field('Altyazı', `<select name="subs">${subOpts(v.subtitles)}</select>`)}</div>${common(true, from(url).Referer)}`;
     $('details', res).insertAdjacentHTML('beforeend', `${sw('chapters', 'Bölümleri ekle', false)}${sw('thumb', 'Kapak görselini ekle', false)}<h4>${T('Yalnızca bir kesit indir')}</h4><div class="g2">${field('Başlangıç', '<input name="from" placeholder="0:00">')}${field('Bitiş', '<input name="to" placeholder="1:30">')}</div>`);
     if (v.list) { const b = document.createElement('button'); b.className = 'btn'; b.textContent = T('Oynatma listesinin tamamı'); b.onclick = () => { ta.value = v.list; forced = 'media'; parse(); }; $('.info', res).append(b); }
     wire(); setGo(true);
   }
 
   function many(list, title = '', extra = '') {
-    const off = new Set(rows.filter((r) => !r.on).map((r) => r.url)); mode = 'many'; rows = list.map((r) => ({ ...r, on: !off.has(r.url) }));
-    res.innerHTML = `<div class="inl"><input name="filter" placeholder="${T('Filtre: uzantı ya da kelime')}" aria-label="${T('Filtre: uzantı ya da kelime')}"><button class="btn tog">${T('Tümü')}</button></div><div class="tbl"></div>${extra}${common(true)}`;
+    const off = new Set(rows.filter((r) => !r.on).map((r) => r.url)); mode = 'many'; rows = list.map((r) => ({ ...r, on: !off.has(r.url) })); const refs = [...new Set(rows.map((r) => from(r.url).Referer))];
+    res.innerHTML = `<div class="inl"><input name="filter" placeholder="${T('Filtre: uzantı ya da kelime')}" aria-label="${T('Filtre: uzantı ya da kelime')}"><button class="btn tog">${T('Tümü')}</button></div><div class="tbl"></div>${extra}${common(true, refs.length > 1 ? '' : refs[0])}`;
     wire(); const f = $('[name=filter]', res), tbl = $('.tbl', res);
     const shown = () => { const w = fold(f.value).split(/[\s,]+/).filter(Boolean); return rows.map((r, i) => [r, i]).filter(([r]) => !w.length || w.some((x) => fold(r.name + ' ' + r.url).includes(x))); };
     const count = () => { const n = rows.filter((r) => r.on).length; note.textContent = `${n} / ${rows.length} ${T('seçili')}${title ? ' · ' + title : ''}`; note.title = title; setGo(n > 0, 'Seçilenleri indir'); };
@@ -104,7 +106,7 @@ function addDialog({ links = [], headers = {}, name = '', kind } = {}) {
     draw();
     // Ad ve boyutları arka planda, altışar altışar öğren.
     const my = seq, todo = rows.map((r, i) => [r, i]).filter(([r]) => r.kind === 'http').slice(0, 300); let k = 0;
-    const work = async () => { while (k < todo.length && my === seq && el.isConnected) { const [r, i] = todo[k++]; const p = await lu.call('probe', r.url, headers, r.kind).catch(() => null); if (!p || my !== seq) continue; if (p.error) r.size = '!'; else { r.name = p.name; r.size = p.size >= 0 ? fmtSize(p.size) : '—'; } const c = $(`[data-s="${i}"]`, tbl); if (c) { c.textContent = r.size; c.classList.toggle('bad', !!p.error); if (p.error) c.title = errText({ code: p.error, message: p.message }); if (r.name) c.parentElement.children[1].textContent = r.name; } } };
+    const work = async () => { while (k < todo.length && my === seq && el.isConnected) { const [r, i] = todo[k++]; const p = await lu.call('probe', r.url, from(r.url), r.kind).catch(() => null); if (!p || my !== seq) continue; if (p.error) r.size = '!'; else { r.name = p.name; r.size = p.size >= 0 ? fmtSize(p.size) : '—'; } const c = $(`[data-s="${i}"]`, tbl); if (c) { c.textContent = r.size; c.classList.toggle('bad', !!p.error); if (p.error) c.title = errText({ code: p.error, message: p.message }); if (r.name) c.parentElement.children[1].textContent = r.name; } } };
     for (let n = 0; n < 6; n++) work();
   }
 
@@ -113,10 +115,11 @@ function addDialog({ links = [], headers = {}, name = '', kind } = {}) {
     try { await send(paused); } finally { sending = false; }
   }
   async function send(paused) {
-    const c = { category: val(res, 'cat') || undefined, queue: val(res, 'queue'), dir: val(res, 'dir') || undefined, connections: val(res, 'conn'), limitKB: val(res, 'limit'), headers: { ...headers, Referer: val(res, 'ref') }, paused };
+    const ref = $('[name=ref]', res), typed = ref.value !== ref.defaultValue ? { Referer: ref.value.trim() } : {}; // elle yazılan hepsi için geçerlidir
+    const c = { category: val(res, 'cat') || undefined, queue: val(res, 'queue'), dir: val(res, 'dir') || undefined, connections: val(res, 'conn'), limitKB: val(res, 'limit'), headers: { ...(mode === 'many' ? headers : from(info.url)), ...typed }, paused };
     const m = { quality: val(res, 'q') || 'best', subs: $('[name=subs]', res) ? val(res, 'subs') : 'auto', from: val(res, 'from'), to: val(res, 'to'), chapters: $('[data-k=chapters]', res)?.checked, thumbnail: $('[data-k=thumb]', res)?.checked };
     if (mode === 'many') {
-      const r = await call('addMany', rows.filter((x) => x.on).map((x) => ({ url: x.url, kind: x.kind, ...(x.kind === 'media' ? { name: x.name, media: m } : {}) })), c);
+      const r = await call('addMany', rows.filter((x) => x.on).map((x) => ({ url: x.url, kind: x.kind, ...(own.has(x.url) ? { headers: { ...from(x.url), ...typed } } : {}), ...(x.kind === 'media' ? { name: x.name, media: m } : {}) })), c);
       if (!r) return; toast([`${r.added} ${T('eklendi')}`, r.duplicates && `${r.duplicates} ${T('zaten listede')}`, r.failed && `${r.failed} ${T('eklenemedi')}`].filter(Boolean).join(', ')); return d.close();
     }
     const nm = val(res, 'name');
@@ -127,7 +130,7 @@ function addDialog({ links = [], headers = {}, name = '', kind } = {}) {
   go.onclick = () => submit(false); later.onclick = () => submit(true);
   ta.oninput = () => { seq++; go.disabled = later.disabled = true; clearTimeout(timer); // yeni bağlantı okunana dek düğmeler eskisini eklemesin
     timer = setTimeout(() => { forced = kind; name = ''; parse(); }, 350); };
-  addOpen = { append: (l) => { ta.value = [...new Set([...ta.value.split('\n').filter(Boolean), ...l])].join('\n'); forced = null; name = ''; parse(); },
+  addOpen = { append: (l, h) => { for (const u of l) own.set(u, h); ta.value = [...new Set([...ta.value.split('\n').filter(Boolean), ...l])].join('\n'); forced = null; name = ''; parse(); },
     early: ([id, got, size]) => { if (id === early && info.st) $('.st', res).textContent = `${info.st} · ${size > 0 ? fmtPct((got / size) * 100) : fmtSize(got)} ${T('indi')}`; } };
   if (links.length) { parse(); go.focus(); }
 }

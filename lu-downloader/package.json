@@ -16,7 +16,7 @@
     "dist:mac": "electron-builder --mac",
     "test:motor": "node test/motor/dosya.js && node test/motor/dayanma.js && node test/motor/sunucu.js && node test/motor/torrent.js && node test/motor/sertifika.js && node test/motor/video.js && node test/motor/altyazi.js",
     "test:arayuz": "node test/e2e.js arayuz",
-    "test:eklenti": "node test/e2e.js eklenti && node test/eklenti.js yakala && node test/eklenti.js video && node test/eklenti.js menu",
+    "test:eklenti": "node test/e2e.js eklenti && node test/eklenti.js yakala && node test/eklenti.js video && node test/eklenti.js yayin && node test/eklenti.js dugme && node test/eklenti.js menu && node test/eklenti.js telefon",
     "test:gorsel": "node test/gorsel.js tr && node test/gorsel.js en",
     "test:ayrinti": "node test/ayrinti.js liste && node test/ayrinti.js ayar && node test/ayrinti.js pencere && node test/ayrinti.js kotu && node test/ayrinti.js yenile && node test/ayrinti.js goz",
     "test:maymun": "node test/maymun.js 1 && node test/maymun.js 2 35 en"

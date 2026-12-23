@@ -290,7 +290,9 @@ async function fromBrowser(url, b) {
   let auto = '', half = null;
   if (b.file) {
     const p = await Promise.race([m.probe(b.url, withTicket({ url: b.url, headers }).headers, 'http'), new Promise((r) => setTimeout(() => r({ error: 'timeout' }), 9000).unref())]);
-    const why = p.error || (/html/i.test(p.type || '') && !/html/i.test(b.mime || '') ? 'webpage' : b.size > 0 && p.size >= 0 && p.size < b.size / 10 ? 'changed' : '');
+    // Tek kullanımlık bağlantı ikinci istekte çoğu kez dosya yerine kısa bir ileti verir (200 koduyla, JSON ya da düz metin): dosya tarayıcıda kalmalı.
+    const text = (t2) => /^text\/|[/+](json|xml)\b/i.test(t2 || ''), other = p.size >= 0 ? p.size < (b.size > 0 ? b.size / 10 : s.browserMinKB * 1024) : text(p.type) && !text(b.mime);
+    const why = p.error || (/html/i.test(p.type || '') && !/html/i.test(b.mime || '') ? 'webpage' : other ? 'changed' : '');
     if (why) return { ok: true, refused: why };
     if (/^(download|indir|unknown)(\.\w+)?$/i.test(b.name || '')) auto = p.name || ''; // tarayıcı adı çözememiş
     half = p.half; // yarım kalmışı varsa kullanıcı seçsin

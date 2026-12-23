@@ -4,7 +4,7 @@ const T = LuDil.T, WEB = ['http://*/*', 'https://*/*'];
 const httpUrl = (u) => /^https?:/i.test(u || '');
 
 // ── Uygulamayla konuşma ──────────────────────────────────
-let cfg = null, stale = '';
+let cfg = null, stale = '', taking = 0; // taking: Lu'ya sorulmakta olan indirmeler
 async function config(fresh) {
   if (!cfg || fresh) cfg = await (await fetch(chrome.runtime.getURL('config.json'), { cache: 'no-store' })).json();
   return cfg;
@@ -35,29 +35,34 @@ async function ping() {
 async function renew() {
   const v = stale; stale = '';
   if (!v || (await chrome.storage.local.get('renewed')).renewed === v) return;
-  await chrome.storage.local.set({ renewed: v }); setTimeout(() => chrome.runtime.reload(), 1500);
+  await chrome.storage.local.set({ renewed: v }); const go = () => (taking ? setTimeout(go, 500) : chrome.runtime.reload()); setTimeout(go, 1500); // yanıtı beklenen indirme yarıda kalırsa dosya iki yere de iner
 }
-async function cookie(url) {
-  try { return (await chrome.cookies.getAll({ url })).map((c) => `${c.name}=${c.value}`).join('; '); } catch { return ''; }
+/** Gizli sekmenin çerezleri ayrı durur; hangi depo olduğu söylenmezse olağan profilin oturumu gider. */
+async function cookies(url, tab) {
+  if (!tab || !tab.incognito) return chrome.cookies.getAll({ url });
+  const s = (await chrome.cookies.getAllCookieStores()).find((x) => x.tabIds.includes(tab.id)); return s ? chrome.cookies.getAll({ url, storeId: s.id }) : [];
+}
+async function cookie(url, tab) {
+  try { return (await cookies(url, tab)).map((c) => `${c.name}=${c.value}`).join('; '); } catch { return ''; }
 }
 /** Video aracı çerezleri alan adlarıyla birlikte ister. */
-async function jar(...urls) {
+async function jar(tab, ...urls) {
   const out = new Map();
-  for (const url of urls) if (httpUrl(url)) for (const { name, value, domain, hostOnly, path, secure, expirationDate } of await chrome.cookies.getAll({ url }).catch(() => [])) out.set([domain, path, name].join('\n'), { name, value, domain, hostOnly, path, secure, expirationDate });
+  for (const url of urls) if (httpUrl(url)) for (const { name, value, domain, hostOnly, path, secure, expirationDate } of await cookies(url, tab).catch(() => [])) out.set([domain, path, name].join('\n'), { name, value, domain, hostOnly, path, secure, expirationDate });
   return [...out.values()];
 }
 const setting = async (k) => (await chrome.storage.local.get({ [k]: true }))[k];
-const sendUrl = async (url, referer, more) => app('/add', { url, referer, cookie: httpUrl(url) ? await cookie(url) : '', userAgent: navigator.userAgent, ...more }, 11000);
+const sendUrl = async (url, referer, more, tab) => app('/add', { url, referer, cookie: httpUrl(url) ? await cookie(url, tab) : '', userAgent: navigator.userAgent, ...more }, 11000);
 
 // ── İndirmeleri yakala ───────────────────────────────────
 let leave = 0; // Alt ile tıklanan indirme tarayıcıda kalır
 chrome.webRequest.onBeforeRequest.addListener((d) => {
-  if (d.type === 'main_frame' && d.tabId >= 0) started.set(d.tabId, d.timeStamp);
+  if (d.type === 'main_frame' && d.tabId >= 0 && !d.documentId && d.documentLifecycle !== 'prerender') started.set(d.tabId, d.timeStamp); // sayfanın önden yüklettiği başka sayfa gezinme değildir
   if (d.method === 'GET') return;
   chain = chain.then(async () => { const { posts = {} } = await chrome.storage.session.get('posts'), now = Date.now(); for (const k in posts) if (now - posts[k] > 6e5) delete posts[k]; posts[d.url] = now; await chrome.storage.session.set({ posts }); }).catch(() => {});
 }, { urls: WEB, types: ['main_frame', 'sub_frame'] });
 chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
-  const release = () => { try { suggest(); } catch {} };
+  taking++; const release = () => { taking--; try { suggest(); } catch {} };
   take(item).catch(() => false).then((ok) => {
     if (!ok) return release();
     // Ad verilmeden iptal edilir: önce ad verilirse tarayıcı "farklı kaydet" penceresini açabilir.
@@ -82,90 +87,165 @@ async function take(item) {
 // ── Sayfadaki videoları bul ──────────────────────────────
 const STREAM = /mpegurl|dash\+xml/i, MEDIA = /^(video|audio)\//i, TYPES = ['media', 'xmlhttprequest', 'other', 'object'];
 let chain = Promise.resolve(); // depolama yazmaları sıraya girer, aynı anda gelen yanıtlar birbirini ezmez
-const key = (t) => 'tab' + t, found = async (t) => (await chrome.storage.session.get(key(t)))[key(t)] || [];
+/** Adresin yakalanmış kaydı. via: yönlendirmenin öteki ucu. */
+const hit = (list, u) => { const x = list.find((y) => y.url === u || y.via === u); return x && { ...x, url: u }; };
+const within = (x, m) => m !== x && !!m.parts && (m.parts.includes(bare(x.url)) || m.parts.includes(bare(x.via || ''))); // x, m ana listesinin içinde geçiyor mu
+const stored = async (k, none) => (await chrome.storage.session.get({ [k]: none }))[k], bare = (u) => u.split(/[?#]/)[0], shape = (x) => x.doc + bare(x.url).replace(/\d+/g, '0');
+const key = (t) => 'tab' + t, oldKey = (t) => 'eski' + t, subKey = (t) => 'sub' + t, found = (t) => stored(key(t), []), subsIn = (t) => stored(subKey(t), { list: [], parts: [] });
 const badge = (tabId, text, color, title = '') => Promise.all([chrome.action.setBadgeBackgroundColor({ color, tabId }), chrome.action.setBadgeText({ text, tabId }), chrome.action.setTitle({ title, tabId })]).catch(() => {}); // sekme kapanmış olabilir
-const started = new Map(), since = new Map(); // sekme -> son sayfa isteğinin anı, sekme -> açık sayfanın başladığı an (liste denetimi sürerken sayfa değişmiş olabilir)
-function remember(tab, m) {
+const started = new Map(), since = new Map(); // sekme -> son sayfa isteğinin anı, sekme -> açık sayfanın başladığı an
+/** Listeyi yazar. Çıkarılanlar "eski"de durur: geri tuşuyla dönülen ya da adresi kendi içinden değişen sayfada yine geçerli olabilirler. */
+async function keep(tab, list, out = []) {
+  await chrome.storage.session.set({ [key(tab)]: list, ...(out.length ? { [oldKey(tab)]: [...(await stored(oldKey(tab), [])), ...out].slice(-60) } : {}) });
+  badge(tab, String(list.filter((x) => !list.some((m) => within(x, m))).length || ''), '#e8212e');
+}
+function remember(tab, m, hidden) {
   chain = chain.then(async () => {
-    const list = await found(tab); if (m.at < since.get(tab) || list.some((x) => x.url === m.url)) return;
-    list.push(m); if (list.length > 40) list.shift();
-    await chrome.storage.session.set({ [key(tab)]: list }); badge(tab, String(list.length), '#e8212e');
+    const list = await found(tab), subs = await subsIn(tab), mine = list.filter((x) => x.doc === m.doc && x.stream === m.stream), same = mine.find((x) => x.url === m.url); if ((same && !(same.at < since.get(tab))) || subs.parts.includes(shape(m))) return;
+    if (same) list.splice(list.indexOf(same), 1); // adresi içinden değişen sayfada önceki bölüme dönüldü, yayını yeniden istendi
+    if (hidden || m.at < since.get(tab)) return keep(tab, list, [m]);
+    // Canlı yayının listesi her yenilemede başka sorguyla istenebilir; ötekileri kuyruktan düşürmesin.
+    const twins = mine.filter((x) => (m.stream ? bare(x.url) === bare(m.url) : m.part && x.part && shape(x) === shape(m))); if (m.stream && twins.length > 2) { m.first = twins[0].first ?? twins[0].at; list.splice(list.indexOf(twins[0]), 1); }
+    // Betiğin istediği, adı yalnızca rakamla ayrılan dörtten çok dosya video değil, yayının parçalarıdır.
+    if (!m.stream && twins.length > 3) { await chrome.storage.session.set({ [subKey(tab)]: { ...subs, parts: [...subs.parts, shape(m)].slice(-40) } }); return keep(tab, list.filter((x) => !twins.includes(x))); }
+    list.push(m); if (list.length > 40) list.splice(Math.max(0, list.findIndex((x) => !x.stream)), 1);
+    const past = m.stream ? list.filter((x) => x.at < since.get(tab)) : []; await keep(tab, list.filter((x) => !past.includes(x)), past); // adresi içinden değişen sayfanın yeni videosu geldi
+    // Ana liste kalitelerinden önce istenir. Bir kez okunur ki kaliteler rozette ayrı video sayılmasın.
+    if (m.stream && !twins.length && !mine.some((x) => m.at - x.at < 1500)) look(m, tab).then(({ parts }) => { if (parts) chain = chain.then(async () => { const l = await found(tab), x = l.find((y) => y.url === m.url && y.doc === m.doc); if (x) { x.parts = parts; await keep(tab, l); } }).catch(() => {}); });
   }).catch(() => {});
 }
 /** Sayfanın indirdiği altyazı dosyaları. Adresi yalnızca rakamla ayrılan dörtten çok dosya, yayının birkaç saniyelik altyazı parçalarıdır; onlar alınmaz. */
-const subKey = (t) => 'sub' + t, subsIn = async (t) => (await chrome.storage.session.get(subKey(t)))[subKey(t)] || { list: [], parts: [] };
 function rememberSub(tab, s) {
   chain = chain.then(async () => {
-    const { list, parts } = await subsIn(tab), shape = (u) => u.split('?')[0].replace(/\d+/g, '0'), my = shape(s.url); if (s.at < since.get(tab) || parts.includes(my) || list.some((x) => x.url === s.url)) return;
-    list.push(s); const cut = list.filter((x) => shape(x.url) === my).length > 4;
-    await chrome.storage.session.set({ [subKey(tab)]: { list: cut ? list.filter((x) => shape(x.url) !== my) : list.slice(-12), parts: cut ? [...parts, my].slice(-20) : parts } });
+    const { list, parts } = await subsIn(tab), my = shape(s); if (parts.includes(my) || list.some((x) => x.url === s.url && x.doc === s.doc)) return;
+    list.push(s); const cut = list.filter((x) => shape(x) === my).length > 4;
+    await chrome.storage.session.set({ [subKey(tab)]: { list: cut ? list.filter((x) => shape(x) !== my) : list.slice(-40), parts: cut ? [...parts, my].slice(-40) : parts } });
   }).catch(() => {});
 }
-/** Yayının ana listesi mi (bütün kaliteler), yoksa tek kalitenin listesi mi? Okunamazsa bilinmez kalır. */
-async function isMaster(url) {
-  if (/\.mpd$/i.test(new URL(url).pathname)) return true;
-  try { const t = await (await fetch(url, { credentials: 'include', signal: AbortSignal.timeout(5000) })).text(); return /#EXT-X-STREAM-INF/.test(t) ? true : /#EXTINF/.test(t) ? false : undefined; } catch { return undefined; }
+const lists = new Map(), busy = new Set(); // yayın adresi -> listesinden okunanlar; sayfanın içinden okunmakta olanlar
+const LIVE = 1e9; // canlı yayının süresi
+/** Yayının listesi: ana liste mi (bütün kaliteler) yoksa tek kalitenin mi, kaç saniye sürüyor, içinde hangi listeler geçiyor? */
+async function readList(m, tab) {
+  const get = async (u, modes) => { for (const credentials of modes) try { const r = await fetch(u, { credentials, signal: AbortSignal.timeout(4000) }), t = await r.text(); if (r.ok && /#EXTM3U|<MPD/.test(t)) return [t, r.url]; } catch {} return null; };
+  let x = await get(m.url, ['include']);
+  if (!x) { // sunucu çoğu kez Referer ister, onu da yalnızca sayfanın kendisi gönderebilir
+    busy.add(m.url); setTimeout(() => busy.delete(m.url), 9000);
+    x = (await chrome.scripting.executeScript({ target: { tabId: tab, ...(m.doc ? { documentIds: [m.doc] } : { frameIds: [m.frame] }) }, injectImmediately: true, func: get, args: [m.url, ['same-origin', 'include']] }).catch(() => [{}]))[0].result;
+  }
+  if (!x) return /\.mpd$/i.test(bare(m.url)) ? { master: true } : { bad: true };
+  const [t, base] = x, at = (u) => { try { return bare(new URL(u.trim(), base).href); } catch { return ''; } }, d = /mediaPresentationDuration="P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?"/.exec(t);
+  if (/<MPD/.test(t)) return { master: true, dur: d ? (+d[1] || 0) * 86400 + (+d[2] || 0) * 3600 + (+d[3] || 0) * 60 + (+d[4] || 0) : 0 };
+  if (/#EXT-X-STREAM-INF/.test(t)) return { master: true, parts: [...(t.match(/^[^#\s].*$/gm) || []).map(at), ...[...t.matchAll(/URI="([^"]+)"/g)].map((u) => at(u[1]))].slice(0, 100) };
+  return { master: false, dur: /#EXT-X-ENDLIST/.test(t) ? [...t.matchAll(/#EXTINF:([\d.]+)/g)].reduce((n, e) => n + Number(e[1]), 0) : LIVE };
 }
-const sent = new Map(); // istek kimliği -> tarayıcının gönderdiği Referer; yayın sunucuları çoğu kez bunu denetler
+/** Yalnızca gerekince okunur: her yayını hemen okumak canlı yayında sunucuya iki kat istek demekti. Takılan sunucu menüyü bekletmez, listesi bilinmez kalır. */
+async function look(m, tab) {
+  if (!m.stream) return m;
+  if (!lists.has(m.url)) { lists.set(m.url, readList(m, tab).catch(() => ({})).then((x) => { if (!('master' in x)) lists.delete(m.url); return x; })); if (lists.size > 200) lists.delete(lists.keys().next().value); }
+  return { ...m, ...(await Promise.race([lists.get(m.url), new Promise((r) => setTimeout(r, 2500))])) };
+}
+const sent = new Map(), hops = new Map(); // istek kimliği -> tarayıcının gönderdiği Referer (yayın sunucuları çoğu kez bunu denetler), yönlendirilmeden önceki adres
 chrome.webRequest.onSendHeaders.addListener((d) => {
   const h = d.tabId >= 0 && (d.requestHeaders || []).find((x) => x.name.toLowerCase() === 'referer');
   if (h) { sent.set(d.requestId, h.value); if (sent.size > 400) sent.delete(sent.keys().next().value); }
 }, { urls: WEB, types: TYPES }, ['requestHeaders', 'extraHeaders']);
+const nameOf = (u) => { const n = bare(u).split('/').pop() || ''; try { return decodeURIComponent(n).slice(0, 120); } catch { return n.slice(0, 120); } };
 chrome.webRequest.onHeadersReceived.addListener((d) => {
   const referer = sent.get(d.requestId) || (httpUrl(d.initiator) ? d.initiator + '/' : ''); sent.delete(d.requestId);
-  if (d.tabId < 0 || d.statusCode >= 400) return;
+  const start = hops.get(d.requestId) || d.url; hops.delete(d.requestId);
+  if ([301, 302, 303, 307, 308].includes(d.statusCode)) { hops.set(d.requestId, start); if (hops.size > 400) hops.delete(hops.keys().next().value); return; }
+  if (d.tabId < 0 || d.statusCode >= 400 || busy.has(start)) return;
   const h = Object.fromEntries((d.responseHeaders || []).map((x) => [x.name.toLowerCase(), x.value || '']));
-  const type = (h['content-type'] || '').split(';')[0], path = new URL(d.url).pathname;
-  if (/\.(vtt|srt)$/i.test(path) || /^(text\/vtt|application\/x-subrip)$/i.test(type)) return rememberSub(d.tabId, { url: d.url, frame: d.frameId, at: d.timeStamp });
-  const stream = STREAM.test(type) || /\.(m3u8|mpd)$/i.test(path);
-  if (!stream && !MEDIA.test(type)) return;
+  const type = (h['content-type'] || '').split(';')[0], path = new URL(d.url).pathname, LIST = /\.(m3u8|mpd)$/i;
+  // Yönlendirilen yayının baştaki adresi de listeyse o gönderilir: sondakinin imzası kısa sürede eskiyebilir.
+  const [url, via] = LIST.test(bare(start)) ? [start, d.url] : [d.url, start], from = { url, ...(via === url ? {} : { via }), frame: d.frameId, doc: d.documentId, at: d.timeStamp }; // çerçeve numarası sayfanın ilk isteklerinde yanlış gelebiliyor, belge kimliği gelmiyor
+  if (/\.(vtt|srt)$/i.test(path) || /^(text\/vtt|application\/x-subrip)$/i.test(type)) return rememberSub(d.tabId, from);
+  const stream = STREAM.test(type) || LIST.test(path);
+  if (!stream && !MEDIA.test(type) && (d.type !== 'media' || /^text\//i.test(type))) return; // depolama sunucuları videoya "octet-stream" diyebiliyor
   if (!stream && (/\.(ts|m4s|aac)$/i.test(path) || /mp2t|iso\.segment/i.test(type))) return; // akış parçaları
   const range = /\/(\d+)$/.exec(h['content-range'] || ''), size = Number(range ? range[1] : h['content-length']) || 0;
   if (!stream && size < 200 * 1024) return;
-  let name = path.split('/').pop() || ''; try { name = decodeURIComponent(name); } catch {}
-  const m = { url: d.url, stream, type, size, name: name.slice(0, 120), referer, frame: d.frameId, at: d.timeStamp };
-  if (stream) isMaster(d.url).then((master) => remember(d.tabId, { ...m, master })); else remember(d.tabId, m);
+  remember(d.tabId, { ...from, stream, type, size, name: nameOf(url), referer, part: d.type !== 'media' }, d.documentLifecycle === 'prerender');
 }, { urls: WEB, types: TYPES }, ['responseHeaders']);
-// Sayfa değişince önceki sayfanınkiler unutulur; hangisinin kime ait olduğu zamanından bilinir.
+/** Sayfanın içinde çalışır: belgenin en büyük videosu ve kendi istek kaydındaki yayınlar. */
+function peek() {
+  const moved = globalThis.LuDil?.moved || 0, all = globalThis.LuDil?.videos?.() || [...document.getElementsByTagName('video')], v = all.sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0], mine = (u) => (new URL(u).origin === self.origin ? location.href.split('#')[0] : self.origin === 'null' ? '' : self.origin + '/');
+  return { origin: self.origin, moved, on: all.some((x) => x.readyState), ...(v ? { area: v.clientWidth * v.clientHeight, src: v.currentSrc || v.src, dur: Math.min(v.duration, 1e9) } : { area: 0 }), seen: performance.getEntriesByType('resource').filter((e) => /^https?:[^?#]+\.(m3u8|mpd)([?#]|$)/i.test(e.name)).map((e) => ({ url: e.name, at: performance.timeOrigin + e.startTime, referer: mine(e.name) })).sort((a, b) => (a.at < moved) - (b.at < moved)) };
+}
+/**
+ * Sekmede şu an geçerli olan videolar, istendikleri sırayla. Yenilenen, geri dönülen, önceden hazırlanan ya da çerçevesi değişen sayfada
+ * neyin hâlâ geçerli olduğu yalnızca açık belgelerden bilinir. Sitenin kendi service worker'ının yaptığı ve eklenti yenilenmeden önceki istekler de sayfanın kaydındadır.
+ */
+async function media(tab) {
+  const r = await Promise.race([chrome.scripting.executeScript({ target: { tabId: tab, allFrames: true }, injectImmediately: true, func: peek }), new Promise((ok) => setTimeout(ok, 1500, []))]).catch(() => []);
+  const now = await found(tab), docs = new Map(r.filter((x) => x.result).map((x) => [x.documentId, { ...x.result, frame: x.frameId, doc: x.documentId }])); if (!docs.size) return { list: now, docs };
+  const all = [...now, ...await stored(oldKey(tab), [])], has = (l, m) => l.some((x) => (x.url === m.url || x.via === m.url) && x.doc === m.doc);
+  for (const { seen, frame, doc } of docs.values()) for (const x of seen) { const m = { ...x, frame, doc, stream: true, type: '', size: 0, name: nameOf(x.url), guess: true }; if (!has(all, m)) all.push(m); }
+  let list = [], first = new Map(); for (const m of all) { const d = docs.get(m.doc); m.old = !!d && m.at < d.moved; if ((d ? !m.old || d.on : !m.doc && now.includes(m)) && !has(list, m)) list.push(m); }
+  // Aynı yoldan yinelenen (canlı yayında birkaç saniyede bir) isteklerin son üçü yeter; yayının ne zaman açıldığını ilki söyler.
+  list.sort((a, b) => a.at - b.at); for (const m of list) { const k = m.doc + bare(m.url); if (!first.has(k)) first.set(k, m.first ?? m.at); m.first = first.get(k); }
+  list = list.filter((m, i) => !m.stream || list.slice(i + 1).filter((x) => x.stream && x.doc === m.doc && bare(x.url) === bare(m.url)).length < 3); return { list, docs };
+}
+/** Ana listenin içinde geçen listeler ayıklanır; adresi kendi içinden değişen sayfada (yeni bölüm) yeni yayın istenmişse öncekiler, sayfanın kaydından gelip de okunamayanlar (oynatıcı yedek sunucuya geçmiştir) da. */
+const clear = (all) => all.filter((x) => !(x.guess && x.bad) && !all.some((m) => within(x, m)) && (!x.old || !all.some((f) => f.stream && !f.old && f.doc === x.doc) || all.some((f) => !f.old && within(f, x))));
+/** Aynı sayfanın yayınlarından videoya ait olanı. dur: videonun süresi. */
+async function choose(group, dur, tab) {
+  const some = group.filter((m) => m.stream).slice(-24), all = some.length > 1 || some.some((m) => m.guess) ? await Promise.all(some.map((m) => look(m, tab))) : some, len = (x) => x.dur || (all.find((y) => y.dur && within(y, x)) || {}).dur || 0;
+  // Reklam ile asıl video süresinden ayrılır. Uyan yoksa süresi bilinmeyen ya da canlı olan: oynatıcı canlı yayına da bir süre yazabilir.
+  const good = clear(all), exact = dur > 0 ? good.filter((x) => len(x) && Math.abs(len(x) - dur) < 2 + dur / 100) : [], open = dur > 0 ? good.filter((x) => !len(x) || len(x) === LIVE) : [], list = exact.length ? exact : open.length ? open : good, z = list.at(-1);
+  // Süresi uyan yoksa en son açılan video. Listenin ana listesi onunla birlikte istenir; adı içinde geçmese de (yönlendirme) odur. Ana listesi olmayan yayında görüntü ve ses ayrı istenir, önce istenen görüntüdür.
+  const born = (x) => x.first ?? x.at, near = (x) => good.filter((m) => Math.abs(born(x) - born(m)) < 1500), best = !z || z.master ? z : (exact.length ? exact : [z]).flatMap(near).findLast((m) => m.master && (list.includes(m) || !len(m))) || near(z).find((x) => list.includes(x));
+  if (best) return good.findLast((x) => x.doc === best.doc && bare(x.url) === bare(best.url)); // imzası yenilenenin sonuncusu
+  const files = group.filter((m) => !m.stream && /^video/i.test(m.type)); return files.length === 1 ? files[0] : null; // dosya bütün indirilip sayfanın içinden (blob:) oynatılıyor
+}
+// Sayfa değişince önceki sayfanınkiler listeden çıkar; hangisinin kime ait olduğu zamanından bilinir.
 chrome.tabs.onUpdated.addListener((id, c) => {
-  if (c.status !== 'loading' || !c.url) return;
-  since.set(id, started.get(id) ?? Date.now() - 1000); started.delete(id); // sayfa isteği yoksa adres sayfanın içinden değişmiştir
-  chain = chain.then(async () => { const list = (await found(id)).filter((m) => m.at >= since.get(id)); const subs = (await subsIn(id)).list.filter((s) => s.at >= since.get(id)); await chrome.storage.session.set({ [key(id)]: list, [subKey(id)]: { list: subs, parts: [] } }); badge(id, list.length ? String(list.length) : '', '#e8212e'); }).catch(() => {});
+  const from = started.get(id), move = c.status === 'loading' && !!c.url; if (!move && !(c.status === 'complete' && from)) return;
+  const t = from ?? Date.now() - 1000; started.delete(id); if (move) since.set(id, t);
+  const write = (ok) => { chain = chain.then(async () => { const l = await found(id), list = ok(l.filter((m) => m.at >= t)); await keep(id, list, l.filter((m) => !list.some((x) => x.url === m.url && x.doc === m.doc))); }).catch(() => {}); };
+  if (move && from) return write((l) => l);
+  // Adres sayfanın içinden değişti, geri tuşuyla eski sayfaya dönüldü ya da sayfa yenilendi: neyin geçerli olduğunu sayfanın kendisi bilir.
+  media(id).then(({ list, docs }) => write((l) => (docs.size ? [...list.filter((m) => !m.guess && !l.some((x) => x.url === m.url && x.doc === m.doc)), ...l].slice(-40) : l))); // bu arada yeniden istenenin tazesi kalır
 });
-chrome.tabs.onRemoved.addListener((id) => { started.delete(id); since.delete(id); chain = chain.then(() => chrome.storage.session.remove([key(id), subKey(id)])).catch(() => {}); });
+chrome.tabs.onRemoved.addListener((id) => { started.delete(id); since.delete(id); chain = chain.then(() => chrome.storage.session.remove([key(id), oldKey(id), subKey(id)])).catch(() => {}); });
 
 /** Sayfasından video çözülebilen siteler; uygulamadaki MEDIA_HOSTS ile aynıdır. */
 const KNOWN = /(^|\.)(youtube(-nocookie)?\.com|youtu\.be|vimeo\.com|dailymotion\.com|twitch\.tv|tiktok\.com|instagram\.com|facebook\.com|fb\.watch|twitter\.com|x\.com|reddit\.com|soundcloud\.com|bilibili\.com|streamable\.com|izlesene\.com|rumble\.com|odysee\.com|bandcamp\.com|mixcloud\.com|ok\.ru|vk\.com)$/i;
 const host = (u) => { try { return new URL(u).hostname; } catch { return ''; } };
 /**
  * Neyin indirileceğini seçer: bilinen sitede videonun sayfası > doğrudan dosya > yakalanan yayın > sayfanın kendisi.
- * at: videonun bulunduğu çerçevenin adresi (gömülü oynatıcı olabilir), post: akış sayfasında videonun kendi gönderisi.
+ * at, doc: videonun bulunduğu çerçevenin adresi ve belgesi (gömülü oynatıcı olabilir), post: akış sayfasında videonun kendi gönderisi, url: seçenekleri gösterilmiş olan.
+ * Belge verilmemişse sayfanın (sağ tıklanan çerçevenin) en büyük videosu alınır.
  */
-async function target(tab, { src = '', post = '', at = tab.url, frame } = {}) {
-  const known = KNOWN.test(host(at)), list = await found(tab.id);
-  if (known) return { url: httpUrl(post) && host(post) === host(at) ? post : at, stream: true, page: true, known };
-  if (httpUrl(src)) return { url: src, stream: /\.(m3u8|mpd)(\?|$)/i.test(src), size: (list.find((x) => x.url === src) || {}).size || 0, referer: at, frame };
-  const all = list.filter((x) => x.stream), own = all.filter((x) => x.frame === frame), pick = own.length ? own : all;
-  return pick.findLast((x) => x.master) || pick.find((x) => x.master !== false) || pick[0] || { url: tab.url, stream: true, page: true, frame };
+async function target(tab, { src = '', post = '', at = tab.url, doc, frame, dur, on, other, url } = {}) {
+  if (KNOWN.test(host(at))) return { url: httpUrl(post) && host(post) === host(at) ? post : at, stream: true, page: true, known: true };
+  const { list, docs } = await media(tab.id), whole = !doc;
+  if (whole) { const all = [...docs.values()].sort((a, b) => b.area - a.area), d = all.find((x) => frame && x.frame === frame && x.area) || all[0]; if (d && d.area) ({ doc, src, dur } = d); }
+  const page = { url: tab.url, stream: true, page: true, frame, doc }; if (url) { if (hit(list, url)) return hit(list, url); if (url === page.url && url !== src) return page; }
+  if (httpUrl(src)) return hit(list, src.split('#')[0]) || { url: src, stream: /\.(m3u8|mpd)$/i.test(bare(src)), size: 0, referer: at, frame, doc };
+  if (on === false && other) return page; // yakalananlar sayfada açılmış öteki videonundur
+  // Başka çerçevenin yayını çoğu kez reklamındır; yalnızca aynı sitenin çerçevesi videoyu dışarıdan yönetiyor olabilir.
+  const from = (docs.get(doc) || {}).origin; for (const g of [list.filter((m) => m.doc === doc), list.filter((m) => from && (docs.get(m.doc) || {}).origin === from), whole ? list : []]) { const x = await choose(g, dur, tab.id); if (x) return x; }
+  return page;
 }
-const request = async (x, tab, at = tab.url) => ({ url: x.url, referer: x.page ? '' : x.referer || at, title: tab.title || '', userAgent: navigator.userAgent, jar: await jar(x.url, at) });
+const request = async (x, tab, at = tab.url) => ({ url: x.url, referer: x.page ? '' : x.referer || at, title: tab.title || '', userAgent: navigator.userAgent, jar: await jar(tab, x.url, at) });
 /** Videonun altyazıları: önce sayfadaki <track> öğeleri, sonra sayfanın indirdiği dosyalar. Dilini ve hangisinin uyduğunu uygulama belirler. Bilinen siteninkini uygulama kendisi bulur. */
 async function texts(x, tab, at = tab.url, own) {
   if (x.known) return [];
   const site = host(at).replace(/^www\./, ''), same = (u) => ('.' + host(u)).endsWith('.' + site); // çerez yalnızca sayfanın kendi sitesine gider
-  const frame = x.frame || 0, dom = own || await chrome.tabs.sendMessage(tab.id, { t: 'tracks' }, { frameId: frame }).catch(() => null) || [];
-  const { list } = await subsIn(tab.id), near = list.filter((s) => s.frame === frame), seen = new Set();
+  const { docs } = await media(tab.id), frame = x.frame || 0, doc = x.doc || ([...docs.values()].find((d) => d.frame === frame) || {}).doc, dom = own || await chrome.tabs.sendMessage(tab.id, { t: 'tracks' }, doc ? { documentId: doc } : { frameId: frame }).catch(() => null) || [];
+  const list = (await subsIn(tab.id)).list.filter((s) => !docs.size || (docs.has(s.doc) && (x.old || s.at >= docs.get(s.doc).moved))), near = list.filter((s) => s.doc === doc), seen = new Set();
   const all = [...dom, ...(near.length ? near : list).reverse()].filter((s) => s.text || (httpUrl(s.url) && !seen.has(s.url) && seen.add(s.url))).slice(0, 12);
-  return Promise.all(all.map(async ({ url, text, lang, name }) => (text ? { text, lang, name } : { url, lang, name, ...(same(url) ? { cookie: await cookie(url) } : {}) })));
+  return Promise.all(all.map(async ({ url, text, lang, name }) => (text ? { text, lang, name } : { url, lang, name, ...(same(url) ? { cookie: await cookie(url, tab) } : {}) })));
 }
 async function sendMedia(x, tab, at, own) {
   const tracks = await texts(x, tab, at, own);
-  return x.stream ? app('/media', { ...(await request(x, tab, at)), tracks }) : sendUrl(x.url, x.referer || at || tab.url, { title: tab.title || '', tracks });
+  return x.stream ? app('/media', { ...(await request(x, tab, at)), tracks }) : sendUrl(x.url, x.referer || at || tab.url, { title: tab.title || '', tracks }, tab);
 }
 /** Videonun üstündeki menü: önce seçenekler sorulur, sonra seçilen kalite pencere açılmadan indirilir. */
 async function videoMenu(sender, m) {
-  const tab = sender.tab, at = sender.frameId && httpUrl(sender.url) ? sender.url : tab.url, x = await target(tab, { src: m.src, post: m.post, at, frame: sender.frameId });
-  if (m.t === 'options') return x.stream ? app('/inspect', await request(x, tab, at), 27000) : (await ping()) && { ok: true, file: true, size: x.size };
+  const tab = sender.tab, at = sender.frameId && httpUrl(sender.url) ? sender.url : tab.url, x = await target(tab, { ...m, at, doc: sender.documentId, frame: sender.frameId });
+  if (m.t === 'options') { const r = x.stream ? await app('/inspect', await request(x, tab, at), 27000) : (await ping()) && { ok: true, file: true, size: x.size }; return r && { ...r, url: x.url }; } // seçilince de aynısı insin, arada başka yayın gelmiş olabilir
   const own = Array.isArray(m.tracks) ? m.tracks : [];
   if (!x.stream || m.quality === 'more') return sendMedia(x, tab, at, own);
   return app('/pick', { ...(await request(x, tab, at)), tracks: await texts(x, tab, at, own), quality: m.quality, ...(m.title ? { title: m.title } : {}) });
@@ -195,15 +275,15 @@ function collect(selection) {
 }
 async function batch(tab, selection, frameId = 0) {
   let r; try { [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [frameId] }, func: collect, args: [selection] }); } catch { return { error: 'page' }; }
-  const links = r.result || [], cookies = {}; if (!links.length) return { error: 'empty' };
-  for (const u of links) { if (!httpUrl(u)) continue; const o = new URL(u).origin; if (!(o in cookies) && Object.keys(cookies).length < 60) cookies[o] = await cookie(u); }
-  return app('/batch', { links, referer: tab.url, userAgent: navigator.userAgent, cookies }, 8000);
+  const links = r.result || [], by = {}; if (!links.length) return { error: 'empty' };
+  for (const u of links) { if (!httpUrl(u)) continue; const o = new URL(u).origin; if (!(o in by) && Object.keys(by).length < 60) by[o] = await cookie(u, tab); }
+  return app('/batch', { links, referer: tab.url, userAgent: navigator.userAgent, cookies: by }, 8000);
 }
 chrome.contextMenus.onClicked.addListener(async (i, tab) => {
   let r = null; const at = i.frameId && httpUrl(i.frameUrl) ? i.frameUrl : tab.url;
   try {
-    if (i.menuItemId === 'link') r = await sendUrl(i.linkUrl, at);
-    if (i.menuItemId === 'media') r = httpUrl(i.srcUrl) ? await sendMedia({ url: i.srcUrl, frame: i.frameId, known: i.mediaType !== 'video' }, tab, at) : i.mediaType === 'image' ? { error: 'url' } : await sendMedia(await target(tab, { at, frame: i.frameId }), tab, at);
+    if (i.menuItemId === 'link') r = await sendUrl(i.linkUrl, at, {}, tab);
+    if (i.menuItemId === 'media') r = httpUrl(i.srcUrl) ? await sendMedia({ ...hit((await media(tab.id)).list, i.srcUrl.split('#')[0]), url: i.srcUrl, frame: i.frameId, known: i.mediaType !== 'video' }, tab, at) : i.mediaType === 'image' ? { error: 'url' } : await sendMedia(await target(tab, { at, frame: i.frameId }), tab, at);
     if (i.menuItemId === 'sel') r = await batch(tab, true, i.frameId);
     if (i.menuItemId === 'all') r = await batch(tab, false, i.frameId);
     if (i.menuItemId === 'page') r = await sendMedia(await target(tab, { at, frame: i.frameId }), tab, at);
@@ -219,7 +299,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       return ['options', 'pick'].includes(m.t) ? videoMenu(sender, m) : null;
     }
     const tab = m.tab ? await chrome.tabs.get(m.tab).catch(() => null) : null;
-    if (m.t === 'state') { const p = await ping(); renew(); return { app: !!p, on: await setting('on'), video: await setting('video'), media: tab ? await found(tab.id) : [] }; }
+    if (m.t === 'state') { const p = await ping(); renew(); return { app: !!p, on: await setting('on'), video: await setting('video'), media: tab && httpUrl(tab.url) ? clear(await Promise.all((await media(tab.id)).list.slice(-24).map((x) => look(x, tab.id)))) : [] }; }
     if (m.t === 'toggle') { await chrome.storage.local.set({ [m.k === 'video' ? 'video' : 'on']: !!m.on }); return true; }
     if (!tab || !httpUrl(tab.url)) return { error: 'page' };
     if (m.t === 'media') return sendMedia(m.m, tab);

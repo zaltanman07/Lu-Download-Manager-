@@ -10,11 +10,9 @@ send({ t: 'state' }).then(async (s) => {
   document.documentElement.lang = LuDil.lang; for (const e of document.querySelectorAll('[data-t]')) e.textContent = T(e.textContent);
   if (!s) return say('Bu sayfada kullanılamaz.');
   $('on').checked = s.on; $('video').checked = s.video; if (!s.app) say('Lu Downloader açık değil. Uygulamayı başlatıp tekrar dene.');
-  const whole = s.media.some((m) => m.master);
   for (const m of s.media.reverse()) {
-    if (whole && m.master === false) continue; // tek kalitenin listesi, ana listesi zaten var
     const li = document.createElement('li'), b = document.createElement('button'), n = document.createElement('b'), i = document.createElement('small');
-    n.textContent = m.name || m.url; b.title = m.url; i.textContent = [m.stream ? T('Akış') + (m.master ? `, ${T('tüm kaliteler')}` : '') : m.type, m.size && !m.stream ? (m.size / 1048576).toFixed(1) + ' MB' : ''].filter(Boolean).join(' · ');
+    n.textContent = m.name || m.url; b.title = m.url; i.textContent = [m.stream ? T('Akış') + (m.master ? `, ${T('tüm kaliteler')}` : '') : /^(video|audio)\//.test(m.type) ? m.type : '', m.size && !m.stream ? (m.size / 1048576).toFixed(1) + ' MB' : ''].filter(Boolean).join(' · ');
     b.append(n, i); b.onclick = () => go({ t: 'media', m }); li.append(b); $('list').append(li);
   }
 });
