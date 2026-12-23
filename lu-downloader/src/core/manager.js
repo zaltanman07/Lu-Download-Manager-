@@ -103,7 +103,7 @@ const blank = () => ({
   headers: {}, mirrors: [], connections: 0, limitKB: 0, checksum: null, media: null, error: null, autoRetry: 0, retryAt: 0, added: Date.now(), finished: 0, speed: 0, order: 0,
 });
 function cleanItem(raw) {
-  if (typeof raw.id !== 'string' || typeof raw.url !== 'string' || !TASKS[raw.kind]) return null;
+  if (typeof raw.id !== 'string' || typeof raw.url !== 'string' || !Object.hasOwn(TASKS, raw.kind)) return null;
   const d = blank(), it = { ...d, ...raw };
   for (const k of Object.keys(d)) if (d[k] !== null && (it[k] === null || typeof it[k] !== typeof d[k] || Array.isArray(it[k]) !== Array.isArray(d[k]))) it[k] = d[k];
   for (const k of ['partPath', 'path', 'replacePath', 'finalUrl']) if (typeof it[k] !== 'string') it[k] = null;
@@ -993,8 +993,10 @@ class Manager extends EventEmitter {
     this.tell('done', it);
   }
 
-  /** İnecek bir şey kalmadıysa haber verir. */
-  rest() { if (!this.closing && !this.chasing && !this.tasks.size && ![...this.items.values()].some((i) => i.status === 'queued' && this.queue(i.queue).active)) this.emit('idle'); }
+  /** İnecek bir şey kalmadıysa haber verir. Bilgisayarı kapatma buna bağlı: bu gece kendiliğinden başlayacak kuyruk varken bitmiş sayılmaz. */
+  rest() { if (!this.closing && !this.chasing && !this.tasks.size && ![...this.items.values()].some((i) => i.status === 'queued' && (this.queue(i.queue).active || this.soon(this.queue(i.queue))))) this.emit('idle'); }
+  /** Zamanlanmış kuyruk 12 saat içinde başlayacak mı? */
+  soon({ schedule: s }, d = new Date()) { return s.on && [0, 1].some((k) => { const wait = hhmm(s.from) + k * 1440 - d.getHours() * 60 - d.getMinutes(); return wait > 0 && wait <= 720 && s.days.includes((d.getDay() + k) % 7); }); }
 
   /** Canlı yayının bağlantısı koptu. O ana kadarki kayıt dosya oldu; yayın sürüyorsa kalanı yeni bir kayda alınır. */
   async follow(o) {

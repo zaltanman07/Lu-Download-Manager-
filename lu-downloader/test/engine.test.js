@@ -83,8 +83,10 @@ t('zip kendiliğinden açılır, klasör dışına yazan arşiv reddedilir', {},
 });
 t('zip adları: eski Windows kod sayfası, işaretsiz UTF-8, aynı ada düşen dosyalar', {}, { extractZip: true }, async (s, m) => {
   s.data = zipOf([[Buffer.from([0x94, 0x64, 0x65, 0x76, 0x20, 0x9f, 0x75, 0x62, 0x61, 0x74, 0x2e, 0x74, 0x78, 0x74]), 'bir'], ['çalışma/ğüş.txt', 'iki'], ['Oku.txt', 'üç'], ['OKU.txt', 'dört'], ['bağ', '/etc/passwd', 0o120777]]);
+  const gun = s.data.indexOf('PK\x01\x02'); s.data.writeUInt16LE(21135, gun + 12); s.data.writeUInt16LE(10819, gun + 14); // ilk dosya: 3 Şubat 2001 10:20:30
   const it = await settle(m, m.add({ url: s.url + '/adlar.zip' })), oku = (n) => fs.readFileSync(path.join(it.extracted, n), 'utf8');
   assert.deepEqual([oku('ödev şubat.txt'), oku('çalışma/ğüş.txt'), oku('Oku.txt'), oku('OKU (2).txt')], ['bir', 'iki', 'üç', 'dört']); assert.equal(fs.readdirSync(it.extracted).length, 4);
+  const tarih = (n) => fs.statSync(path.join(it.extracted, n)).mtime; assert.equal(+tarih('ödev şubat.txt'), +new Date(2001, 1, 3, 10, 20, 30)); assert.ok(Date.now() - tarih('Oku.txt') < 60000, 'tarihi yazmayan dosya');
   assert.deepEqual((await m.zipList(s.url + '/adlar.zip')).files.map((f) => f.name), ['ödev şubat.txt', 'çalışma/ğüş.txt', 'Oku.txt', 'OKU.txt', 'bağ']);
 });
 test('zip açılırken kapatılırsa sonraki açılışta aynı klasöre sürer', async () => {

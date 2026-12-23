@@ -53,6 +53,7 @@ async function unzip(file, dest, cancelled = () => false) {
       const rs = await new Promise((ok, no) => zip.openReadStream(e, (x, s) => (x ? no(x) : ok(s))));
       await pipeline(rs, fs.createWriteStream(out, { flags: made ? 'wx' : 'w' }));
       await markWeb(out); // işaret arşivden çıkan programa da geçsin (Windows Gezgini gibi)
+      const day = e.lastModFileDate ? e.getLastModDate() : 0; if (day > 0) await fs.promises.utimes(out, day, day).catch(() => {}); // fotoğraf ve belgeler bugünün tarihini almasın
       count++;
     }
     return count;
