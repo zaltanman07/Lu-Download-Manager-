@@ -39,7 +39,7 @@ npm run dist:win     # Windows kurulum dosyası (dist/)
 | `npm run test:ayrinti` | Uygulamadaki her düğme, pencere ve ayar |
 | `npm run test:maymun` | Rastgele binlerce tıklama, yazı ve tuş; sonunda uygulama toparlanıyor mu |
 | `npm run test:eklenti` | Gerçek Chromium + eklenti + HLS video |
-| `npm run test:gorsel` | 4 pencere boyutu, 2 dil, 272 ekranda taşma/örtüşme/kontrast |
+| `npm run test:gorsel` | 4 pencere boyutu, 2 dil, 328 ekranda taşma/örtüşme/kontrast |
 
 Motor denemeleri Python'da `pyftpdlib` ve `pyOpenSSL`, ondan sonrakiler Playwright ister (`npm i --no-save playwright && npx playwright install chromium`).
 
