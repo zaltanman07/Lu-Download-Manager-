@@ -125,3 +125,10 @@ test('duraklatınca küçülen dosya: 416 ile gelen web sayfası hata sayılmıy
   const { id, it } = await yarim(m, s.url + '/a.zip'); data = crypto.randomBytes(1e6); m.resume(id); await settle(m, id); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(oku(it), sha(data));
 }));
 
+test('bütünüyle inen dosya yerine konamadıysa sürdürünce yeniden inmiyor', () => ile({ noRange: true }, { connections: 4 }, async (s, m) => {
+  const { rename } = fs.promises; let kilit = true; fs.promises.rename = (a, b) => (kilit && /lupart$/.test(a) ? Promise.reject(Object.assign(new Error('EACCES'), { code: 'EACCES' })) : rename(a, b));
+  try {
+    const id = m.add({ url: s.url + '/a.zip' }), it = await settle(m, id); assert.equal(it.status, 'error'); const n = s.hits; kilit = false;
+    m.resume(id); await settle(m, id); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(oku(it), sha(DATA)); assert.equal(s.hits, n, 'dosya baştan indi');
+  } finally { fs.promises.rename = rename; }
+}));

@@ -77,7 +77,8 @@ class HttpTask {
       if (it.segments && it.segments.length && it.size > 0 && it.partPath && it.resumable) {
         if ((await partSize(it.partPath)) !== it.size) this.reset();
         else { this.safe = { segments: copy(it.segments), downloaded: it.downloaded }; this.doubt = !it.etag && !it.lastModified; }
-      } else this.reset();
+      } else if (it.partPath && it.size > 0 && it.downloaded === it.size && (await partSize(it.partPath)) === it.size) return; // parçasız inen dosya tamam, yalnızca yerine konamamış
+      else this.reset();
 
       await this.first();
       if (this.abort.signal.aborted) throw new LuError('aborted');
