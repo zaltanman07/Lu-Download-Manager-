@@ -418,7 +418,7 @@ ipcMain.handle('lu', async (e, method, args) => {
   const wc = e.sender;
   if (![win, mini].some((w) => w && !w.isDestroyed() && w.webContents === wc) || !Object.hasOwn(api, method)) return { error: { code: 'denied' } };
   try { return { value: await api[method](...(args || [])) }; }
-  catch (x) { const n = /^E[A-Z]+$/.test(x.code) ? normalize(x) : x; return { error: { code: n.code || 'unknown', message: n.message, status: n.status } }; }
+  catch (x) { const n = /^(E[A-Z]+|UNKNOWN)$/.test(x.code) ? normalize(x) : x; return { error: { code: n.code || 'unknown', message: n.message, status: n.status } }; }
   finally { if (!['meta', 'snapshot', 'parse', 'probe', 'dim'].includes(method)) soon(); }
 });
 

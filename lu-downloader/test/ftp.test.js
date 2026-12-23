@@ -1,7 +1,7 @@
 'use strict';
 // FTP: sürdürme, kesilme, huysuz sunucular. Sunucu küçük ve ayarlanabilir; gerçek sunucuyla deneme test/motor/torrent.js'te.
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), net = require('net'), crypto = require('crypto');
-const { manager, until, settle } = require('./helpers');
+const { manager, until, settle, cekilirDisk } = require('./helpers');
 const D = crypto.randomBytes(6e6), S = D.length;
 
 /** cfg: dosyalar { yol: Buffer }, hiz (bayt/sn), sus ("bitti" yanıtı gelmiyor), ev (girince açılan klasör), once(komut, değer, yanıtla, soket): doğruysa komutu o yanıtlamıştır */
@@ -81,3 +81,11 @@ test('elektrik, biten dosya diske işlenmeden giderse kesin olan yerden sürüyo
   const it = await settle(m, m.add({ url: s.url + '/a.zip' })); dogru(it, D); await until(() => !m.unsure.size); await m.close(); const st = JSON.parse(fs.readFileSync(m.file, 'utf8')), i = st.items[0], kesin = 4e6; st.boot -= 5000; i.unsure = { from: i.path + '.lupart', segments: [], downloaded: kesin, over: false }; fs.writeFileSync(m.file, JSON.stringify(st));
   const h = fs.openSync(i.path, 'r+'); fs.writeSync(h, Buffer.alloc(S - kesin), 0, S - kesin, kesin); fs.closeSync(h); s.giden = 0; const y = manager({ retries: 2 }, m.root), z = y.items.get(i.id); assert.notEqual(z.status, 'completed'); dogru(await son(y, z), D); assert.equal(z.path, i.path); assert.ok(s.giden < S - kesin + 3e5, String(s.giden)); await y.close();
 }));
+
+(process.platform === 'win32' ? test.skip : test)('disk çekilip takılınca diske indiği kesin olan yerden sürüyor, dosya sağlam', async () => { // Windows'ta: test/motor/disk.js
+  const d = await cekilirDisk(), s = await ftpd({ dosyalar: { '/a.zip': D }, hiz: 4e6 }), m = manager({ retries: 1, baseDir: d.kok });
+  try {
+    const it = m.items.get(m.add({ url: s.url + '/a.zip' })); await until(() => it.downloaded > 1.5e6); await m.sync(Infinity); const kesin = it.downloaded; await until(() => it.downloaded > kesin + 1e6); d.cek(); await until(() => it.status === 'error' && !m.tasks.size);
+    assert.equal(it.error.code, 'unplugged'); assert.ok(it.downloaded > 1.4e6 && it.downloaded <= kesin, `kesin ${kesin}, kayıtta ${it.downloaded}`); d.tak(); m.resume(it.id); dogru(await son(m, it), D);
+  } finally { await m.close(); s.kapat(); d.birak(); fs.rmSync(m.root, { recursive: true, force: true, maxRetries: 5 }); }
+});

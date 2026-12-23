@@ -67,6 +67,7 @@ function explainLine(line) {
   if (/sign in|log ?in\b|logged in|--cookies|private video|members-only|not a bot|registered users/i.test(msg)) return fatal('login');
   if (status >= 400 && status < 500 && status !== 408 && status !== 429) return fatal('http', { status });
   if (status || /timed? ?out|connection|getaddrinfo|name or service|name resolution|resolve host|unreachable|incompleteread|unable to connect|disconnected|\bEOF\b/i.test(msg)) return new LuError('network', msg);
+  if (/\[(Errno \d{1,2}|WinError \d{1,4})\]/.test(msg)) return fatal('disk'); // dosyaya yazılamamış; ağ hatalarının sayıları daha büyük
   return fatal('media');
 }
 

@@ -85,4 +85,27 @@ async function eklentili(chromium, prof, ext, { args = [], ignoreDefaultArgs = [
   const mine = (w) => w.url().endsWith('/background.js') && w.url().includes(id);
   return { b, worker: async () => b.serviceWorkers().filter(mine).at(-1) || b.waitForEvent('serviceworker', mine) };
 }
-module.exports = { eklentili, eklentiHazir, baskaDisk, DATA, sha, server, manager, until, settle, zipOf };
+/**
+ * Çekilip takılabilen disk. Çekilince klasör kaybolur, açık dosyalar hata verir, diske işlenmemiş yazılar yok olur (yerlerinde sıfır kalır).
+ * araya.sync: diske işlemeden, araya.rename: ad değiştirmeden önce çağrılır.
+ */
+async function cekilirDisk() {
+  const kok = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lu-disk-')), 'usb'), kenar = kok + '-cekili', kirli = new Map(), { open, rename } = fs.promises, d = { kok, yok: false, araya: {} };
+  const hata = (syscall) => Object.assign(new Error('EIO: i/o error, ' + syscall), { code: 'EIO', syscall }), bizim = (p) => String(p).startsWith(kok + path.sep), { statfs } = fs.promises; fs.mkdirSync(kok);
+  fs.promises.statfs = async (p, ...a) => (bizim(p) && !d.yok ? { bavail: 2e6, bsize: 4096 } : statfs.call(fs.promises, p, ...a)); // 8 GB boş
+  fs.promises.open = async (p, ...a) => {
+    const h = await open.call(fs.promises, p, ...a); if (!bizim(p)) return h; const { write, truncate, datasync } = Object.getPrototypeOf(h);
+    h.write = async (b, off, len, pos) => { if (d.yok) throw hata('write'); const r = await write.call(h, b, off, len, pos); if (!kirli.has(p)) kirli.set(p, []); kirli.get(p).push([pos, r.bytesWritten]); return r; };
+    h.truncate = async (n) => { if (d.yok) throw hata('ftruncate'); return d.araya.truncate ? d.araya.truncate(n, () => truncate.call(h, n)) : truncate.call(h, n); };
+    h.datasync = async () => { const n = (kirli.get(p) || []).length; if (d.araya.sync) await d.araya.sync(p); if (d.yok) throw hata('fdatasync'); await datasync.call(h); if (kirli.has(p)) kirli.get(p).splice(0, n); };
+    return h;
+  };
+  fs.promises.rename = async (a, b) => { if (bizim(a) && d.araya.rename) await d.araya.rename(a, b); if (bizim(a) && d.yok) throw hata('rename'); await rename.call(fs.promises, a, b); if (kirli.has(a)) { kirli.set(b, kirli.get(a)); kirli.delete(a); } };
+  d.cek = () => { d.yok = true; fs.renameSync(kok, kenar); fs.writeFileSync(kok, ''); };
+  d.tak = () => {
+    for (const [p, l] of kirli) { const f = kenar + p.slice(kok.length); if (fs.existsSync(f)) { const h = fs.openSync(f, 'r+'); for (const [pos, n] of l) fs.writeSync(h, Buffer.alloc(n), 0, n, pos); fs.closeSync(h); } }
+    kirli.clear(); fs.rmSync(kok); fs.renameSync(kenar, kok); d.yok = false;
+  };
+  d.birak = () => { Object.assign(fs.promises, { open, rename, statfs }); fs.rmSync(path.dirname(kok), { recursive: true, force: true }); }; return d;
+}
+module.exports = { cekilirDisk, eklentili, eklentiHazir, baskaDisk, DATA, sha, server, manager, until, settle, zipOf };

@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { Writable } = require('stream');
 const ftp = require('basic-ftp');
-const { LuError, sleep, sanitizeName, partSize } = require('./util');
+const { LuError, sleep, sanitizeName, partSize, lost } = require('./util');
 const { normalize, writeAll } = require('./http-task');
 const certs = require('./certs');
 
@@ -18,7 +18,7 @@ async function tail(file, end) {
 
 /** FTP / FTPS: tek bağlantı, kaldığı yerden devam eder. */
 class FtpTask {
-  constructor(item, ctx) { this.item = item; this.ctx = ctx; this.abort = new AbortController(); this.client = null; this.safe = null; this.tls = false; this.norest = false; }
+  constructor(item, ctx) { this.item = item; this.ctx = ctx; this.abort = new AbortController(); this.client = null; this.safe = null; this.torn = null; this.tls = false; this.norest = false; }
   stop() { this.abort.abort(); if (this.client) this.client.close(); }
 
   async run() {
@@ -34,7 +34,7 @@ class FtpTask {
         // Sunucu ortadan başlatamıyor ya da dosya bu arada değişmiş: karıştırma, baştan indir.
         const norest = e instanceof ftp.FTPError && e.code >= 500 && e.code <= 504;
         if (!it.renewed && (e.code === 'differs' || (norest && this.from))) { it.downloaded = 0; this.norest ||= norest; attempt--; continue; }
-        const err = e instanceof ftp.FTPError
+        const err = this.torn ? new LuError('unplugged', this.torn.message, { fatal: true }) : e instanceof ftp.FTPError
           ? new LuError(e.code === 530 ? 'auth' : 'ftp', e.message, { fatal: [530, 550, 553].includes(e.code) })
           : normalize(e);
         if (it.downloaded > best) { best = it.downloaded; attempt = 1; }
@@ -45,7 +45,8 @@ class FtpTask {
   }
 
   /** O ana kadar inenleri diske işler (bkz. HttpTask.checkpoint). */
-  async checkpoint() { const s = this.written(); if (s) { await this.fh.datasync(); this.safe = s; } }
+  async checkpoint() { const s = this.written(); if (s && (await this.settle(this.fh))) this.safe = s; else if (this.torn && this.client) this.client.close(); }
+  async settle(fh) { try { await fh.datasync(); return true; } catch (e) { if (await lost(e, this.item.partPath)) this.torn = e; return false; } }
   checkpointNow() { const s = this.written(); if (s) { fs.fdatasyncSync(this.fh.fd); this.safe = s; } }
   written() { return this.fh ? { segments: [], downloaded: this.item.downloaded } : null; }
 
@@ -112,8 +113,9 @@ class FtpTask {
     } finally {
       clearTimeout(late);
       this.fh = null;
-      if (pos !== size) await fh.datasync().then(() => { this.safe = { segments: [], downloaded: pos }; }, () => {});
-      await fh.close();
+      if (!this.torn && pos !== size && (await this.settle(fh))) this.safe = { segments: [], downloaded: pos };
+      if (this.torn) it.downloaded = this.safe.downloaded; // disk çekilmiş: yalnızca diske indiği kesin olan sayılır
+      await fh.close().catch(() => {});
     }
     if (pos < size) throw new LuError('incomplete'); // fazlası: dosya sunucuda bu arada büyümüş
     it.size = pos;

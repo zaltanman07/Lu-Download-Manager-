@@ -18,7 +18,7 @@ const { grab } = require('./grabber');
 const { extractLinks, expandPattern, kindOf, magnetName, cleanUrl, exactUrl } = require('./links');
 const { DEFAULT_CATEGORIES, addExts, categorize, extOf } = require('./categories');
 const { vague, withExt, sniff } = require('./filetype');
-const { LuError, Limiter, steady, sanitizeName, Names, markWeb, flush, moveFile, exists, writeJsonAtomic, writeJsonSafe, readJson, sparse } = require('./util');
+const { LuError, Limiter, steady, sanitizeName, Names, markWeb, flush, lost, unplugged, space, BIG, holdsBig, moveFile, exists, writeJsonAtomic, writeJsonSafe, readJson, sparse } = require('./util');
 
 const DEFAULT_SETTINGS = {
   language: 'auto', baseDir: '', maxConcurrent: 4, connections: 16, autoConnections: true, retries: 10,
@@ -354,7 +354,7 @@ class Manager extends EventEmitter {
   undo(it, { from, segments, downloaded, over }, counted) {
     this.unsure.delete(it.id); const at = it.path, here = !!at && fs.existsSync(at), there = typeof from === 'string' && from.endsWith('.lupart') && path.isAbsolute(from) && fs.existsSync(from);
     if (!here && !there) return; // kullanıcı silmiş ya da taşımış
-    if (counted) { this.stats.count--; const c = this.stats.cats[it.category]; if (c) { c.n--; c.b -= Math.max(0, it.size); } }
+    if (counted) this.uncount(it);
     if (it.status === 'completed') it.status = 'queued';
     Object.assign(it, { finished: 0, extracted: null, checksumOk: null }); this.touch(); if (it.kind === 'torrent') return this.names.hold(at);
     const good = Array.isArray(segments) && segments.length && whole(segments, it.size); Object.assign(it, { path: null, segments: good ? segments : [], downloaded: good ? got(segments) : it.kind === 'ftp' && Number.isInteger(downloaded) && downloaded > 0 && downloaded <= it.size ? downloaded : 0 });
@@ -364,6 +364,7 @@ class Manager extends EventEmitter {
     } catch { Object.assign(it, { segments: [], downloaded: 0, replacePath: at }); }
     if (it.kind === 'media') { for (const f of it.extras || []) fs.rmSync(f, { force: true }); delete it.extras; delete it.subs; }
   }
+  uncount(it) { this.stats.count--; const c = this.stats.cats[it.category]; if (c) { c.n--; c.b -= Math.max(0, it.size); } }
   /** Toplu işlerde sıraya ve ayarların arayüze iletilmesine yalnızca en sonda bakılır. */
   batch(run) {
     this.held = (this.held || 0) + 1;
@@ -629,7 +630,7 @@ class Manager extends EventEmitter {
       onMeta: (i, head) => this.onMeta(i, head),
       workDir: (i) => this.workDir(i), boot: BOOT,
       subLangs: (i) => this.subLangs(i), tracks: (i) => Promise.race([this.texts(i), new Promise((r) => setTimeout(r, 10000, []).unref())]), // inmeyen altyazı biten videoyu bekletmez
-      room: (dir, size) => this.room(dir, size),
+      room: (dir, size, file) => this.room(dir, size, file),
       torrentFile: (hash) => this.torrentFile(hash), keepTorrent: (hash, data) => this.keepTorrent(hash, data),
       // Torrentin yazacağı dosya ya da klasör. Var olanın üstüne yazılmaz; ownPath: bu indirme oluşturdu, yarım kalırsa silinebilir.
       target: (i, name) => {
@@ -738,11 +739,12 @@ class Manager extends EventEmitter {
     if (!it.categoryFixed) it.category = this.typeOf(it, head.type);
     if (!it.dirFixed) it.dir = this.dirFor(it.category, it.url);
   }
-  async room(dir, size) {
+  /** Diskte yer var mı? file: tek dosyanın boyu; FAT32'ye sığmayacaksa indirmeye başlanmaz. */
+  async room(dir, size, file = size) {
     if (!(size > 0)) return;
     await fs.promises.mkdir(dir, { recursive: true });
-    const st = await fs.promises.statfs(dir).catch(() => null);
-    if (st && st.bavail * st.bsize < size) throw new LuError('space', null, { fatal: true });
+    const free = await space(dir); if (free !== null && free < size) throw new LuError('space', null, { fatal: true });
+    if (file >= BIG && !(await holdsBig(dir))) throw new LuError('fat', null, { fatal: true });
   }
   /** Videonun parçaları ayrı klasörde toplanır: aynı videonun iki kalitesi karışmaz, silince geriye artık kalmaz. */
   async workDir(it) {
@@ -1037,7 +1039,8 @@ class Manager extends EventEmitter {
   track(it, task, job, from) {
     this.tasks.set(it.id, task); this.deal();
     this.changed(it);
-    task.finished = job().then(() => this.complete(it, task)).then(() => null, (e) => e || new LuError('unknown')).then((e) => {
+    task.finished = job().then(() => this.complete(it, task).catch(async (e) => { await this.firm(it, task); throw e; })).then(() => null, (e) => e || new LuError('unknown')).then(async (e) => {
+      if (e && ['space', 'disk', 'media'].includes(normalize(e).code)) e = await this.why(it, normalize(e));
       this.tasks.delete(it.id); this.rates.delete(it.id); this.deal();
       this.left += this.counters.get(it.id) || 0; this.counters.set(it.id, 0);
       it.speed = 0; it.phase = null;
@@ -1050,6 +1053,13 @@ class Manager extends EventEmitter {
     });
   }
 
+  /** Diske yazılamamasının asıl nedeni: disk takılı değil ya da boyu baştan bilinmeyen dosya FAT32'nin 4 GB sınırına geldi. */
+  async why(it, e) {
+    const out = e.code !== 'space' && (await unplugged(it.partPath || path.join(it.dir, 'x')));
+    if (it.mark && (out || e.code === 'disk')) it.mark.boot = 0; // videonun yalnızca diske işlendiği kesin olan bölümü kalır (bkz. MediaTask.repair)
+    if (out) return new LuError('unplugged', e.message, { fatal: true });
+    return Math.max(it.size, it.downloaded) > BIG - 2 ** 24 && !(await holdsBig(it.dir)) ? new LuError('fat', e.message, { fatal: true }) : e;
+  }
   /** Bağlantı dosya değil web sayfası çıktı: içindeki video indirilmek üzere sıraya girer. */
   toVideo(it) {
     Object.assign(it, { kind: 'media', media: { quality: it.orVideo }, name: it.url, status: 'queued' }); delete it.orVideo;
@@ -1088,6 +1098,11 @@ class Manager extends EventEmitter {
     this.tell('failed', it);
   }
 
+  /** İnen dosya yerine konamadı: yarım dosyası diske işlenir. İşlenemiyorsa (disk çekilmiş) ilerleme kesin bilinen yere döner. */
+  async firm(it, task) {
+    const part = it.partPath; if (!part || !task.written || !this.items.has(it.id)) return;
+    await this.settle(part).catch(async (e) => { if (await lost(e, part)) Object.assign(it, { segments: [], downloaded: 0, ...task.safe }); });
+  }
   async complete(it, task) {
     if (!this.items.has(it.id)) throw new LuError('aborted');
     if (it.checksum && it.kind !== 'media' && it.kind !== 'torrent') {
@@ -1167,7 +1182,7 @@ class Manager extends EventEmitter {
       await moveFile(main, to, (tmp) => { it.phase = 'moving'; copied = this.note(it, { tmp }); this.changed(it); });
       if (rest.length) it.extras = [];
       for (const [file, f] of rest) await moveFile(file, f).then(() => it.extras.push(f), () => {});
-    } catch (e) { if (end) end(); if (!outputs) await this.settle(part).catch(() => {}); throw e; } finally { if (copied) copied(); for (const p of [to, ...rest.map(([, f]) => f)]) this.names.release(p); it.phase = null; }
+    } catch (e) { if (end) end(); throw e; } finally { if (copied) copied(); for (const p of [to, ...rest.map(([, f]) => f)]) this.names.release(p); it.phase = null; }
     it.path = to; it.dir = path.dirname(to); it.name = path.basename(to); it.replacePath = null;
     if (outputs) { if (!live) await this.dropPart(it); } else { it.partPath = null; this.names.release(part); } // canlı yayının ham kaydını complete siler
     if (it.kind !== 'http') await markWeb(to); // HTTP indirmesi baştan işaretlenir
@@ -1176,8 +1191,15 @@ class Manager extends EventEmitter {
   /** Biten dosyayı arka planda diske işler. was: o bitmeden elektrik kesilirse dönülecek yer; kayıtta durduğu sürece dosyaya güvenilmez. */
   land(it, was) {
     if (was) this.unsure.set(it.id, was);
-    const s = Promise.all([this.settle(it.path, it.kind === 'http' && it.size >= sparse.min), ...(it.extras || []).map((f) => this.settle(f))]).catch(() => {}).finally(() => { if (this.settling.get(it.id) === s) { this.settling.delete(it.id); this.sure(it); } });
+    const s = Promise.all([this.settle(it.path, it.kind === 'http' && it.size >= sparse.min), ...(it.extras || []).map((f) => this.settle(f))]).then(() => false, (e) => lost(e, it.path)).then((torn) => { if (this.settling.get(it.id) === s) { this.settling.delete(it.id); if (torn) this.torn(it); else this.sure(it); } });
     this.settling.set(it.id, s);
+  }
+  /** Biten dosya diske işlenemeden disk çekildi: sağlam sayılmaz, sürdürülünce aynı yere baştan iner. */
+  torn(it) {
+    this.unsure.delete(it.id); if (it.status !== 'completed' || !this.items.has(it.id)) return;
+    this.uncount(it); Object.assign(it, { status: 'error', error: { code: 'unplugged' }, finished: 0, extracted: null, checksumOk: null });
+    if (it.kind !== 'torrent') Object.assign(it, { path: null, segments: [], downloaded: 0, replacePath: it.path });
+    this.tell('failed', it); this.changed(it);
   }
   /** Seyrek işareti de burada kalkar. */
   async settle(file, marked) {

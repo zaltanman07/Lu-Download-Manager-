@@ -114,7 +114,7 @@ class TorrentTask {
           it.name = path.basename(it.path); it.size = t.length;
           it.files = t.files.slice(0, 500).map((f, i) => ({ name: path.relative(it.dir, paths[i]), size: f.length }));
           ctx.keepTorrent(t.infoHash, t.torrentFile);
-          ctx.room(it.dir, t.length - it.downloaded).catch(reject);
+          ctx.room(it.dir, t.length - it.downloaded, Math.max(...t.files.map((f) => f.length))).catch(reject);
           ctx.onBytes(it, 0);
         });
         t.on('ready', () => { it.phase = null; ready = true; progress(); ctx.onBytes(it, 0); });

@@ -135,9 +135,34 @@ async function flush(p) {
   try { return await one(p); } catch (e) { if (!(await fs.promises.stat(p)).isDirectory()) throw e; }
   for (const f of await fs.promises.readdir(p, { recursive: true, withFileTypes: true })) if (f.isFile()) await one(path.join(f.parentPath, f.name));
 }
+/**
+ * Diske işleme hatası, yazılanların yerine ulaşmadığını mı gösteriyor (disk çekilmiş, ağ sürücüsü kopmuş)? Öyleyse son yazılanlara güvenilmez.
+ * Bu emri hiç tanımayan sürücüler, silinmiş ya da başka programda açık dosya bundan sayılmaz.
+ */
+const UNSUPPORTED = ['EISDIR', 'EINVAL', 'ENOSYS', 'ENOTSUP', 'EPERM', 'EACCES'];
+const lost = async (e, file) => (e.syscall === 'fdatasync' && !UNSUPPORTED.includes(e.code)) || unplugged(file);
+/** Dosyanın diski yerinde yok mu? Yalnızca klasörü silinmişse disk yerindedir. Kopuk ağ sürücüsünün geç gelen yanıtı beklenmez. */
+async function unplugged(file) {
+  const look = async () => { for (let d = path.dirname(file), up; ; d = up) { const st = await fs.promises.stat(d).catch(() => null); if (st) return !st.isDirectory(); if ((up = path.dirname(d)) === d) return true; } };
+  let late; try { return await Promise.race([look(), new Promise((ok) => { late = setTimeout(ok, 3000, true); })]); } finally { clearTimeout(late); }
+}
+/** Diskteki boş yer; öğrenilemiyorsa null. */
+const space = async (dir) => { const st = await fs.promises.statfs(dir).catch(() => null); return st && st.bavail * st.bsize; };
+/**
+ * Disk 4 GB'lık dosya tutabiliyor mu? FAT32 tutamaz, Windows bunu "yer yok" diye bildirir. Boş bir dosya büyütülerek bakılır, içine bir şey yazılmaz.
+ * Diskte 4 GB boş yer yoksa neden anlaşılamaz, tutuyor sayılır.
+ */
+const BIG = 2 ** 32;
+async function holdsBig(dir) {
+  const free = await space(dir), { O_RDWR, O_CREAT, O_EXCL } = fs.constants, f = path.join(dir, `.lu-${crypto.randomUUID()}`); let h; if (free === null || free < BIG) return true;
+  try { h = await fs.promises.open(f, O_RDWR | O_CREAT | O_EXCL | (process.platform === 'win32' ? 0x40 : 0)); await h.truncate(BIG); return true; } // 0x40 (O_TEMPORARY): program o an ölse de Windows siler
+  catch (e) { return !['ENOSPC', 'EFBIG', 'EINVAL'].includes(e.code); }
+  finally { if (h) await h.close().catch(() => {}); await fs.promises.rm(f, { force: true }).catch(() => {}); }
+}
 /** Başka diske taşır: önce hedefin yanına kopyalanır, tamamı diske yazılınca adını alır, sonra eskisi silinir. */
 async function carry(from, to, onCopy) {
-  const tmp = to + '.lupart';
+  const tmp = to + '.lupart', st = await fs.promises.stat(from), dir = path.dirname(to), free = await space(dir), no = (code) => { throw new LuError(code, null, { fatal: true }); };
+  if (st.isFile()) { if (free !== null && free < st.size) no('space'); if (st.size >= BIG && !(await holdsBig(dir))) no('fat'); }
   if (onCopy) onCopy(tmp);
   try {
     await fs.promises.cp(from, tmp, { recursive: true, preserveTimestamps: true });
@@ -212,4 +237,4 @@ const sparse = {
   clear(file) { return this.run(file, false); },
 };
 
-module.exports = { sparse, LuError, sleep, Limiter, steady, trimEnd, sanitizeName, fitName, splitExt, Names, Unique, markWeb, flush, moveFile, exists, partSize, writeJsonAtomic, writeJsonSafe, readJson };
+module.exports = { sparse, LuError, sleep, Limiter, steady, trimEnd, sanitizeName, fitName, splitExt, Names, Unique, markWeb, flush, lost, unplugged, space, BIG, holdsBig, moveFile, exists, partSize, writeJsonAtomic, writeJsonSafe, readJson };

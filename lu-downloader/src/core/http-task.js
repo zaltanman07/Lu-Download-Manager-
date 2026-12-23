@@ -2,7 +2,7 @@
 const fs = require('fs');
 const { request, readBody, parseHead, refusal, httpError, decompress, isPage } = require('./http');
 const { FILE_EXTS, extOf } = require('./categories');
-const { LuError, sleep, sparse, markWeb, steady, partSize } = require('./util');
+const { LuError, sleep, sparse, markWeb, steady, partSize, lost } = require('./util');
 
 const MIN_SPLIT = 128 * 1024; // bundan küçük parça bölünmez
 const RESCUE_MS = 250, RETRY_MS = 150; // sonlarda, susan bağlantının kalanı / yanıtsız istek en erken bu kadar sonra boştakine geçer
@@ -54,6 +54,7 @@ class HttpTask {
     this.capAt = 0; this.capWait = 3000; this.capFails = 0; this.capStep = 0;
     this.limit = 0; // sitenin kanıtlanan bağlantı sınırı (bkz. refuse)
     this.safe = null; // diske indiği kesin olan ilerleme
+    this.torn = null; // yazılanlar diske ulaşmadı: disk çekilmiş, ağ sürücüsü kopmuş
     this.doubt = false; this.sure = false; // sunucudaki dosyanın aynı olduğu kuşkulu / içeriğine bakıldı, etiketi tutmasa da aynı
     this.via = null; // yönlendirme sonrası adres ve orada geçerli çerez
     this.ttfb = 0; // ms: sunucunun yanıta başlama süresi
@@ -83,6 +84,7 @@ class HttpTask {
       await this.first();
       if (this.abort.signal.aborted) throw new LuError('aborted');
       if (this.error) throw this.error;
+      if (this.torn) throw new LuError('unplugged', this.torn.message, { fatal: true });
       if (it.size > 0 && it.segments.length && this.remaining > 0) throw new LuError('incomplete');
     } finally {
       clearInterval(watchdog); clearInterval(ticker); clearInterval(this.tuner);
@@ -94,7 +96,8 @@ class HttpTask {
       const fh = this.fh; this.fh = null;
       await this.marking;
       if (fh) {
-        if (it.segments.length && this.remaining > 0) await fh.datasync().catch(() => {}); // yarım kalan indirme sonra buradan sürecek
+        if (!this.torn && it.segments.length && this.remaining > 0) await this.settle(fh); // yarım kalan indirme sonra buradan sürecek
+        if (this.torn) { const s = this.safe || { segments: [], downloaded: 0 }; it.segments = copy(s.segments); it.downloaded = s.downloaded; }
         await fh.close().catch(() => {});
       }
     }
@@ -122,7 +125,12 @@ class HttpTask {
   drop(ms) { for (const w of this.workers) if (this.silent(w, ms)) { w.seg = null; w.since = 0; this.refuse(w); w.ac.abort(); } }
 
   /** O ana kadar inenleri diske işler: elektrik kesilse bile "inmiş" sayılan bölüm gerçekten yerinde olur. */
-  async checkpoint() { const s = this.written(); if (s) { await this.fh.datasync(); this.safe = s; } }
+  async checkpoint() { const s = this.written(); if (s && (await this.settle(this.fh))) this.safe = s; }
+  /** Yazılanlar diske ulaşmadıysa iş durur, ilerleme kesin bilinen yere döner; yoksa disk geri takılınca eksik dosya tamam sanılırdı. */
+  async settle(fh) {
+    try { await fh.datasync(); return true; }
+    catch (e) { if (await lost(e, this.item.partPath)) { this.torn = e; for (const w of this.workers) w.kill(new LuError('unplugged', e.message, { fatal: true })); } return false; }
+  }
   /** Bilgisayar kapanırken: beklemeye vakit yok. */
   checkpointNow() { const s = this.written(); if (s) { fs.fdatasyncSync(this.fh.fd); this.safe = s; } }
   written() { return this.fh && this.item.segments.length ? { segments: copy(this.item.segments), downloaded: this.item.downloaded } : null; }
@@ -256,7 +264,7 @@ class HttpTask {
   /** Dosyaya yer ayırır; büyük dosyada uzak konuma yazmanın beklememesini sağlar (bkz. sparse). */
   async prepare(fresh) {
     const { size, partPath } = this.item;
-    if (fresh) try { await this.fh.truncate(size); } catch (e) { throw normalize(e); }
+    if (fresh) try { await this.fh.truncate(size); } catch (e) { throw onDisk(e); }
     this.block = 0;
     if (!sparse.on || size < sparse.min) return;
     const known = sparse.known(partPath);
@@ -512,7 +520,7 @@ class HttpTask {
       if (this.abort.signal.aborted) return;
       const err = normalize(e);
       // Başka bağlantılar çalışıyorsa sunucunun sınırına uy, indirmeyi düşürme.
-      if (this.running > 1 && !['disk', 'space'].includes(err.code)) return this.refuse(w);
+      if (this.running > 1 && !['disk', 'space', 'unplugged'].includes(err.code)) return this.refuse(w);
       this.error = err;
       this.stopWorkersQuietly();
     }).finally(() => {
@@ -760,7 +768,9 @@ function measure(w, n) {
 }
 function rateOf(w) { const ms = w.t0 ? steady() - w.t0 : 0; return ms > 150 ? (w.n / ms) * 1000 : 0; }
 
-async function writeAll(fh, buf, len, pos) { for (let off = 0; off < len; ) off += (await fh.write(buf, off, len - off, pos + off)).bytesWritten; }
+async function writeAll(fh, buf, len, pos) { try { for (let off = 0; off < len; ) off += (await fh.write(buf, off, len - off, pos + off)).bytesWritten; } catch (e) { throw onDisk(e); } }
+/** Dosyaya yazma hatası. Windows, çekilen disk ve kopan ağ sürücüsü için ağ hatasına benzeyen kodlar verir; internet kopmuş sanılmasın. */
+function onDisk(e) { const n = normalize(e); return ['space', 'disk'].includes(n.code) ? n : new LuError('disk', n.message, { fatal: true }); }
 
 /** Dinlenme. Parçası alınan ya da durdurulan bağlantıda hemen biter; yoklama için erken uyandırılırsa kalan süreyi döndürür. */
 function rest(w, ms) {
@@ -776,11 +786,12 @@ function backoff(attempt, err) {
   return err.retryAfter || Math.min(20000, 400 * 2 ** (attempt - 1)) * (0.75 + Math.random() * 0.5);
 }
 
+const FILE_CALLS = ['open', 'mkdir', 'rename', 'ftruncate', 'fdatasync', 'fsync', 'stat', 'lstat', 'unlink', 'rmdir', 'scandir', 'copyfile', 'statfs']; // write ve read ağda da geçer
 function normalize(e) {
   if (e instanceof LuError) return e;
   const code = String((e && e.code) || ''), msg = (e && e.message) || String(e);
   if (code === 'ENOSPC' || code === 'EDQUOT') return new LuError('space', msg, { fatal: true });
-  if (['EACCES', 'EPERM', 'EROFS', 'EISDIR', 'ENOTDIR', 'ENOENT', 'EIO', 'EFBIG', 'EINVAL', 'EBUSY', 'EBADF', 'EEXIST', 'ENOTEMPTY', 'ENAMETOOLONG'].includes(code)) return new LuError('disk', msg, { fatal: true });
+  if (['EACCES', 'EPERM', 'EROFS', 'EISDIR', 'ENOTDIR', 'ENOENT', 'EIO', 'EFBIG', 'EINVAL', 'EBUSY', 'EBADF', 'EEXIST', 'ENOTEMPTY', 'ENAMETOOLONG'].includes(code) || (e && FILE_CALLS.includes(e.syscall))) return new LuError('disk', msg, { fatal: true });
   if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY/.test(code)) return new LuError('tls', msg, { fatal: true });
   if (/^HPE_|^Z_|^EPROTO$|^ERR_(BROTLI|ZSTD|SSL|TLS)/.test(code)) return new LuError('badreply', msg);
   if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return new LuError('dns', msg);
@@ -788,4 +799,4 @@ function normalize(e) {
   return new LuError('network', msg);
 }
 
-module.exports = { HttpTask, normalize, compare, apology, writeAll, MIN_SPLIT, REFUSED };
+module.exports = { HttpTask, normalize, onDisk, compare, apology, writeAll, MIN_SPLIT, REFUSED };
