@@ -223,8 +223,8 @@ const parts = {
   },
   /** Göze batan küçük kusurlar: hazır bir listede gerçek fare ve klavyeyle. */
   async goz(s) {
-    const kayit = (n, o) => ({ id: 'k' + n, kind: 'http', url: `https://ornek.com/${n}`, name: `kayıt ${n}.zip`, category: 'archives', dir: root, queue: 'main', status: 'completed', size: 5e6, downloaded: 5e6, segments: [], headers: {}, mirrors: [], error: null, added: 1, finished: Date.now() - n * 6e4, order: n, ...o });
-    const f = path.join(data, 'state.json'), st = JSON.parse(fs.readFileSync(f, 'utf8')); fs.writeFileSync(f, JSON.stringify({ ...st, items: Array.from({ length: 40 }, (_, n) => kayit(n + 10)) }));
+    const kayit = (n, o) => ({ id: 'k' + n, kind: 'http', url: `https://ornek.com/${n}`, name: `kayıt ${n}.zip`, category: 'archives', dir: root, path: path.join(root, `kayıt ${n}.zip`), queue: 'main', status: 'completed', size: 5e6, downloaded: 5e6, segments: [], headers: {}, mirrors: [], error: null, added: 1, finished: Date.now() - n * 6e4, order: n, ...o });
+    const f = path.join(data, 'state.json'), st = JSON.parse(fs.readFileSync(f, 'utf8')); fs.writeFileSync(f, JSON.stringify({ ...st, items: Array.from({ length: 40 }, (_, n) => kayit(n + 10)) })); for (let n = 10; n < 50; n++) fs.writeFileSync(path.join(root, `kayıt ${n}.zip`), 'x');
     const u = await open(), { w, wait, named, call } = u, ms = (n) => w.waitForTimeout(n);
     /** Düğmeye basar, arada olanı bekler, sonra bırakır: yavaş bir tık. */
     const basili = async (q, arada) => { const b = await w.locator(q).boundingBox(); await w.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await w.mouse.down(); await arada(); await w.mouse.up(); };
@@ -232,6 +232,23 @@ const parts = {
       s.delay = 60; s.chunk = 16384; await u.add(s.url + '/akan.zip', { connections: 4 }); await wait(() => w.evaluate(() => S.speed > 0)); const hiz = () => w.innerText('.stat .big');
       await basili('.stat [data-a=done]', async () => { const a = await hiz(); await wait(async () => (await hiz()) !== a); }); await w.waitForSelector('.menu', { timeout: 1500 }); await u.esc();
       await basili('.rail [data-a=stats]', async () => { await u.add(s.url + '/sayi.zip', { paused: true }); await wait(async () => (await w.innerText('[data-v=all] em')) === '42'); }); await w.waitForSelector('.kpi', { timeout: 1500 });
+    });
+    /** Listede bütünüyle görünen en alttaki satır. */
+    const enAlt = () => w.evaluate(() => { const l = $('.list').getBoundingClientRect(); return $$('.row').map((r) => [r.dataset.id, r.getBoundingClientRect()]).filter(([, q]) => q.bottom <= l.bottom + 1).sort((a, b) => b[1].top - a[1].top).map(([id, q]) => ({ id, name: S.items.get(id).name, x: q.x + 90, y: q.y + 20 }))[0]; });
+    const secili = () => w.evaluate(() => ({ cur: shown.findIndex((i) => i.id === S.cur), n: S.sel.size }));
+    const tepe = () => w.evaluate(() => { S.sel.clear(); S.cur = null; $('.list').scrollTop = 0; draw2(); $('.list').focus(); }), asagi = async (n) => { for (let i = 0; i < n; i++) await u.key('ArrowDown'); };
+    await t(u, 'en alttaki satırda çift tık açıyor; paneldeki yazıya çift tık açmıyor', async () => {
+      await tepe(); await u.log(); const r = await enAlt(); await w.mouse.dblclick(r.x, r.y); await wait(async () => (await u.log()).some((x) => x[0] === 'open' && x[1].endsWith(r.name)), 2500);
+      await ms(600); await w.locator('.det dd').nth(4).dblclick(); await ms(200); eq(await u.log(), []); await w.evaluate(() => getSelection().empty());
+    });
+    await t(u, 'seçilen alt satır ayrıntı panelinin arkasında kalmıyor', async () => {
+      await tepe(); const q = await enAlt(); await w.mouse.click(q.x, q.y); await ms(150); eq(await w.evaluate((id) => { const a = $(`.row[data-id="${id}"]`)?.getBoundingClientRect(), l = $('.list').getBoundingClientRect(); return !!a && !$('.det').hidden && a.bottom <= l.bottom + 1 && a.top >= l.top - 1; }, q.id), true);
+    });
+    await t(u, 'silince ok tuşu listenin başına değil, silinenin yerine gidiyor', async () => {
+      await tepe(); await asagi(21); eq((await secili()).cur, 20); await u.key('Delete'); await w.click('.modal .go'); await wait(async () => (await secili()).cur < 0); await u.key('ArrowDown'); eq((await secili()).cur, 20);
+    });
+    await t(u, 'Shift+tıktan sonra Shift+ok seçimi ucundan büyütüyor', async () => {
+      await tepe(); const l = await w.locator('.list').boundingBox(), tik = (n) => w.mouse.click(l.x + 90, l.y + 20 + 60 * n); await tik(0); await w.keyboard.down('Shift'); await tik(3); await w.keyboard.up('Shift'); eq((await secili()).n, 4); await u.key('Shift+ArrowDown'); eq((await secili()).n, 5);
     });
     await t(u, 'kota başka gün bitiyorsa çubukta günü de yazıyor', async () => {
       const yazi = (d) => w.evaluate((x) => { const q = S.meta.quotaUntil; S.meta.quotaUntil = x; renderStat(); const s = $('[data-a=quota]').textContent; S.meta.quotaUntil = q; renderStat(); return s; }, d.getTime()), ay = (d) => d.toLocaleString('tr', { month: 'short' });

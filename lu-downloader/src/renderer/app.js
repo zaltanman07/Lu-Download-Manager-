@@ -1,7 +1,7 @@
 'use strict';
-const S = { items: new Map(), sel: new Set(), view: 'all', q: '', sort: { k: 'order', d: -1 }, meta: null, history: [], speed: 0, active: 0, anchor: null };
+const S = { items: new Map(), sel: new Set(), view: 'all', q: '', sort: { k: 'order', d: -1 }, meta: null, history: [], speed: 0, active: 0, anchor: null, cur: null, at: 0 };
 const ROW = 60, rows = new Map();
-let shown = [], countModal = null;
+let shown = [], countModal = null, pressed = null;
 
 const VIEWS = { all: () => true, active: (i) => ['downloading', 'verifying'].includes(i.status), waiting: (i) => ['queued', 'paused'].includes(i.status), done: (i) => i.status === 'completed', failed: (i) => i.status === 'error' };
 const test = (v) => VIEWS[v] || (v.startsWith('c:') ? (i) => i.category === v.slice(2) : (i) => i.queue === v.slice(2) && i.status !== 'completed');
@@ -54,14 +54,15 @@ function renderStat() {
   set(e.firstElementChild, 'textContent', fmtSpeed(S.speed)); // yalnızca hız yazısı değişir, düğmeler yerinde kalır
 }
 
-function setView(v) { S.view = v; S.sel.clear(); $('.list').scrollTop = 0; renderRail(); draw2(); }
+function setView(v) { S.view = v; S.sel.clear(); S.cur = null; S.at = 0; $('.list').scrollTop = 0; renderRail(); draw2(); }
 /** Süz, sırala, yalnızca görünen satırları çiz: binlerce indirmede de akıcı kalır. */
 function draw2() {
-  const f = test(S.view), w = S.q.toLocaleLowerCase(LANG).split(/\s+/).filter(Boolean), { k, d } = S.sort;
+  const f = test(S.view), w = S.q.toLocaleLowerCase(LANG).split(/\s+/).filter(Boolean), { k, d } = S.sort, at = shown.findIndex((i) => i.id === S.cur);
   shown = [...S.items.values()].filter((i) => f(i) && w.every((x) => (i.name + ' ' + i.url).toLocaleLowerCase(LANG).includes(x)));
   const key = { name: (i) => i.name, size: (i) => i.size, speed: (i) => i.speed || 0, eta: (i) => { const e = eta(i); return Number.isFinite(e) ? e : 1e15; }, order: (i) => i.order }[k];
   shown.sort((a, b) => { const x = key(a), y = key(b); return d * (typeof x === 'string' ? x.localeCompare(y, LANG, { numeric: true }) : x - y); });
   for (const id of S.sel) if (!S.items.has(id)) S.sel.delete(id);
+  if (at >= 0 && !shown.some((i) => i.id === S.cur)) S.at = at; // silinen satırın yeri: ok tuşları oradan sürer
   const pad = $('.pad'), empty = !shown.length;
   if (empty) { for (const r of rows.values()) r.remove(); rows.clear(); pad.style.height = '100%'; const none = !S.items.size; const h = none ? 'n' : 'e'; if (pad.dataset.e !== h) { pad.dataset.e = h; pad.innerHTML = `<div class="empty">${LOGO.replaceAll('"22"', '"52"')}<h2>${T(none ? 'Henüz indirme yok' : 'Bu görünümde indirme yok')}</h2>${none ? `<p>${T('Bir bağlantı yapıştır, sürükleyip bırak ya da panodakileri topluca al.')}</p><div><button class="btn red" data-a="add">${T('Yeni indirme')}</button><button class="btn" data-a="clip">${T('Panodan indir')}</button></div>` : ''}</div>`; } }
   else { if (pad.dataset.e) { delete pad.dataset.e; pad.innerHTML = ''; } pad.style.height = shown.length * ROW + 'px'; }
@@ -141,19 +142,23 @@ function itemMenu(x, y) {
 }
 function copySel() { const u = shown.filter((i) => S.sel.has(i.id)).map((i) => i.url); if (u.length) { call('copy', u.join('\n')); toast(T('Kopyalandı'), { ms: 1800 }); } }
 function select(id, e = {}) {
-  if (e.shiftKey && S.anchor) { const a = shown.findIndex((i) => i.id === S.anchor), b = shown.findIndex((i) => i.id === id); if (a >= 0) { S.sel = new Set(shown.slice(Math.min(a, b), Math.max(a, b) + 1).map((i) => i.id)); drawRows(); drawDetail(); return; } }
+  S.cur = id;
+  if (e.shiftKey && S.anchor) { const a = shown.findIndex((i) => i.id === S.anchor), b = shown.findIndex((i) => i.id === id); if (a >= 0) { S.sel = new Set(shown.slice(Math.min(a, b), Math.max(a, b) + 1).map((i) => i.id)); drawRows(); drawDetail(); reach(id); return; } }
   if (e.ctrlKey || e.metaKey) S.sel.has(id) ? S.sel.delete(id) : S.sel.add(id); else S.sel = new Set([id]);
-  S.anchor = S.cur = id; drawRows(); drawDetail();
+  S.anchor = id; drawRows(); drawDetail(); reach(id);
 }
+/** Satırı görünür yere kaydırır: ayrıntı paneli açılınca liste kısalır, alttaki satır panelin arkasında kalırdı. */
+function reach(id) { const l = $('.list'), y = shown.findIndex((i) => i.id === id) * ROW; if (y < 0) return; if (y < l.scrollTop) l.scrollTop = y; else if (y + ROW > l.scrollTop + l.clientHeight) l.scrollTop = y + ROW - l.clientHeight; }
 
 document.addEventListener('click', (e) => {
+  const r = e.target.closest('.row'); if (e.detail < 2) pressed = e.target.closest('button') ? null : r?.dataset.id; else if (pressed && r && r.dataset.id !== pressed) return; // çift tıkın ikincisi: ayrıntı paneli açılınca satırlar kayar
   const a = e.target.closest('#app [data-a]'); if (a) return ACT[a.dataset.a](a);
   const v = e.target.closest('[data-v]'); if (v) return setView(v.dataset.v);
   const s = e.target.closest('[data-s]'); if (s && s.closest('.cols')) { const k = s.dataset.s; S.sort = { k, d: S.sort.k === k ? -S.sort.d : k === 'name' || k === 'eta' ? 1 : -1 }; renderCols(); return draw2(); }
-  const r = e.target.closest('.row'); if (r) { const b = e.target.closest('[data-r]'); if (b) return rowAct(b.dataset.r, [r.dataset.id]); return select(r.dataset.id, e); }
+  if (r) { const b = e.target.closest('[data-r]'); if (b) return rowAct(b.dataset.r, [r.dataset.id]); return select(r.dataset.id, e); }
   if (e.target.closest('.list')) { S.sel.clear(); drawRows(); drawDetail(); }
 });
-document.addEventListener('dblclick', (e) => { const r = e.target.closest('.row'); if (!r || e.target.closest('button')) return; const i = S.items.get(r.dataset.id); i.status === 'completed' ? call('open', i.id) : propsDialog(i); });
+document.addEventListener('dblclick', () => { const i = S.items.get(pressed); if (!i) return; getSelection().empty(); i.status === 'completed' ? call('open', i.id) : propsDialog(i); });
 document.addEventListener('contextmenu', (e) => {
   const r = e.target.closest('.row'); if (r) { if (!S.sel.has(r.dataset.id)) select(r.dataset.id); return itemMenu(e.clientX, e.clientY); }
   // Klavyedeki menü tuşu
@@ -171,7 +176,7 @@ document.addEventListener('keydown', (e) => {
   else if (k === 'enter' && ids.length === 1 && !e.target.closest('button')) { const i = S.items.get(ids[0]); i.status === 'completed' ? call('open', i.id) : propsDialog(i); }
   else if (k === ' ' && ids.length && !e.target.closest('button')) { e.preventDefault(); call(ids.some((i) => ['downloading', 'queued'].includes(S.items.get(i).status)) ? 'pause' : 'resume', ids); }
   else if (k === 'escape') { S.sel.clear(); drawRows(); drawDetail(); }
-  else if ((k === 'arrowdown' || k === 'arrowup') && shown.length) { e.preventDefault(); const n = Math.max(0, Math.min(shown.length - 1, shown.findIndex((i) => i.id === S.cur) + (k === 'arrowdown' ? 1 : -1))), an = S.anchor; select(shown[n].id, { shiftKey: e.shiftKey }); S.cur = shown[n].id; if (e.shiftKey) S.anchor = an; const l = $('.list'), y = n * ROW; if (y < l.scrollTop) l.scrollTop = y; else if (y + ROW > l.scrollTop + l.clientHeight) l.scrollTop = y + ROW - l.clientHeight; }
+  else if ((k === 'arrowdown' || k === 'arrowup') && shown.length) { e.preventDefault(); const c = shown.findIndex((i) => i.id === S.cur), n = Math.max(0, Math.min(shown.length - 1, c < 0 ? S.at - (k === 'arrowdown' ? 0 : 1) : c + (k === 'arrowdown' ? 1 : -1))); select(shown[n].id, { shiftKey: e.shiftKey }); }
 });
 // Biten dosya pencereden dışarı (masaüstüne, klasöre, başka programa) sürüklenebilir.
 let dragOut = false; addEventListener('mousemove', () => { dragOut = false; });
