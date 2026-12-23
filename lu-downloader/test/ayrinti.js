@@ -360,6 +360,12 @@ const parts = {
       eq(await w.evaluate(() => { const c = S.meta.stats.count; S.meta.stats.count = 1234567; statsDialog(); S.meta.stats.count = c; return $$('.kpi b')[1].textContent; }), '1.234.567'); await u.clear();
       await tepe(); await u.key('Control+a'); eq(await w.evaluate(() => { LANG = 'en'; try { removeDialog([...S.sel]); return $('.modal h2 span,.modal h2').textContent.trim(); } finally { LANG = 'tr'; } }), `Delete ${await w.evaluate(() => S.sel.size)} downloads?`);
     });
+    await t(u, 'İngilizcede site taramasında "1 pages", "1 files" yazmıyor', async () => {
+      await w.evaluate(() => { LANG = 'en'; }); try {
+        eq(await w.evaluate(() => { const p = S.meta.projects; S.meta.projects = [1, 2].map((n) => ({ id: 'p' + n, url: 'https://ornek.com/', every: 24, found: n })); grabDialog(); live(); S.meta.projects = p; return $$('.proj .sub').map((x) => x.textContent); }), ['Every day · 1 file found', 'Every day · 2 files found']);
+        await u.app.evaluate(({ BrowserWindow }) => { for (const p of BrowserWindow.getAllWindows()) p.webContents.send('lu', 'grab', { pages: 1, files: 2 }); }); await wait(async () => (await w.innerText('[data-grab]')) === 'Scanning: 1 page, 2 files', 2500);
+      } finally { await w.evaluate(() => { LANG = 'tr'; }); await u.clear(); }
+    });
     await t(u, 'İngilizcede telefondan gelen tek bağlantı "1 downloads" yazmıyor', async () => {
       const key = JSON.parse(fs.readFileSync(path.join(data, 'bridge.json'))).phone; await call('setSettings', { language: 'en', phoneOn: true }); await wait(() => w.evaluate(() => LANG === 'en')); await dinle();
       try { const r = await fetch(`http://127.0.0.1:${port + 1}/gonder`, { method: 'POST', headers: { 'X-Lu-Token': key }, body: JSON.stringify({ text: s.url + '/tel.zip' }) }); eq((await r.json()).added, 1); await wait(async () => (await nt()).length); eq((await nt())[0], 'Links from your phone: 1 download added'); } finally { await call('setSettings', { language: 'tr', phoneOn: false }); await wait(() => w.evaluate(() => LANG === 'tr')); await call('remove', [(await wait(() => named('tel'))).id]); }

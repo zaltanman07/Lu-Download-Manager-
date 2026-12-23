@@ -208,7 +208,7 @@ lu.on((t, d) => {
   else if (t === 'toast') toast(errText({ code: d.error, message: d.message }), { bad: true });
   else if (t === 'update' && S.meta) { S.meta.update = d; live?.(); if (d.status === 'ready') toast(`${T('Yeni sürüm hazır')}: ${d.version}`, { action: T('Yeniden başlat ve kur'), run: () => call('installUpdate'), ms: 60000, tag: 'update' }); }
   else if (t === 'tools') { const e = $('[data-tools]'); if (e) e.textContent = d.done ? T('Video inceleniyor') + '…' : `${T('Video araçları hazırlanıyor')}: ${d.label} ${d.total ? fmtPct((d.got / d.total) * 100) : fmtSize(d.got)}`; }
-  else if (t === 'grab') { const e = $('[data-grab]'); if (e) e.textContent = `${T('Taranıyor')}: ${d.pages} ${T('sayfa')}, ${d.files} ${T('dosya')}`; }
+  else if (t === 'grab') { const e = $('[data-grab]'); if (e) e.textContent = `${T('Taranıyor')}: ${fmtCount(d.pages, 'sayfa')}, ${fmtCount(d.files, 'dosya')}`; }
   else if (t === 'countdown') {
     if (!d) { const c = countModal; countModal = null; c?.close(); return; }
     if (!countModal) countModal = modal({ title: T('İndirmeler bitti'), body: `<div class="body count"><b></b><p>${T({ quit: 'saniye sonra uygulama kapanacak', sleep: 'saniye sonra bilgisayar uyku moduna geçecek', shutdown: 'saniye sonra bilgisayar kapanacak' }[d.act])}</p></div>`, foot: `<button class="btn red" data-close>${T('Vazgeç')}</button>`, onClose: () => { if (countModal) { countModal = null; call('cancelCountdown'); } } });
