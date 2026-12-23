@@ -147,3 +147,10 @@ test('gövdesiz 202 ve 204 yanıtı boş dosya sayılmıyor, inen kısım duruyo
   const yeni = await settle(m, m.add({ url: s.url + '/b.zip' })); assert.deepEqual([yeni.status, yeni.error && yeni.error.status], ['error', kod], 'boş dosya tamamlandı sayıldı');
   m.resume(id); await settle(m, id); assert.deepEqual([it.status, it.downloaded], ['error', vardi], 'inen kısım gitti'); s.route = null; m.resume(id); await settle(m, id); assert.equal(oku(it), sha(DATA));
 }))));
+
+test('eşitlemede gelen hata yazısı eldeki sağlam dosyanın yerine geçmiyor', () => Promise.all([['text/plain', 'Link expired'], ['application/json', '{"error":"expired"}'], ['application/xml', '<Error/>']].map(([tur, yazi]) => ile({}, {}, async (s, m) => {
+  const id = m.add({ url: s.url + '/a.zip' }), it = await settle(m, id), yol = it.path; m.update(id, { syncHours: 1 });
+  s.route = (q, r) => { r.writeHead(200, { 'Content-Type': tur, 'Content-Length': yazi.length }); r.end(yazi); return true; };
+  await m.checkSync(Date.now() + 37e5); await until(() => !m.tasks.size && ['completed', 'error'].includes(it.status));
+  assert.equal(sha(fs.readFileSync(yol)), sha(DATA), tur); assert.deepEqual([it.status, it.path], ['completed', yol], tur);
+}))));

@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { HttpTask, normalize, compare, REFUSED } = require('./http-task');
+const { HttpTask, normalize, compare, apology, REFUSED } = require('./http-task');
 const { FtpTask } = require('./ftp-task');
 const { MediaTask, inspect } = require('./media');
 const { CODES, cleanTracks, fetchTracks } = require('./subs');
@@ -868,7 +868,7 @@ class Manager extends EventEmitter {
         it.syncAt = now; this.touch();
         const h = await probe(it.url, this.httpOptions(it)).catch(() => null);
         if (!h || !this.items.has(it.id) || it.status !== 'completed') continue;
-        if (isPage(h.type) && !isPage(it.type)) continue; // giriş sayfası gelmiş, eldeki dosyayı bozma
+        if ((isPage(h.type) && !isPage(it.type)) || apology(it, h)) continue; // giriş sayfası ya da hata yazısı gelmiş, eldeki dosyayı bozma
         const changed = it.etag && h.etag ? it.etag !== h.etag : it.lastModified && h.lastModified ? it.lastModified !== h.lastModified : h.size >= 0 && h.size !== it.size;
         if (changed) { await this.turns.get(it.id); it.replacePath = it.path; await this.redownload(it.id); }
       }
