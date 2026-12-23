@@ -28,12 +28,14 @@ function addDialog({ links = [], headers = {}, name = '', kind } = {}) {
     ${field('Klasör', `<div class="inl"><input name="dir" placeholder="${T('Otomatik')}" readonly><button type="button" class="btn dir">${T('Seç')}</button></div>`)}
     <details><summary>${T('Gelişmiş')}</summary><div class="g2">${field('Bağlantı sayısı', `<input name="conn" type="number" min="1" max="32" placeholder="${S.meta.settings.autoConnections ? T('Otomatik') : S.meta.settings.connections}">`)}${field('Hız sınırı (KB/sn)', `<input name="limit" type="number" min="1" placeholder="${T('Sınırsız')}">`)}</div>
     ${field('Referans sayfa', `<input name="ref" value="${esc(headers.Referer || '')}">`)}${multi ? '' : field('Doğrulama özeti (MD5 / SHA)', '<input name="sum" spellcheck="false">') + field('Ayna adresler (her satıra bir tane)', '<textarea name="mirrors" rows="2" spellcheck="false"></textarea>')}</details>`;
-  const wire = () => { const b = $('.dir', res); if (b) b.onclick = async () => { const p = await call('pickDir'); if (p) $('[name=dir]', res).value = p; }; };
+  /** Bağlantılar değişince bölüm baştan yazılır; kullanıcının seçtikleri (yalnızca o dosyaya özgü ad ve özet dışında) yeniden yerine konur. */
+  const kept = {}, keep = () => { for (const k of ['cat', 'queue', 'dir', 'conn', 'limit', 'ref', 'q', 'subs']) { const x = $(`[name=${k}]`, res); if (x) kept[k] = x.value; } const m = $('details', res); if (m) kept.open = m.open; };
+  const wire = () => { for (const k in kept) { const x = $(`[name=${k}]`, res); if (x && (x.tagName !== 'SELECT' || [...x.options].some((o) => o.value === kept[k]))) x.value = kept[k]; } $('details', res).open = !!kept.open; const b = $('.dir', res); if (b) b.onclick = async () => { const p = await call('pickDir'); if (p) $('[name=dir]', res).value = p; }; };
 
   async function parse() {
-    dropEarly(); const my = ++seq, list = (await call('parse', ta.value)) || [];
+    dropEarly(); keep(); const my = ++seq, list = (await call('parse', ta.value)) || [];
     if (my !== seq) return;
-    note.textContent = ''; setGo(false);
+    note.textContent = note.title = ''; setGo(false);
     if (!list.length) { res.innerHTML = ''; mode = null; return; }
     if (list.length > 1) return many(list);
     const one = { ...list[0], kind: forced || list[0].kind };
@@ -90,11 +92,11 @@ function addDialog({ links = [], headers = {}, name = '', kind } = {}) {
   }
 
   function many(list, title = '', extra = '') {
-    mode = 'many'; rows = list.map((r) => ({ ...r, on: true }));
+    const off = new Set(rows.filter((r) => !r.on).map((r) => r.url)); mode = 'many'; rows = list.map((r) => ({ ...r, on: !off.has(r.url) }));
     res.innerHTML = `<div class="inl"><input name="filter" placeholder="${T('Filtre: uzantı ya da kelime')}" aria-label="${T('Filtre: uzantı ya da kelime')}"><button class="btn tog">${T('Tümü')}</button></div><div class="tbl"></div>${extra}${common(true)}`;
     wire(); const f = $('[name=filter]', res), tbl = $('.tbl', res);
     const shown = () => { const w = f.value.toLowerCase().split(/[\s,]+/).filter(Boolean); return rows.map((r, i) => [r, i]).filter(([r]) => !w.length || w.some((x) => (r.name + ' ' + r.url).toLowerCase().includes(x))); };
-    const count = () => { const n = rows.filter((r) => r.on).length; note.textContent = `${title ? title + ' · ' : ''}${n} / ${rows.length} ${T('seçili')}`; setGo(n > 0, 'Seçilenleri indir'); };
+    const count = () => { const n = rows.filter((r) => r.on).length; note.textContent = `${n} / ${rows.length} ${T('seçili')}${title ? ' · ' + title : ''}`; note.title = title; setGo(n > 0, 'Seçilenleri indir'); };
     const draw = () => { tbl.innerHTML = shown().map(([r, i]) => `<label title="${esc(r.url)}"><input type="checkbox" data-i="${i}" ${r.on ? 'checked' : ''}><span>${esc(r.name || decodeURIComponent2(r.url))}</span><span class="sub">${esc(r.type || (r.kind === 'media' ? T('Video') : r.kind))}</span><span class="sub" data-s="${i}">${esc(r.size || '')}</span></label>`).join('') || `<div class="body sub">${T('Dosya bulunamadı')}</div>`; count(); };
     f.oninput = () => { const s = new Set(shown().map(([, i]) => i)); rows.forEach((r, i) => { r.on = s.has(i); }); draw(); };
     tbl.onchange = (e) => { rows[e.target.dataset.i].on = e.target.checked; count(); };
@@ -123,7 +125,8 @@ function addDialog({ links = [], headers = {}, name = '', kind } = {}) {
     catch (e) { if (e.code === 'duplicate') { toast(T('Bu bağlantı zaten listende.'), { action: T('Yine de indir'), run: () => call('add', { ...o, allowDuplicate: true }).then((x) => x && d.close()) }); } else toast(errText(e), { bad: true }); }
   }
   go.onclick = () => submit(false); later.onclick = () => submit(true);
-  ta.oninput = () => { clearTimeout(timer); timer = setTimeout(() => { forced = kind; name = ''; parse(); }, 350); };
+  ta.oninput = () => { seq++; go.disabled = later.disabled = true; clearTimeout(timer); // yeni bağlantı okunana dek düğmeler eskisini eklemesin
+    timer = setTimeout(() => { forced = kind; name = ''; parse(); }, 350); };
   addOpen = { append: (l) => { ta.value = [...new Set([...ta.value.split('\n').filter(Boolean), ...l])].join('\n'); forced = null; name = ''; parse(); },
     early: ([id, got, size]) => { if (id === early && info.st) $('.st', res).textContent = `${info.st} · ${size > 0 ? fmtPct((got / size) * 100) : fmtSize(got)} ${T('indi')}`; } };
   if (links.length) { parse(); go.focus(); }

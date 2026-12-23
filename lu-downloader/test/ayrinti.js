@@ -286,6 +286,16 @@ const parts = {
     await t(u, 'eksik yazılan site girişi + düğmesiyle silinmiyor', async () => {
       await tab('Ağ'); await w.fill('[data-l=""] [data-f=host]', 'ornek.com'); await w.click('.addl'); await ms(200); eq([await w.inputValue('[data-l=""] [data-f=host]'), await odak()], ['ornek.com', 'user']); await w.fill('[data-l=""] [data-f=user]', 'ali'); await w.click('.addl'); await w.waitForSelector('[data-l]:not([data-l=""]) [data-f=host]'); await ms(100); eq(await odak(), 'host'); await call('setLogins', []);
     });
+    const ekle = async (url, sel = '.st:has-text("MB")') => { await u.clear(); await w.click('.bar [data-a=add]'); await w.fill('[name=links]', url); await w.waitForSelector(sel); };
+    await t(u, 'ekleme penceresi: bağlantı değişip hemen Ctrl+Enter basılınca eskisi eklenmiyor', async () => {
+      s.delay = 0; await ekle(s.url + '/eski-bag.zip'); await w.fill('[name=links]', s.url + '/yeni-bag.zip'); await u.key('Control+Enter'); await ms(200); eq(await named('eski-bag'), undefined); await w.waitForSelector('.modal .go:not(:disabled)'); await w.focus('[name=links]'); await u.key('Control+Enter'); await wait(() => named('yeni-bag')); eq(await named('eski-bag'), undefined);
+    });
+    await t(u, 'ekleme penceresi: bağlantı eklenince seçilen kategori, kuyruk, klasör ve işaretler korunuyor', async () => {
+      const q = await call('setQueue', { name: 'Gece', max: 1, active: true, schedule: { on: false, from: '02:00', to: '08:00', days: [1] } }); await wait(() => w.evaluate((id) => S.meta.queues.some((x) => x.id === id), q));
+      const alan = () => w.evaluate(() => [...['cat', 'queue', 'dir', 'conn', 'limit'].map((k) => $(`.modal [name=${k}]`).value), $('.modal details').open]), sec = async () => { await w.selectOption('[name=cat]', 'music'); await w.selectOption('[name=queue]', q); await u.pick(root); await w.click('.modal .dir'); await w.waitForFunction(() => $('[name=dir]').value); await w.click('summary'); await w.fill('[name=conn]', '3'); await w.fill('[name=limit]', '77'); }, dogru = ['music', q, root, '3', '77', true];
+      await ekle(s.url + '/kor1.zip'); await sec(); await w.fill('[name=links]', `${s.url}/kor1.zip\n${s.url}/kor2.zip\n${s.url}/kor3.zip`); await w.waitForSelector('.tbl label:nth-child(3)'); eq(await alan(), dogru);
+      await w.locator('.tbl input').nth(1).uncheck(); await w.fill('[name=links]', `${s.url}/kor1.zip\n${s.url}/kor2.zip\n${s.url}/kor3.zip\n${s.url}/kor4.zip`); await w.waitForSelector('.tbl label:nth-child(4)'); eq([await alan(), await w.locator('.tbl input').evaluateAll((l) => l.map((x) => x.checked))], [dogru, [true, false, true, true]]); await u.esc(); await call('removeQueue', q);
+    });
     await t(u, 'kota başka gün bitiyorsa çubukta günü de yazıyor', async () => {
       const yazi = (d) => w.evaluate((x) => { const q = S.meta.quotaUntil; S.meta.quotaUntil = x; renderStat(); const s = $('[data-a=quota]').textContent; S.meta.quotaUntil = q; renderStat(); return s; }, d.getTime()), ay = (d) => d.toLocaleString('tr', { month: 'short' });
       const son = new Date(Date.now() + 12 * 864e5), bu = new Date(new Date().setHours(23, 59)); assert.ok((await yazi(son)).includes(`${son.getDate()} ${ay(son)}`), await yazi(son)); assert.ok(!(await yazi(bu)).includes(ay(bu)), await yazi(bu));
