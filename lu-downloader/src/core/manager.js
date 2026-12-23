@@ -717,7 +717,7 @@ class Manager extends EventEmitter {
       Object.assign(it, { url: u, finalUrl: null, etag: null, lastModified: null, renewed: true });
       if (this.tasks.has(id)) this.restart(id);
     }
-    const t = this.tasks.get(id); if (t && t.fill) t.fill();
+    const t = this.tasks.get(id); if (t && t.resize) t.resize();
     this.changed(it); this.pump();
     return moved;
   }
@@ -890,7 +890,7 @@ class Manager extends EventEmitter {
       this.run(it);
     }
   }
-  refill() { for (const t of this.tasks.values()) if (t.fill) t.fill(); }
+  refill() { for (const t of this.tasks.values()) if (t.resize) t.resize(); }
 
   run(it) {
     it.status = 'downloading'; it.error = null; it.retryAt = 0; it.rerun = false;

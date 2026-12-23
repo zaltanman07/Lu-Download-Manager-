@@ -87,6 +87,11 @@ test('durdurulan indirmenin hız sınırında ayırdığı süre arkadakini bekl
   const son = l.take(65536).then(() => Date.now()), t1 = Date.now(); assert.ok((await son) - t1 > 400, 'sınır aşıldı');
 });
 
+test('bağlantı sayısı indirme sürerken azaltılınca fazlası kapanıyor, inenleri kaybolmuyor', () => ile({ delay: 60 }, { connections: 16 }, async (s, m) => {
+  const id = m.add({ url: s.url + '/a.zip' }), it = m.items.get(id); await until(() => s.open >= 16); m.update(id, { connections: 2 }); await until(() => s.open <= 2, 2500); await bekle(500); assert.ok(s.open <= 2 && it.status === 'downloading');
+  m.update(id, { connections: 0 }); await until(() => s.open >= 12, 5000); m.setSettings({ connections: 1 }); await until(() => s.open <= 1, 2500); s.delay = 0; m.setSettings({ connections: 8 }); await settle(m, id); assert.equal(oku(it), sha(DATA));
+}));
+
 test('dosya açılamayınca sunucudaki istek açık kalmıyor', () => ile({ delay: 20 }, { connections: 4 }, async (s, m) => {
   const { open } = fs.promises; fs.promises.open = (f, ...a) => (String(f).startsWith(m.root) && /lupart$/.test(f) ? Promise.reject(Object.assign(new Error('EACCES'), { code: 'EACCES' })) : open(f, ...a));
   try { const it = await settle(m, m.add({ url: s.url + '/a.zip' })); assert.equal(it.error.code, 'disk'); await until(() => !s.open, 1500); } finally { fs.promises.open = open; }

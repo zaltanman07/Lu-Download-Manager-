@@ -371,6 +371,18 @@ class HttpTask {
     // Her şey indiyse, parçası alınmış ve yalnızca dinlenen bağlantı beklenmez. İnecek yer varsa onun yeri boşalınca sürer.
     if (!this.running || (!this.remaining && ![...this.workers].some((w) => w.seg))) this.end();
   }
+  /** Bağlantı sayısı ayardan değişti: fazlası inenlerini yazıp kapanır, kalan parçaları ötekiler alır. */
+  resize() {
+    let extra = this.finish && !this.error && !this.abort.signal.aborted ? this.running - this.wanted() : 0;
+    for (const w of [...this.workers].reverse()) {
+      if (extra-- <= 0) break;
+      const g = w.seg, at = g ? g.p + w.held : 0, segs = this.item.segments;
+      if (!g || !w.open || at === g.s) { this.release(w); continue; } // daha bir şey almamış
+      if (at <= g.e) { segs.splice(segs.indexOf(g) + 1, 0, { s: at, e: g.e, p: at }); g.e = at - 1; }
+      w.end = g.e; w.slow = true; w.poke();
+    }
+    this.fill();
+  }
   /** Havuzu kapatır; bundan sonra yeni bağlantı açılmaz. */
   end() { const f = this.finish; this.finish = null; if (f) f(); }
 
