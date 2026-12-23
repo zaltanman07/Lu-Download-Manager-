@@ -17,7 +17,7 @@ function statusText(i) {
   if (i.status === 'completed') return T('Tamamlandı');
   if (i.status === 'verifying') return T('Doğrulanıyor');
   if (i.status === 'paused') return T('Duraklatıldı');
-  if (i.status === 'queued') return i.behind ? T('Site ikinci indirmeye izin vermedi, öteki bitince başlar') : i.retryAt > Date.now() ? T('Yeniden denenecek') : (S.meta.queues.find((q) => q.id === i.queue) || {}).active === false ? T('Kuyruk durduruldu') : T('Sırada');
+  if (i.status === 'queued') return i.behind ? T('Site ikinci indirmeye izin vermedi, öteki bitince başlar') : i.retryAt > Date.now() ? T('Yeniden denenecek') : (S.meta.queues.find((q) => q.id === i.queue) || {}).active === false ? T('Kuyruk durdu') : T('Sırada');
   if (i.phase === 'merging') return T('Birleştiriliyor'); if (i.phase === 'metadata') return T('Eşler aranıyor'); if (i.phase === 'checking') return T('Doğrulanıyor');
   return T('İndiriliyor');
 }
@@ -36,7 +36,7 @@ function renderRail() {
   if (/^[cq]:/.test(S.view) && ![...S.meta.categories.map((x) => 'c:' + x.id), ...S.meta.queues.map((x) => 'q:' + x.id)].includes(S.view)) return setView('all'); // bakılan kategori ya da kuyruk silinmiş
   const n = {}, c = {}, q = {}, num = [];
   for (const i of S.items.values()) { for (const v in VIEWS) if (VIEWS[v](i)) n[v] = (n[v] || 0) + 1; c[i.category] = (c[i.category] || 0) + 1; if (i.status !== 'completed') q[i.queue] = (q[i.queue] || 0) + 1; }
-  const b = (v, ic, t, k, off) => num.push(k || '') && `<button class="nav ${S.view === v ? 'on' : ''} ${off ? 'off' : ''}" data-v="${esc(v)}" ${S.view === v ? 'aria-current="page"' : ''}>${icon(ic)}<span>${esc(T(t))}</span><em></em></button>`;
+  const b = (v, ic, t, k, off) => num.push(k || '') && `<button class="nav ${S.view === v ? 'on' : ''} ${off ? 'off' : ''}" data-v="${esc(v)}" ${S.view === v ? 'aria-current="page"' : ''} ${off ? `title="${T('Kuyruk durdu')}"` : ''}>${icon(ic)}<span>${esc(T(t))}</span><em></em></button>`;
   const html = '<div>' + b('all', 'all', 'Tümü', n.all) + b('active', 'down', 'İndiriliyor', n.active) + b('waiting', 'wait', 'Bekleyen', n.waiting) + b('done', 'check', 'Tamamlanan', n.done) + b('failed', 'alert', 'Hatalı', n.failed)
     + `<h3>${T('Kategoriler')}</h3>` + S.meta.categories.map((x) => b('c:' + x.id, x.id in P ? x.id : 'folder', x.name, c[x.id])).join('')
     + `<h3>${T('Kuyruklar')}<button class="ib" style="width:22px;height:22px" data-a="newq" aria-label="${T('Yeni kuyruk')}" title="${T('Yeni kuyruk')}">${icon('plus', 14)}</button></h3>` + S.meta.queues.map((x) => b('q:' + x.id, x.schedule.on ? 'wait' : 'list', x.name, q[x.id], !x.active)).join('')
@@ -88,7 +88,8 @@ function paintRow(r, i) {
   strip.style.display = bar ? '' : 'none'; if (bar) paintSegs(strip, i, 4);
   sub.style.display = bar ? 'none' : ''; set(sub, 'textContent', retry && !behind ? `${errText(i.error)} · ${T('Yeniden denenecek')}` : done && !i.phase ? `${T('Tamamlandı')} · ${new Date(i.finished).toLocaleString(LANG, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : statusText(i)); sub.classList.toggle('bad', (retry && !behind) || i.status === 'error');
   set(c[2], 'textContent', done || !i.downloaded ? (i.size >= 0 ? fmtSize(i.size) : '—') : i.size > 0 ? `${fmtPct(pct(i) * 100)} / ${fmtSize(i.size)}` : fmtSize(i.downloaded));
-  set(c[3], 'textContent', run && !i.phase ? fmtSpeed(i.speed) : done || retry || i.status === 'error' ? '' : statusText(i)); set(c[4], 'textContent', run ? fmtTime(eta(i)) : '');
+  set(c[3], 'textContent', run && !i.phase ? fmtSpeed(i.speed) : bar ? statusText(i) : ''); // çubuk yoksa durum adın altında yazar, iki kez yazılmaz
+  set(c[4], 'textContent', run ? fmtTime(eta(i)) : '');
   const b = (a, ic, t) => `<button class="ib" tabindex="-1" data-r="${a}" title="${T(t)}" aria-label="${T(t)}">${icon(ic, 16)}</button>`;
   set(c[5], 'innerHTML', (done ? b('reveal', 'folder', 'Klasörde göster') : ['downloading', 'queued'].includes(i.status) ? b('pause', 'pause', 'Duraklat') : i.status === 'error' ? (dead(i) ? b('renew', 'link', 'Yeni bağlantıyla sürdür') : '') + b('resume', 'retry', 'Sürdür') : i.status === 'paused' ? b('resume', 'play', 'Sürdür') : '') + b('remove', 'x', 'Sil'));
 }
