@@ -1,0 +1,31 @@
+name: Geçici Windows 11 ölçümü
+on:
+  push:
+    paths: ['.github/workflows/lu-gecici.yml']
+permissions:
+  contents: read
+jobs:
+  olcum:
+    runs-on: windows-11-arm
+    timeout-minutes: 12
+    concurrency: { group: lu-gecici-olcum, cancel-in-progress: true }
+    steps:
+      - shell: powershell
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, OSArchitecture | Format-List
+          function sure($ad, $f) { $t = [Diagnostics.Stopwatch]::StartNew(); $r = & $f; '{0,-34} {1,8:n0} ms   {2}' -f $ad, $t.ElapsedMilliseconds, $r }
+          foreach ($tur in 1, 2) {
+            "== tur $tur"
+            sure 'bos powershell' { powershell -NoProfile -NonInteractive -Command 1 }
+            sure 'CLSID sayisi' { @(Get-ChildItem 'HKCU:\Software\Classes\CLSID' -EA 0).Count }
+            sure 'Uninstall' { @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -EA 0).Count }
+            sure 'WScript.Shell kisayol' { (New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Programs') + '\Lu Downloader.lnk').TargetPath }
+            sure 'Programs klasoru' { @(Get-ChildItem ([Environment]::GetFolderPath('Programs')) -Recurse -Filter 'Lu Downloader*.lnk' -EA 0).Count }
+            sure 'Desktop klasoru' { @(Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Recurse -Filter 'Lu Downloader*.lnk' -EA 0).Count }
+            sure 'Get-NetFirewallRule sayisi' { @(Get-NetFirewallRule -EA 0).Count }
+            sure 'netsh show rule' { (netsh advfirewall firewall show rule name=all dir=in | Measure-Object -Line).Lines }
+            sure 'ConvertTo-Json' { @{ a = 1 } | ConvertTo-Json -Compress }
+            sure 'Forms + Drawing' { Add-Type -A System.Windows.Forms, System.Drawing; [Windows.Forms.Screen]::PrimaryScreen.Bounds.Width }
+            sure 'Add-Type derleme' { Add-Type -TypeDefinition "public class A$tur { public static int B() { return 1; } }"; Invoke-Expression "[A$tur]::B()" }
+          }
