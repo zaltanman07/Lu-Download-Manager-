@@ -183,6 +183,7 @@ class HttpTask {
       const seg = resuming ? it.segments.find((g) => g.p <= g.e) : null;
       if (resuming && !seg) return markWeb(it.partPath); // hepsi inmiş, yalnızca adını almamış
       const before = it.downloaded;
+      let res = null;
       try {
         const o = this.opts({ timeout: 90000 }); // dosyayı o an hazırlayan sunucular geç yanıt verir
         if (it.renewed || this.doubt) {
@@ -194,7 +195,7 @@ class HttpTask {
         }
         o.headers = { ...o.headers, Range: `bytes=${seg ? seg.p : 0}-${seg ? seg.e : ''}` };
         if (seg && this.validator) o.headers['If-Range'] = this.validator;
-        const asked = steady(); let { res, url, cookie } = await request(it.url, o);
+        const asked = steady(); let url, cookie; ({ res, url, cookie } = await request(it.url, o));
         this.ttfb ||= steady() - asked;
         if (!seg && NO_RANGE.has(res.statusCode)) {
           // Boş dosya ya da Range başlığını reddeden sunucu: eski güvenlik duvarları "bytes=0-" ile başlayan isteği 403 ile çevirir.
@@ -230,6 +231,7 @@ class HttpTask {
         await this.pool(seg || it.segments[0], res, skip);
         return;
       } catch (e) {
+        if (res) res.destroy(); // dosya açılamadıysa istek sunucuda açık kalmasın
         if (this.abort.signal.aborted) throw new LuError('aborted');
         const err = normalize(e);
         if (it.downloaded > before) attempt = debt = 0;

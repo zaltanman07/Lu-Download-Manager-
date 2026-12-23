@@ -61,6 +61,11 @@ test('durdurulan indirmenin hız sınırında ayırdığı süre arkadakini bekl
   const son = l.take(65536).then(() => Date.now()), t1 = Date.now(); assert.ok((await son) - t1 > 400, 'sınır aşıldı');
 });
 
+test('dosya açılamayınca sunucudaki istek açık kalmıyor', () => ile({ delay: 20 }, { connections: 4 }, async (s, m) => {
+  const { open } = fs.promises; fs.promises.open = (f, ...a) => (String(f).startsWith(m.root) && /lupart$/.test(f) ? Promise.reject(Object.assign(new Error('EACCES'), { code: 'EACCES' })) : open(f, ...a));
+  try { const it = await settle(m, m.add({ url: s.url + '/a.zip' })); assert.equal(it.error.code, 'disk'); await until(() => !s.open, 1500); } finally { fs.promises.open = open; }
+}));
+
 test('diski çıkarılmış yarım dosya silinmiş sanılmıyor, disk gelince kaldığı yerden sürüyor', () => ile({ delay: 6 }, { connections: 4, retries: 1 }, async (s, m) => {
   const { id, it, vardi } = await yarim(m, s.url + '/a.zip'), parcalar = JSON.stringify(it.segments), { stat } = fs.promises;
   // Linux'ta çıkarılan disk EIO verir; Windows'ta sürücü harfi kaybolur.
