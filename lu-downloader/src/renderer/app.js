@@ -17,7 +17,7 @@ function statusText(i) {
   if (i.status === 'completed') return T('Tamamlandı');
   if (i.status === 'verifying') return T('Doğrulanıyor');
   if (i.status === 'paused') return T('Duraklatıldı');
-  if (i.status === 'queued') return i.behind ? T('Site ikinci indirmeye izin vermedi, öteki bitince başlar') : i.retryAt > Date.now() ? T('Yeniden denenecek') : (S.meta.queues.find((q) => q.id === i.queue) || {}).active === false ? T('Kuyruk durdu') : T('Sırada');
+  if (i.status === 'queued') return i.behind ? T('Site ikinci indirmeye izin vermedi, öteki bitince başlar') : i.retryAt > Date.now() ? [errText(i.error), T('Yeniden denenecek')].filter(Boolean).join(' · ') : (S.meta.queues.find((q) => q.id === i.queue) || {}).active === false ? T('Kuyruk durdu') : T('Sırada');
   if (i.phase === 'merging') return T('Birleştiriliyor'); if (i.phase === 'metadata') return T('Eşler aranıyor'); if (i.phase === 'checking') return T('Doğrulanıyor');
   return T('İndiriliyor');
 }
@@ -86,7 +86,7 @@ function paintRow(r, i) {
   set(c[0], 'innerHTML', icon(i.category in P ? i.category : 'folder')); set(c[1].children[0], 'textContent', i.name); set(c[1].children[0], 'title', i.name);
   const strip = c[1].children[1], sub = c[1].children[2], behind = i.status === 'queued' && i.behind, retry = behind || (i.status === 'queued' && i.retryAt > Date.now()), bar = !done && !retry && i.status !== 'error' && (i.downloaded > 0 || run);
   strip.style.display = bar ? '' : 'none'; if (bar) paintSegs(strip, i, 4);
-  sub.style.display = bar ? 'none' : ''; set(sub, 'textContent', retry && !behind ? `${errText(i.error)} · ${T('Yeniden denenecek')}` : done && !i.phase ? `${T('Tamamlandı')} · ${new Date(i.finished).toLocaleString(LANG, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : statusText(i)); sub.classList.toggle('bad', (retry && !behind) || i.status === 'error');
+  sub.style.display = bar ? 'none' : ''; set(sub, 'textContent', done && !i.phase ? `${T('Tamamlandı')} · ${new Date(i.finished).toLocaleString(LANG, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : statusText(i)); sub.classList.toggle('bad', (retry && !behind) || i.status === 'error');
   set(c[2], 'textContent', done || !i.downloaded ? (i.size >= 0 ? fmtSize(i.size) : '—') : i.size > 0 ? `${fmtPct(pct(i) * 100)} / ${fmtSize(i.size)}` : fmtSize(i.downloaded));
   set(c[3], 'textContent', run && !i.phase ? fmtSpeed(i.speed) : bar ? statusText(i) : ''); // çubuk yoksa durum adın altında yazar, iki kez yazılmaz
   set(c[4], 'textContent', run ? fmtTime(eta(i)) : '');
@@ -112,9 +112,10 @@ function paintDetail() {
   $('h2', p).textContent = i.name; paintSegs($('.map', p), i, 22);
   const rowsD = [['Durum', statusText(i)], ['Boyut', i.size >= 0 ? (i.status === 'completed' ? fmtSize(i.size) : `${fmtSize(i.downloaded)} / ${fmtSize(i.size)}`) : fmtSize(i.downloaded)], ['Etkin bağlantı', i.kind === 'http' ? `${i.live || 0}` : i.kind === 'torrent' ? `${i.peers || 0} ${T('Eş').toLowerCase()}` : '—'], ['Kalan süre', fmtTime(eta(i))], ['Konum', i.path || i.dir], ['Kaynak', i.url]];
   if (i.subs) rowsD.splice(2, 0, ['Altyazı', i.subs.map((s) => langName(s.lang) + (s.bad ? ` (${T('alınamadı')})` : s.auto ? ` (${T('otomatik')})` : '')).join(', ') || T('Bulunamadı')]);
-  const why = i.error || {}; if (why.message && why.message !== why.code && why.code !== 'http' && !i.behind) rowsD[0][1] = `${errText(why)}: ${why.message}`; // ayrıntısı da görünsün
+  // Hatanın teknik metni ipucunda durur; nedeni yalnızca o metinde yazan türlerde açıkça görünür.
+  const why = i.error || {}; if (why.message && why.message !== why.code && why.code !== 'http' && !i.behind) { rowsD[0][2] = `${errText(why)}: ${why.message}`; if (['media', 'ftp', 'torrent'].includes(why.code)) rowsD[0][1] = rowsD[0][2]; }
   if (i.checksumOk) rowsD[0][1] += ` · ${T('Doğrulandı')}`; if (i.extracted) rowsD[0][1] += ` · ${T('Arşiv açıldı')}`; if (i.extracted === false) rowsD[0][1] += ` · ${T('Arşiv açılamadı')}`;
-  const html = rowsD.map(([a, b]) => `<dt>${T(a)}</dt><dd title="${esc(b)}">${esc(b)}</dd>`).join(''), dl = $('dl', p); if (dl._h !== html && !(getSelection().toString() && dl.contains(getSelection().anchorNode))) { dl.innerHTML = html; dl._h = html; }
+  const html = rowsD.map(([a, b, t], n) => `<dt>${T(a)}</dt><dd ${!n && b.length > 30 ? 'class="wide"' : ''} title="${esc(t || b)}">${esc(b)}</dd>`).join(''), dl = $('dl', p); if (dl._h !== html && !(getSelection().toString() && dl.contains(getSelection().anchorNode))) { dl.innerHTML = html; dl._h = html; }
   i.hist = i.hist || [];
   const max = Math.max(1024, ...i.hist), gh = $('.gh', p).children; gh[0].textContent = T('Hız'); gh[1].textContent = i.status === 'downloading' ? fmtSpeed(i.speed) : '';
   const cv = $('.g', p), d = devicePixelRatio; cv.width = 250 * d; cv.height = 96 * d; const g = cv.getContext('2d'); g.scale(d, d); g.strokeStyle = '#2a2424'; for (const y of [0.5, 48, 95.5]) { g.beginPath(); g.moveTo(0, y); g.lineTo(250, y); g.stroke(); }
@@ -207,7 +208,7 @@ lu.on((t, d) => {
   else if (t === 'grab') { const e = $('[data-grab]'); if (e) e.textContent = `${T('Taranıyor')}: ${d.pages} ${T('sayfa')}, ${d.files} ${T('dosya')}`; }
   else if (t === 'countdown') {
     if (!d) { const c = countModal; countModal = null; c?.close(); return; }
-    if (!countModal) countModal = modal({ title: T('İndirmeler bitti'), body: `<div class="body count"><b></b><p>${T('saniye sonra')}: ${T({ quit: 'Uygulamayı kapat', sleep: 'Uyku moduna geç', shutdown: 'Bilgisayarı kapat' }[d.act])}</p></div>`, foot: `<button class="btn red" data-close>${T('Vazgeç')}</button>`, onClose: () => { if (countModal) { countModal = null; call('cancelCountdown'); } } });
+    if (!countModal) countModal = modal({ title: T('İndirmeler bitti'), body: `<div class="body count"><b></b><p>${T({ quit: 'saniye sonra uygulama kapanacak', sleep: 'saniye sonra bilgisayar uyku moduna geçecek', shutdown: 'saniye sonra bilgisayar kapanacak' }[d.act])}</p></div>`, foot: `<button class="btn red" data-close>${T('Vazgeç')}</button>`, onClose: () => { if (countModal) { countModal = null; call('cancelCountdown'); } } });
     $('b', countModal.el).textContent = d.left;
   } else if (t === 'tick' && S.meta) {
     let order = false;

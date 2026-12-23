@@ -328,6 +328,21 @@ const parts = {
       const l = await nt(); eq([l.length, l[1]], [2, 'İndirme tamamlandı: 19 dosya daha indi']); await u.add(s.url + '/sel20.zip'); await bitti(21); await wait(async () => (await nt()).length === 3, 2000); eq((await nt())[2], 'İndirme tamamlandı: sel20.zip'); s.data = veri; await call('remove', (await u.items()).filter((i) => /^sel/.test(i.name)).map((i) => i.id));
     });
     await t(u, 'boyut ve hız dört haneye çıkmıyor', async () => { eq(await w.evaluate(() => [999.4, 999.6, 1000].map((x) => [fmtSize(x * 1048576), fmtSpeed(x * 1024)])), [['999 MB', '999 KB/sn'], ['0,98 GB', '0,98 MB/sn'], ['0,98 GB', '0,98 MB/sn']]); });
+    await t(u, 'bitmemiş indirme silinirken inen kısmın da gideceği yazıyor', async () => {
+      s.delay = 100; s.chunk = 16384; const id = await u.add(s.url + '/yarida.zip'); await wait(async () => (await named('yarida'))?.downloaded > 0); await call('pause', [id]); await wait(async () => (await named('yarida')).status === 'paused'); s.delay = 0; s.chunk = 65536;
+      await tepe(); await w.click(`.row[data-id="${id}"]`); await u.key('Delete'); await w.waitForSelector('.modal .go'); eq((await w.innerText('.modal .body')).trim(), 'Bitmemiş indirmenin inen kısmı da silinir.'); await w.click('.modal .go'); await wait(async () => !(await named('yarida')));
+    });
+    await t(u, 'geri sayım, istatistik sayısı ve İngilizce silme sorusu düzgün yazılıyor', async () => {
+      for (const [act, son] of [['shutdown', 'bilgisayar kapanacak'], ['sleep', 'bilgisayar uyku moduna geçecek'], ['quit', 'uygulama kapanacak']]) {
+        await u.app.evaluate(({ BrowserWindow }, a) => { for (const p of BrowserWindow.getAllWindows()) p.webContents.send('lu', 'countdown', { left: 58, act: a }); }, act); await w.waitForSelector('.count'); eq((await w.innerText('.count')).split(/\s+/).join(' '), `58 saniye sonra ${son}`); await u.clear();
+      }
+      eq(await w.evaluate(() => { const c = S.meta.stats.count; S.meta.stats.count = 1234567; statsDialog(); S.meta.stats.count = c; return $$('.kpi b')[1].textContent; }), '1.234.567'); await u.clear();
+      await tepe(); await u.key('Control+a'); eq(await w.evaluate(() => { LANG = 'en'; try { removeDialog([...S.sel]); return $('.modal h2 span,.modal h2').textContent.trim(); } finally { LANG = 'tr'; } }), `Delete ${await w.evaluate(() => S.sel.size)} downloads?`);
+    });
+    await t(u, 'ayrıntıda hatanın ham kodu değil ne yapılacağı yazıyor, teknik metin ipucunda', async () => {
+      const durum = (error) => w.evaluate((e) => { const i = { ...shown[0], id: 'ham', status: 'error', error: e }; S.items.set('ham', i); S.sel = new Set(['ham']); paintDetail(); const d = $('.det dd'), o = [d.textContent, d.title]; S.items.delete('ham'); S.sel.clear(); drawDetail(); return o; }, error);
+      const [yazi, ipucu] = await durum({ code: 'dns', message: 'getaddrinfo ENOTFOUND ornek.com' }); eq(yazi, 'Site bulunamadı, internet bağlantını ve adresi kontrol et'); assert.match(ipucu, /ENOTFOUND/); eq((await durum({ code: 'media', message: 'Video kaldırılmış' }))[0], 'Video indirilemedi: Video kaldırılmış');
+    });
     await t(u, 'kota başka gün bitiyorsa çubukta günü de yazıyor', async () => {
       const yazi = (d) => w.evaluate((x) => { const q = S.meta.quotaUntil; S.meta.quotaUntil = x; renderStat(); const s = $('[data-a=quota]').textContent; S.meta.quotaUntil = q; renderStat(); return s; }, d.getTime()), ay = (d) => d.toLocaleString('tr', { month: 'short' });
       const son = new Date(Date.now() + 12 * 864e5), bu = new Date(new Date().setHours(23, 59)); assert.ok((await yazi(son)).includes(`${son.getDate()} ${ay(son)}`), await yazi(son)); assert.ok(!(await yazi(bu)).includes(ay(bu)), await yazi(bu));
