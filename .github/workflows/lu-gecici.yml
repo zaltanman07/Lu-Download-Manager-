@@ -12,7 +12,7 @@ jobs:
   is:
     strategy: { fail-fast: false, matrix: { t: [chrome, msedge] } }
     runs-on: windows-latest
-    timeout-minutes: 24
+    timeout-minutes: 23
     concurrency: { group: 'lu-gecici-${{ matrix.t }}', cancel-in-progress: true }
     steps:
       - uses: actions/checkout@v4
