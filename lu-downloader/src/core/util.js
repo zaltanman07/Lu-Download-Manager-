@@ -32,26 +32,28 @@ const steady = () => performance.timeOrigin + performance.now();
 
 /** Hız sınırlayıcı. rate = bayt/sn, 0 = sınırsız. */
 class Limiter {
-  constructor(rate = 0) { this.rate = 0; this.base = this.tail = 0; this.at = steady(); this.setRate(rate); }
+  constructor(rate = 0) { this.rate = 0; this.base = this.tail = 0; this.at = steady(); this.line = new Set(); this.setRate(rate); } // line: sırasını bekleyenler
   /** Bugüne kadar geçmesine izin verilen bayt. */
   allowed() { return this.base + ((steady() - this.at) / 1000) * this.rate; }
   /** Sınır sık sık değişebilir (bkz. manager.js, deal): bekleyenler sırasını korur, hepsi birden salınmaz. */
   setRate(rate) {
     this.base = this.allowed(); this.at = steady();
-    this.rate = Math.max(0, Number(rate) || 0); if (!this.rate) this.tail = this.base;
+    this.rate = Math.max(0, Number(rate) || 0); if (!this.rate) { this.tail = this.base; this.line.clear(); }
   }
   /** Bekletmeden: sınır şu an için dolduysa true. */
   full() { return !!this.rate && this.tail > this.allowed(); }
   spend(bytes) { return (this.tail = Math.max(this.tail, this.allowed() - this.rate / 10) + bytes); }
   async take(bytes, signal) {
     if (!this.rate) return;
-    const end = this.spend(bytes);
-    // Kısa dilimlerle bekle ki sınır kaldırıldığında indirme hemen hızlansın.
-    while (this.rate) {
-      const left = ((end - this.allowed()) / this.rate) * 1000;
-      if (left <= 4) return;
-      await sleep(Math.min(left, 250), signal);
-    }
+    const me = { end: this.spend(bytes) }; this.line.add(me);
+    try {
+      // Kısa dilimlerle bekle ki sınır kaldırıldığında indirme hemen hızlansın.
+      for (let left; this.line.has(me) && (left = ((me.end - this.allowed()) / this.rate) * 1000) > 4; ) await sleep(Math.min(left, 250), signal);
+    } catch (e) {
+      // Durdurulanın ayırdığı pay geri verilir; yoksa düşük sınırda arkadan gelenler hiç inmeyecek veriyi bekler.
+      if (this.line.has(me)) { this.tail -= bytes; for (const x of this.line) if (x.end > me.end) x.end -= bytes; }
+      throw e;
+    } finally { this.line.delete(me); }
   }
 }
 
@@ -93,6 +95,12 @@ function exists(p) {
   return fs.promises.lstat(p).then(() => true, () => false);
 }
 
+/** Yarım dosyanın boyu; silinmişse -1. Diski çıkarılmış ya da okunamıyorsa hata: inen kısım silinmiş sanılıp baştan indirilmesin. */
+async function partSize(file) {
+  try { return (await fs.promises.stat(file)).size; }
+  catch (e) { if (e.code !== 'ENOENT' || !(await exists(path.parse(file).root))) throw new LuError('disk', e.message, { fatal: true }); return -1; }
+}
+
 /**
  * Boş ad dağıtır: dosya.zip, dosya (2).zip, ... Verilen ad bırakılana kadar başkasına verilmez;
  * yoksa aynı anda başlayan ya da biten iki indirme birbirinin üstüne yazar.
@@ -103,12 +111,13 @@ class Names {
   key(p) { return path.resolve(p).toUpperCase(); }
   hold(p) { if (p) this.held.add(this.key(p)); }
   release(p) { if (p) this.held.delete(this.key(p)); }
+  has(p) { return this.held.has(this.key(p)); }
   * candidates(dir, name, suffix) {
     if (process.platform === 'win32') name = fitName(name, Math.max(40, 240 - dir.length)); // eski programlar 260 karakterden uzun yolu açamaz
     const [base, ext] = splitExt(name);
     for (let i = 1; i < 10000; i++) {
       const p = path.join(dir, (i === 1 ? name : `${base} (${i})${ext}`) + suffix);
-      if (!this.held.has(this.key(p))) yield p;
+      if (!this.has(p)) yield p;
     }
     throw new LuError('disk', 'boş ad bulunamadı', { fatal: true });
   }
@@ -198,4 +207,4 @@ const sparse = {
   clear(file) { return this.run(file, false); },
 };
 
-module.exports = { sparse, LuError, sleep, Limiter, steady, trimEnd, sanitizeName, fitName, splitExt, Names, Unique, markWeb, moveFile, exists, writeJsonAtomic, writeJsonSafe, readJson };
+module.exports = { sparse, LuError, sleep, Limiter, steady, trimEnd, sanitizeName, fitName, splitExt, Names, Unique, markWeb, moveFile, exists, partSize, writeJsonAtomic, writeJsonSafe, readJson };

@@ -1,0 +1,134 @@
+'use strict';
+// Kurallara uymayan sunucular ve kötü giden ortam: dosya karışmamalı, indirme takılmamalı, inen boşa gitmemeli.
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), path = require('path'), net = require('net'), zlib = require('zlib'), crypto = require('crypto');
+const { DATA, sha, server, manager, until, settle } = require('./helpers');
+const { Limiter } = require('../src/core/util');
+const S = DATA.length, bekle = (ms) => new Promise((r) => setTimeout(r, ms)), oku = (it) => sha(fs.readFileSync(it.path));
+
+/** İşi sunucu ve yöneticiyle çalıştırır, sonra ikisini de kapatır. */
+async function ile(cfg, ayar, run) {
+  const s = await server(cfg), m = manager(ayar);
+  try { await run(s, m); } finally { await m.close(); s.close(); fs.rmSync(m.root, { recursive: true, force: true, maxRetries: 5 }); }
+}
+const aralik = (q) => { const g = /bytes=(\d+)-(\d*)/.exec(q.headers.range || ''); return g ? [Number(g[1]), g[2] ? Number(g[2]) : S - 1] : null; };
+/** İstenen aralığı elle yanıtlar. son: gönderilecek son bayt, bitir: yanıtı kapat */
+function ver(st, r, a, e, { data = DATA, son = e, bas = {}, bitir = true, uzunluk = true, kod = 206, hiz = 0 } = {}) {
+  r.writeHead(kod, { 'Content-Type': 'application/zip', ...(kod === 206 ? { 'Content-Range': `bytes ${a}-${son}/${S}` } : {}), ...(uzunluk ? { 'Content-Length': son - a + 1 } : {}), ...bas });
+  let p = a; const pump = () => { if (r.destroyed) return; if (p > son) return bitir && r.end(); const c = data.subarray(p, Math.min(p + 65536, son + 1)); p += c.length; st.giden = (st.giden || 0) + c.length; const ok = r.write(c); if (hiz) setTimeout(pump, hiz); else if (ok) setImmediate(pump); else r.once('drain', pump); }; pump(); return true;
+}
+/** Yarıda duraklatılmış indirme */
+async function yarim(m, url, inen = 3e6) { const id = m.add({ url }), it = m.items.get(id); await until(() => it.downloaded > inen); m.pause(id); await until(() => !m.tasks.size); return { id, it, vardi: it.downloaded }; }
+
+test('sunucuda değişen dosya, sunucu If-Range\'i yok saysa da eskisine karışmıyor', () => Promise.all([
+  [{ ETag: '"v1"' }, { ETag: '"v2"' }], [{ ETag: 'W/"v1"' }, { ETag: 'W/"v2"' }], [{ 'Last-Modified': 'Mon, 01 Jun 2026 10:00:00 GMT' }, { 'Last-Modified': 'Tue, 02 Jun 2026 10:00:00 GMT' }], [{}, {}],
+].map(([eski, yeni]) => ile({}, { connections: 4 }, async (s, m) => {
+  let bas = eski, data = DATA; s.route = (q, r) => ver(s, r, ...aralik(q), { bas, data, hiz: 6 });
+  const { id, it } = await yarim(m, s.url + '/a.zip'); bas = yeni; data = crypto.randomBytes(S); m.resume(id); await settle(m, id);
+  assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(oku(it), sha(data), 'iki sürüm karıştı: ' + JSON.stringify(yeni));
+}))));
+
+test('aynı dosyayı başka etiketle veren sunucularda inen kısım korunuyor', () => ile({}, { connections: 4 }, async (s, m) => {
+  let n = 0; s.route = (q, r) => ver(s, r, ...aralik(q), { bas: { ETag: `"${++n}"` }, hiz: 6 });
+  const { id, it, vardi } = await yarim(m, s.url + '/a.zip'); s.giden = 0; m.resume(id); await settle(m, id);
+  assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(oku(it), sha(DATA)); assert.ok(s.giden < S - vardi + 2.5e6, `inen ${vardi}, yeniden gönderilen ${s.giden}`);
+}));
+
+test('dosya indirme sürerken değişirse, etiketi yok sayan sunucuda da karışmıyor', () => ile({}, { connections: 4, retries: 1 }, async (s, m) => {
+  let etiket = '"v1"', data = DATA; s.route = (q, r) => { const [a, e] = aralik(q); return ver(s, r, a, e, { son: Math.min(e, a + 4e5), bas: { ETag: etiket }, data, hiz: 6 }); };
+  const id = m.add({ url: s.url + '/a.zip' }), it = m.items.get(id); await until(() => it.downloaded > 3e6); etiket = '"v2"'; data = crypto.randomBytes(S); await settle(m, id);
+  assert.equal(it.status, 'error', 'iki sürüm karıştı'); assert.equal(it.error.code, 'changed'); m.resume(id); await settle(m, id); assert.equal(oku(it), sha(data));
+}));
+
+test('sürdürürken 200 ile gelen hata yazısı dosya sanılmıyor, inen kısım duruyor', () => Promise.all([['application/json', '{"error":"expired"}'], ['text/plain', 'Link expired'], ['application/xml', '<Error/>']].map(([tur, yazi]) => ile({ delay: 6 }, { connections: 4, retries: 1 }, async (s, m) => {
+  const { id, it, vardi } = await yarim(m, s.url + '/a.zip'); s.route = (q, r) => { r.writeHead(200, { 'Content-Type': tur }); r.end(yazi); return true; };
+  m.resume(id); await settle(m, id); assert.deepEqual([it.status, it.error && it.error.code, it.downloaded], ['error', 'webpage', vardi], tur);
+  s.route = null; m.resume(id); await settle(m, id); assert.equal(oku(it), sha(DATA));
+}))));
+
+test('sonraki aralıkları gzip ile saran sunucuda dosya bozulmuyor', () => ile({}, { connections: 4, retries: 1 }, async (s, m) => {
+  s.route = (q, r) => { const [a, e] = aralik(q); if (s.hits === 1) return ver(s, r, a, e, { hiz: 3 }); const g = zlib.gzipSync(DATA.subarray(a, e + 1)); r.writeHead(206, { 'Content-Range': `bytes ${a}-${e}/${S}`, 'Content-Encoding': 'gzip', 'Content-Length': g.length }); r.end(g); return true; };
+  const it = await settle(m, m.add({ url: s.url + '/a.zip' })); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(oku(it), sha(DATA));
+}));
+
+test('Range başlığını reddeden sunucudan düz istekle iniyor', () => Promise.all([400, 403, 405, 500, 501].map((kod) => ile({ noRange: true }, { retries: 1 }, async (s, m) => {
+  s.route = (q, r) => { if (!q.headers.range) return false; r.writeHead(kod); r.end(); return true; };
+  const it = await settle(m, m.add({ url: s.url + '/a.zip' })); assert.equal(it.status, 'completed', kod + ' ' + JSON.stringify(it.error)); assert.equal(oku(it), sha(DATA));
+}))));
+
+test('baştan başlayan indirme sonsuza dek yinelenmiyor: yanıt her seferinde başka yerde kesiliyor', () => ile({}, { connections: 4, retries: 2 }, async (s, m) => {
+  s.route = (q, r) => { const son = s.hits % 2 ? 4e6 : 2e6; r.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': S }); r.write(DATA.subarray(0, son), () => setTimeout(() => r.destroy(), 20)); return true; };
+  const id = m.add({ url: s.url + '/a.zip' }), it = m.items.get(id); it.autoRetry = 5; await until(() => ['error', 'completed'].includes(it.status), 12000); assert.equal(it.status, 'error'); assert.ok(s.hits <= 5, `${s.hits} istek`);
+}));
+
+test('sürdürürken dosyayı baştan gönderip inen yere varamadan kesen sunucuda deneme bitiyor', () => ile({ delay: 6 }, { connections: 2, retries: 2 }, async (s, m) => {
+  const { id, it, vardi } = await yarim(m, s.url + '/a.zip', 6e6); s.hits = 0; it.autoRetry = 20;
+  s.route = (q, r) => { r.writeHead(200, { 'Content-Type': 'application/zip', ETag: s.etag, 'Content-Length': S }); r.write(DATA.subarray(0, 2e6), () => setTimeout(() => r.destroy(), 20)); return true; };
+  m.resume(id); it.autoRetry = 20; await until(() => it.status === 'error', 12000); assert.equal(it.downloaded, vardi); assert.ok(s.hits <= 8, `${s.hits} istek`);
+}));
+
+test('aralığın sonunu yok sayıp dosyanın sonuna dek gönderen sunucuda veri boşa gitmiyor', () => ile({}, { connections: 8 }, async (s, m) => {
+  s.route = (q, r) => ver(s, r, aralik(q)[0], S - 1, { bas: { ETag: '"v1"' }, hiz: 12 });
+  const it = await settle(m, m.add({ url: s.url + '/a.zip' })); assert.equal(oku(it), sha(DATA)); assert.ok(s.giden < S * 1.6, `${(s.giden / S).toFixed(2)} kat veri`);
+}));
+
+test('son baytı gönderip yanıtı kapatmayan sunucuda bitiş beklenmiyor', () => ile({}, { connections: 4 }, async (s, m) => {
+  s.route = (q, r) => ver(s, r, ...aralik(q), { uzunluk: false, bitir: false }); const id = m.add({ url: s.url + '/a.zip' }), it = m.items.get(id);
+  await until(() => it.downloaded >= S); const t0 = Date.now(); await settle(m, id); assert.equal(oku(it), sha(DATA)); assert.ok(Date.now() - t0 < 3000, `hepsi indikten sonra ${Date.now() - t0} ms beklendi`);
+}));
+
+test('her isteğe sınırlı bayt veren sunucuda istekler arasında dinlenilmiyor', () => ile({}, { connections: 1 }, async (s, m) => {
+  s.route = (q, r) => { const [a, e] = aralik(q); return ver(s, r, a, e, { son: Math.min(e, a + 2 ** 20 - 1) }); };
+  const t0 = Date.now(), it = await settle(m, m.add({ url: s.url + '/a.zip' })); assert.equal(oku(it), sha(DATA)); assert.ok(Date.now() - t0 < 2500, `12 istek ${Date.now() - t0} ms sürdü`);
+}));
+
+test('durdurulan indirmenin hız sınırında ayırdığı süre arkadakini bekletmiyor', async () => {
+  const l = new Limiter(1e5), ac = new AbortController(), sira = l.take(65536).then(() => 'geçti'); const dur = Array.from({ length: 16 }, () => l.take(65536, ac.signal).catch((e) => e.code)), arkada = l.take(65536);
+  await bekle(50); ac.abort(); assert.deepEqual(await Promise.all(dur), Array(16).fill('aborted')); const t0 = Date.now(); assert.equal(await sira, 'geçti'); await arkada; assert.ok(Date.now() - t0 < 3000, `${Date.now() - t0} ms`); // 128 KB, 100 KB/sn
+  const son = l.take(65536).then(() => Date.now()), t1 = Date.now(); assert.ok((await son) - t1 > 400, 'sınır aşıldı');
+});
+
+test('bağlantı sayısı indirme sürerken azaltılınca fazlası kapanıyor, inenleri kaybolmuyor', () => ile({ delay: 60 }, { connections: 16 }, async (s, m) => {
+  const id = m.add({ url: s.url + '/a.zip' }), it = m.items.get(id); await until(() => s.open >= 16); m.update(id, { connections: 2 }); await until(() => s.open <= 2, 2500); await bekle(500); assert.ok(s.open <= 2 && it.status === 'downloading');
+  m.update(id, { connections: 0 }); await until(() => s.open >= 12, 5000); m.setSettings({ connections: 1 }); await until(() => s.open <= 1, 2500); s.delay = 0; m.setSettings({ connections: 8 }); await settle(m, id); assert.equal(oku(it), sha(DATA));
+}));
+
+test('dosya açılamayınca sunucudaki istek açık kalmıyor', () => ile({ delay: 20 }, { connections: 4 }, async (s, m) => {
+  const { open } = fs.promises; fs.promises.open = (f, ...a) => (String(f).startsWith(m.root) && /lupart$/.test(f) ? Promise.reject(Object.assign(new Error('EACCES'), { code: 'EACCES' })) : open(f, ...a));
+  try { const it = await settle(m, m.add({ url: s.url + '/a.zip' })); assert.equal(it.error.code, 'disk'); await until(() => !s.open, 1500); } finally { fs.promises.open = open; }
+}));
+
+test('diski çıkarılmış yarım dosya silinmiş sanılmıyor, disk gelince kaldığı yerden sürüyor', () => ile({ delay: 6 }, { connections: 4, retries: 1 }, async (s, m) => {
+  const { id, it, vardi } = await yarim(m, s.url + '/a.zip'), parcalar = JSON.stringify(it.segments), { stat } = fs.promises;
+  // Linux'ta çıkarılan disk EIO verir; Windows'ta sürücü harfi kaybolur.
+  fs.promises.stat = (f, ...a) => (f === it.partPath ? Promise.reject(Object.assign(new Error('EIO'), { code: 'EIO' })) : stat(f, ...a));
+  try { m.resume(id); await until(() => it.status === 'error'); assert.equal(it.error.code, 'disk'); assert.deepEqual([it.downloaded, JSON.stringify(it.segments)], [vardi, parcalar], 'inen kısım silindi'); } finally { fs.promises.stat = stat; }
+  m.resume(id); await settle(m, id); assert.equal(oku(it), sha(DATA));
+}));
+
+test('inerken silinen yarım dosyaya boşuna indirilmiyor', { skip: process.platform === 'win32' }, () => ile({ delay: 120 }, { connections: 2, retries: 1 }, async (s, m) => {
+  const id = m.add({ url: s.url + '/a.zip' }), it = m.items.get(id); await until(() => it.downloaded > 3e5); fs.rmSync(it.partPath); await until(() => it.status === 'error', 9000); assert.equal(it.error.code, 'disk'); assert.ok(it.downloaded < S);
+  s.delay = 0; m.resume(id); await settle(m, id); assert.equal(oku(it), sha(DATA));
+}));
+
+test('önceki indirmeden kalan bağlantılar sessizce ölmüşse yenisi bir buçuk dakika beklemiyor', () => ile({}, { connections: 4 }, async (s, m) => {
+  // Ağ değişince eski bağlantılar kapanmadan susar: aradaki hat onların verisini yutar.
+  const hat = new Set(), srv = net.createServer((a) => { const x = { olu: false }, b = net.connect(new URL(s.url).port, '127.0.0.1'); hat.add(x); for (const k of [a, b]) k.on('error', () => {}); a.on('data', (d) => x.olu || b.write(d)); b.on('data', (d) => x.olu || a.write(d)); a.on('close', () => b.destroy()); b.on('close', () => x.olu || a.destroy()); x.kapat = () => { a.destroy(); b.destroy(); }; });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const url = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    await settle(m, m.add({ url: url + '/a.zip' })); for (const x of hat) x.olu = true;
+    const t0 = Date.now(), it = await settle(m, m.add({ url: url + '/b.zip' })).catch(() => null); assert.ok(it && Date.now() - t0 < 15000, `${Date.now() - t0} ms`); assert.equal(oku(it), sha(DATA));
+  } finally { for (const x of hat) x.kapat(); srv.close(); }
+}));
+
+test('duraklatınca küçülen dosya: 416 ile gelen web sayfası hata sayılmıyor, yenisi iniyor', () => ile({}, { connections: 1, retries: 1 }, async (s, m) => {
+  let data = DATA; s.route = (q, r) => { const [a, e] = aralik(q), n = data.length; if (a >= n) { r.writeHead(416, { 'Content-Type': 'text/html', 'Content-Range': `bytes */${n}` }); return r.end('<html>416</html>'); } return ver(s, r, a, Math.min(e, n - 1), { data, hiz: 6, bas: { ETag: `W/"${n}"`, 'Content-Range': `bytes ${a}-${Math.min(e, n - 1)}/${n}` } }); };
+  const { id, it } = await yarim(m, s.url + '/a.zip'); data = crypto.randomBytes(1e6); m.resume(id); await settle(m, id); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(oku(it), sha(data));
+}));
+
+test('bütünüyle inen dosya yerine konamadıysa sürdürünce yeniden inmiyor', () => ile({ noRange: true }, { connections: 4 }, async (s, m) => {
+  const { rename } = fs.promises; let kilit = true; fs.promises.rename = (a, b) => (kilit && /lupart$/.test(a) ? Promise.reject(Object.assign(new Error('EACCES'), { code: 'EACCES' })) : rename(a, b));
+  try {
+    const id = m.add({ url: s.url + '/a.zip' }), it = await settle(m, id); assert.equal(it.status, 'error'); const n = s.hits; kilit = false;
+    m.resume(id); await settle(m, id); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(oku(it), sha(DATA)); assert.equal(s.hits, n, 'dosya baştan indi');
+  } finally { fs.promises.rename = rename; }
+}));

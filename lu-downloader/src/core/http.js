@@ -33,6 +33,7 @@ function lookup(host, opts, cb) {
 /** Bağlanılamayan sitenin adresi yeniden sorulur. */
 const forget = (host) => { for (const k of names.keys()) if (k.startsWith(host + '|')) names.delete(k); };
 
+const STALE_MS = 8000; // önceki istekten kalan bağlantıda yanıt bu kadar beklenir
 const agentCache = new Map();
 function agentFor(protocol, proxy) {
   const key = protocol + '|' + (proxy || '');
@@ -82,7 +83,7 @@ function once(url, o) {
     const arm = (ms) => { clearTimeout(timer); timer = setTimeout(() => req.destroy(new LuError('timeout')), ms); };
     arm(20000);
     req.on('socket', (s) => {
-      if (!s.connecting) return arm(timeout);
+      if (!s.connecting) return arm(req.reusedSocket ? Math.min(timeout, STALE_MS) : timeout);
       s.once('connect', () => { arm(timeout); if (!proxy) { if (reachable.size > 500) reachable.clear(); reachable.set(u.hostname, s.remoteAddress); } });
     });
     req.on('response', (res) => { answered = true; clearTimeout(timer); res.on('error', () => {}); resolve(res); });
@@ -91,8 +92,11 @@ function once(url, o) {
       if (answered) return; // yanıt sürerken kopan bağlantıyı yanıtı okuyan görür; burada yeni istek açılmaz
       if (!req.socket || req.socket.connecting || e.syscall === 'connect') forget(u.hostname);
       if (signal && signal.aborted) return reject(new LuError('aborted'));
-      // Boşta bekleyen bağlantıyı sunucu tam o sırada kapatmış: yenisiyle hemen tekrarla.
-      if (req.reusedSocket && ['ECONNRESET', 'EPIPE'].includes(e.code)) return resolve(once(url, o));
+      // Boşta bekleyen bağlantıyı sunucu tam o sırada kapatmış ya da ağ değişince o bağlantı sessizce ölmüş: yenisiyle hemen tekrarla.
+      if (req.reusedSocket && ['ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'timeout'].includes(e.code)) {
+        if (/time/i.test(e.code)) for (const l of Object.values(agent.freeSockets)) for (const s of [...l]) s.destroy(); // boşta bekleyen ötekiler de ölmüştür
+        return resolve(once(url, o));
+      }
       reject(explainProxy(e, proxy));
     });
     req.end();
@@ -290,7 +294,7 @@ function parseHead(res, finalUrl, originalUrl) {
   return {
     status: res.statusCode,
     partial, encoded, decode, size, type, name,
-    rangeStart: cr ? Number(cr[1]) : 0,
+    rangeStart: cr ? Number(cr[1]) : 0, rangeEnd: cr ? Number(cr[2]) : Infinity,
     resumable: partial && size > 0 && !encoded,
     etag: h.etag || null,
     lastModified: h['last-modified'] || null,

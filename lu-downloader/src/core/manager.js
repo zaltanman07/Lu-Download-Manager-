@@ -366,7 +366,7 @@ class Manager extends EventEmitter {
   make(o, url, kind, order) {
     const headers = cleanHeaders(o.headers);
     let name = o.name ? sanitizeName(o.name) : '';
-    if (!name && kind === 'http') { try { name = sanitizeName(decodeURIComponent(new URL(url).pathname.split('/').pop()) || new URL(url).hostname); } catch { name = 'indirme'; } }
+    if (!name && ['http', 'ftp'].includes(kind)) { try { name = sanitizeName(decodeURIComponent(new URL(url).pathname.split('/').pop()) || new URL(url).hostname); } catch { name = 'indirme'; } }
     if (!name && kind === 'torrent') name = magnetName(url);
     const auto = this.typeOf({ kind, name, url, media: obj(o.media) });
     const category = this.categories.some((c) => c.id === o.category) ? o.category : this.categories.some((c) => c.id === auto) ? auto : 'other';
@@ -678,10 +678,10 @@ class Manager extends EventEmitter {
   resumeAll() { this.batch(() => { for (const i of this.items.values()) if (['paused', 'error'].includes(i.status)) this.resume(i.id); }); }
 
   async redownload(id) {
-    const it = this.items.get(id);
-    if (!it || this.tasks.has(id) || this.renewing.has(id)) return;
+    const it = this.items.get(id), t = this.tasks.get(id);
+    if (!it || (t && ACTIVE.has(it.status)) || this.renewing.has(id)) return;
     this.renewing.add(id);
-    try { await this.turns.get(id); await this.dropPart(it); } finally { this.renewing.delete(id); }
+    try { if (t) await t.finished; /* daha yeni durdurulmuş */ await this.turns.get(id); await this.dropPart(it); } finally { this.renewing.delete(id); }
     if (!this.items.has(id)) return;
     Object.assign(it, { status: 'queued', downloaded: 0, segments: [], size: -1, resumable: null, path: null, error: null, finished: 0, autoRetry: 0, retryAt: 0, extracted: null, checksumOk: null });
     delete it.subs; delete it.extras;
@@ -725,12 +725,12 @@ class Manager extends EventEmitter {
     if (p.category && p.category !== it.category && this.categories.some((c) => c.id === p.category)) {
       const old = it.category; it.category = p.category; it.categoryFixed = true;
       if (it.status === 'completed') moved = this.inTurn(it, () => this.refile(it)).catch((e) => { it.category = old; this.changed(it); throw e; }); // dosya açıksa taşınamaz
-      else if (it.replacePath || (it.kind === 'torrent' && it.path)) it.recat = true; // dosyanın yeri şimdiden belli, bitince taşınır
+      else if (it.replacePath || it.phase === 'moving' || (it.kind === 'torrent' && it.path)) it.recat = true; // dosyanın yeri şimdiden belli, bitince taşınır
       else if (!it.dirFixed) it.dir = this.dirFor(it.category, it.url); // yarım dosya yerinde kalır, bitince yeni klasöre gider
     }
     if (p.mirrors) it.mirrors = mirrorList(p.mirrors);
     if (p.checksum !== undefined) it.checksum = normalizeSum(p.checksum);
-    if (p.url && p.url !== it.url) {
+    if (p.url && (p.url !== it.url || Object.keys(obj(p.headers)).length || rows(p.jar).length)) { // oturumu düşen sitede adres aynı kalır, yalnızca çerezi yenilenir
       // Süresi dolan bağlantının yenisi: inenler korunur, motor sürdürmeden önce dosyanın aynı olduğunu denetler (renewed).
       const u = this.newUrl(it, p.url);
       it.headers = this.headersFor(it, u, p.headers); if (!sameHost(it.url, u)) delete it.jar;
@@ -738,7 +738,7 @@ class Manager extends EventEmitter {
       Object.assign(it, { url: u, finalUrl: null, etag: null, lastModified: null, renewed: true });
       if (this.tasks.has(id)) this.restart(id);
     }
-    const t = this.tasks.get(id); if (t && t.fill) t.fill();
+    const t = this.tasks.get(id); if (t && t.resize) t.resize();
     this.changed(it); this.pump();
     return moved;
   }
@@ -768,7 +768,8 @@ class Manager extends EventEmitter {
     if (fresh) await this.redownload(id); else this.resume(id);
   }
   async rename(id, name) {
-    const it = this.items.get(id); const n = sanitizeName(name);
+    const it = this.items.get(id), t = this.tasks.get(id); const n = sanitizeName(name);
+    if (t && it.phase === 'moving') await t.finished; // başka diske taşınırken adı belli olmuştur, bitince değişir
     if (it && n) return this.inTurn(it, () => this.renameNow(it, n));
   }
   async renameNow(it, n) {
@@ -776,10 +777,9 @@ class Manager extends EventEmitter {
       const to = path.join(path.dirname(it.path), n);
       if (to !== it.path) {
         const caseOnly = to.toUpperCase() === it.path.toUpperCase();
-        if (!caseOnly && fs.existsSync(to)) throw new LuError('exists');
-        await moveFile(it.path, to).catch((e) => { throw moveError(e); });
-        await this.moveExtras(it, it.path, to);
-        it.path = to;
+        if (!caseOnly && (this.names.has(to) || fs.existsSync(to))) throw new LuError('exists'); // has: bitmekte olan bir indirme bu adı almış, dosyası daha yazılmamış
+        this.names.hold(to);
+        try { await moveFile(it.path, to).catch((e) => { throw moveError(e); }); await this.moveExtras(it, it.path, to); it.path = to; } finally { this.names.release(to); }
       }
     }
     it.name = n; it.nameFixed = true; this.changed(it);
@@ -911,9 +911,10 @@ class Manager extends EventEmitter {
       this.run(it);
     }
   }
-  refill() { for (const t of this.tasks.values()) if (t.fill) t.fill(); }
+  refill() { for (const t of this.tasks.values()) if (t.resize) t.resize(); }
 
   run(it) {
+    if (this.renewing.has(it.id)) return; // yarım dosyası siliniyor; bitince sıraya kendi girer
     it.status = 'downloading'; it.error = null; it.retryAt = 0; it.rerun = false;
     const task = new TASKS[it.kind](it, this.ctx(it));
     this.track(it, task, () => task.run(), it.downloaded);
