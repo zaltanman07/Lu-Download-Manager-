@@ -893,6 +893,7 @@ class Manager extends EventEmitter {
   refill() { for (const t of this.tasks.values()) if (t.resize) t.resize(); }
 
   run(it) {
+    if (this.renewing.has(it.id)) return; // yarım dosyası siliniyor; bitince sıraya kendi girer
     it.status = 'downloading'; it.error = null; it.retryAt = 0; it.rerun = false;
     const task = new TASKS[it.kind](it, this.ctx(it));
     this.track(it, task, () => task.run(), it.downloaded);
