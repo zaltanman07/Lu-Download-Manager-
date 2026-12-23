@@ -9,38 +9,19 @@ defaults:
     working-directory: lu-downloader
     shell: bash
 jobs:
-  hiz:
+  tas:
+    strategy: { fail-fast: false, matrix: { is: [yeni, eski] } }
     runs-on: windows-latest
     timeout-minutes: 25
-    concurrency: { group: lu-gecici-hiz, cancel-in-progress: true }
+    concurrency: { group: 'lu-gecici-${{ matrix.is }}', cancel-in-progress: true }
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
-      - run: npm ci --omit=dev && git worktree add --detach ../eski v1.3.1 && cp -r node_modules ../eski/lu-downloader/
-      - run: |
-          cat > ../sunucu.js <<'X'
-          const http = require('http'), b = Buffer.alloc(20000, 7); http.createServer((q, r) => { r.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': b.length, 'Accept-Ranges': 'bytes' }); r.end(q.method === 'HEAD' ? '' : b); }).listen(0, '127.0.0.1', function () { process.send(this.address().port); });
-          X
-          cat > ../kucuk.js <<'X'
-          const { fork } = require('child_process'), fs = require('fs'), os = require('os'), path = require('path'), N = 2000, LU = process.argv[2];
-          const { Manager } = require(path.resolve(LU, 'src/core/manager')), c = fork(path.join(__dirname, 'sunucu.js')); c.once('message', async (port) => {
-            const k = fs.mkdtempSync(path.join(os.tmpdir(), 'lu-kucuk-')), m = new Manager({ dataDir: path.join(k, 'd'), downloadsDir: k }); m.setSettings({ maxActive: 20, maxConcurrent: 20, notifications: false }); for (const q of m.queues) { q.max = 20; q.active = true; }
-            await new Promise((r) => setTimeout(r, 1200)); const t0 = performance.now(), c0 = process.cpuUsage(); m.addMany(Array.from({ length: N }, (_, i) => ({ url: `http://127.0.0.1:${port}/d/${i}/dosya-${i}.pdf` }))); let max = 0, son = t0; const iv = setInterval(() => { const n = performance.now(); max = Math.max(max, n - son - 5); son = n; }, 5);
-            while ([...m.items.values()].some((i) => i.status !== 'completed')) { const h = [...m.items.values()].find((i) => i.status === 'error'); if (h) { console.log('hata', h.error); break; } await new Promise((r) => setTimeout(r, 5)); }
-            const ms = performance.now() - t0, u = process.cpuUsage(c0); clearInterval(iv); await m.close(); c.kill(); fs.rmSync(k, { recursive: true, force: true, maxRetries: 10 }); console.log(LU, JSON.stringify({ ms: Math.round(ms), islemci: Math.round((u.user + u.system) / 1000), takilma: Math.round(max) })); process.exit(0);
-          });
-          X
-          for i in 1 2 3 4 5; do node ../kucuk.js ../eski/lu-downloader; node ../kucuk.js .; done
-      - run: |
-          cat > ../buyuk.js <<'X'
-          // 1 GB'lık dosya, 8 bağlantı, yerel sunucudan: iniş + bitiş süresi
-          const { fork } = require('child_process'), fs = require('fs'), os = require('os'), path = require('path'), LU = process.argv[2], BOY = 1e9;
-          if (process.argv[3] === 'sunucu') { const http = require('http'), b = require('crypto').randomBytes(1 << 20); http.createServer((q, r) => { const m = /bytes=(\d+)-(\d*)/.exec(q.headers.range || ''), a = m ? +m[1] : 0, z = m && m[2] ? Math.min(+m[2], BOY - 1) : BOY - 1; r.writeHead(m ? 206 : 200, { 'Content-Length': z - a + 1, 'Accept-Ranges': 'bytes', ETag: '"1"', ...(m ? { 'Content-Range': `bytes ${a}-${z}/${BOY}` } : {}) }); let p = a; const ver = () => { while (p <= z) { const o = p % b.length, c = b.subarray(o, Math.min(b.length, o + z - p + 1)); p += c.length; if (!r.write(c)) return r.once('drain', ver); } r.end(); }; ver(); }).listen(0, '127.0.0.1', function () { process.send(this.address().port); }); return; }
-          const { Manager } = require(path.resolve(LU, 'src/core/manager')), c = fork(__filename, [LU, 'sunucu']); c.once('message', async (port) => {
-            const k = fs.mkdtempSync(path.join(os.tmpdir(), 'lu-buyuk-')), m = new Manager({ dataDir: path.join(k, 'd'), downloadsDir: k }); m.setSettings({ connections: 8, autoConnections: false }); await new Promise((r) => setTimeout(r, 1000)); const t0 = performance.now(), it = m.items.get(m.add({ url: `http://127.0.0.1:${port}/x.bin` }));
-            while (it.status !== 'completed') { if (it.status === 'error') { console.log('hata', it.error); break; } await new Promise((r) => setTimeout(r, 2)); } const ms = performance.now() - t0; await m.close(); c.kill(); fs.rmSync(k, { recursive: true, force: true, maxRetries: 10 }); console.log(LU, JSON.stringify({ ms: Math.round(ms), kapanisDahil: Math.round(performance.now() - t0) })); process.exit(0);
-          });
-          X
-          for i in 1 2 3 4 5; do node ../buyuk.js ../eski/lu-downloader; node ../buyuk.js .; done
+      - run: npm ci
+      - run: npm i --no-save --no-package-lock playwright@1.63.0
+      - if: ${{ matrix.is == 'eski' }}
+        run: git checkout e4e7249 -- package.json src
+      - run: npx electron-builder --win portable --publish never
+      - run: ls -la dist/*.exe; node test/tasinabilir.js dist/Lu-Downloader-Tasinabilir-*.exe
