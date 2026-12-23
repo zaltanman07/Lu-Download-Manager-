@@ -4,7 +4,7 @@ const T = LuDil.T, WEB = ['http://*/*', 'https://*/*'];
 const httpUrl = (u) => /^https?:/i.test(u || '');
 
 // ── Uygulamayla konuşma ──────────────────────────────────
-let cfg = null, stale = '';
+let cfg = null, stale = '', taking = 0; // taking: Lu'ya sorulmakta olan indirmeler
 async function config(fresh) {
   if (!cfg || fresh) cfg = await (await fetch(chrome.runtime.getURL('config.json'), { cache: 'no-store' })).json();
   return cfg;
@@ -35,7 +35,7 @@ async function ping() {
 async function renew() {
   const v = stale; stale = '';
   if (!v || (await chrome.storage.local.get('renewed')).renewed === v) return;
-  await chrome.storage.local.set({ renewed: v }); setTimeout(() => chrome.runtime.reload(), 1500);
+  await chrome.storage.local.set({ renewed: v }); const go = () => (taking ? setTimeout(go, 500) : chrome.runtime.reload()); setTimeout(go, 1500); // yanıtı beklenen indirme yarıda kalırsa dosya iki yere de iner
 }
 async function cookie(url) {
   try { return (await chrome.cookies.getAll({ url })).map((c) => `${c.name}=${c.value}`).join('; '); } catch { return ''; }
@@ -57,7 +57,7 @@ chrome.webRequest.onBeforeRequest.addListener((d) => {
   chain = chain.then(async () => { const { posts = {} } = await chrome.storage.session.get('posts'), now = Date.now(); for (const k in posts) if (now - posts[k] > 6e5) delete posts[k]; posts[d.url] = now; await chrome.storage.session.set({ posts }); }).catch(() => {});
 }, { urls: WEB, types: ['main_frame', 'sub_frame'] });
 chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
-  const release = () => { try { suggest(); } catch {} };
+  taking++; const release = () => { taking--; try { suggest(); } catch {} };
   take(item).catch(() => false).then((ok) => {
     if (!ok) return release();
     // Ad verilmeden iptal edilir: önce ad verilirse tarayıcı "farklı kaydet" penceresini açabilir.

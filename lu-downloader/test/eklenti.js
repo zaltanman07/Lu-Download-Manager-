@@ -61,7 +61,9 @@ const wait = async (f, ms = 8000) => { const t0 = Date.now(); for (;;) { const v
     await t('bağlantı noktası ve anahtar değişince kendisi buluyor', async () => { await shut(); lu.token = 'yeni-anahtar'; await open(); config(); const r = await press(link('/yeni.bin'), '#a'); eq(r.kept, null); assert.ok(r.sent); });
     await t('uygulama kapalıyken tarayıcı gecikmeden indiriyor', async () => { const port = lu.port; await shut(); const t0 = Date.now(), r = await press(link('/yalniz.bin'), '#a'); assert.ok(r.kept); assert.ok(Date.now() - t0 < 4000); await open(port); });
     await t('uygulama güncellenince eklenti bir kez kendini yeniliyor', async () => {
-      const m = JSON.parse(fs.readFileSync(path.join(ext, 'manifest.json'))); m.version = '9.9.9'; fs.writeFileSync(path.join(ext, 'manifest.json'), JSON.stringify(m)); lu.ping.version = '9.9.9'; const eski = await page(S + '/s'); await press(link('/guncel.bin'), '#a'); await sleep(2500);
+      const m = JSON.parse(fs.readFileSync(path.join(ext, 'manifest.json'))); m.version = '9.9.9'; fs.writeFileSync(path.join(ext, 'manifest.json'), JSON.stringify(m)); const eski = await page(S + '/s');
+      // Yenilenme, yanıtı beklenen indirmeyi yarıda bırakmamalı: dosya iki yere de inerdi.
+      lu.ping.version = '9.9.9'; lu.reply['/add'] = async (q) => { if (/gec/.test(q.url)) await sleep(2500); return { ok: true }; }; pages['/s'] = link('/guncel.bin') + '<a id=c href="/gec.bin">c</a>'; const g = await page(S + '/s'); await g.click('#a'); await wait(() => count('/add') === 1); await sleep(700); await g.click('#c'); await sleep(5000); eq(fs.readdirSync(dl).filter((f) => /gec|guncel/.test(f)), []);
       const p = await b.newPage(); await wait(() => p.goto(`chrome-extension://${id}/popup.html`).then(() => true, () => false), 15000); eq(await p.evaluate(() => chrome.runtime.getManifest().version), '9.9.9'); void eski;
     });
   }
