@@ -27,7 +27,7 @@ Kurulum dosyası imzasız olduğundan Windows "bilgisayarınızı korudu" diyebi
 
 ## Eklentiyi kurma
 
-Uygulamada **Ayarlar > Tarayıcı > Eklenti klasörünü aç**. Chrome/Edge/Brave/Opera'da `chrome://extensions` sayfasında Geliştirici modunu açıp **Paketlenmemiş öğe yükle** ile o klasörü seç. Eşleşme anahtarı klasörde hazır gelir; klasörü kimseyle paylaşma.
+Uygulamada **Ayarlar > Tarayıcı > Yolu kopyala**. Chrome/Edge/Brave/Opera'da `chrome://extensions` sayfasında Geliştirici modunu aç, **Paketlenmemiş öğe yükle** de, çıkan penceredeki Klasör kutusuna yapıştırıp seç. Eşleşme anahtarı klasörde hazır gelir; klasörü kimseyle paylaşma.
 
 ## Geliştirme
 

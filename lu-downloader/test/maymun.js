@@ -29,7 +29,8 @@ const type = (sel, v) => { const el = sel ? document.elementFromPoint(...sel) : 
 const wrong = () => {
   const t = document.body.innerText, out = []; for (const x of ['undefined', '[object', 'NaN', 'Infinity']) if (t.includes(x)) out.push([`ekranda "${x}"`, t.slice(Math.max(0, t.indexOf(x) - 60), t.indexOf(x) + 40)]);
   if (document.scrollingElement.scrollWidth > innerWidth + 1) out.push(['yatay taşma', `${document.scrollingElement.scrollWidth} > ${innerWidth}`]);
-  if (document.querySelectorAll('#layer>*').length > 3 || document.querySelectorAll('.menu').length > 1) out.push(['üst üste pencere ya da menü', '']); return out;
+  if (document.querySelectorAll('#layer>*').length > 3 || document.querySelectorAll('.menu').length > 1) out.push(['üst üste pencere ya da menü', '']);
+  const m = document.querySelector('.menu'), o = document.activeElement; if (m && !m.contains(o)) out.push(['odak açık menünün dışında', `${o?.tagName} ${o?.className} ${o?.name || ''} | ${m.innerText.replace(/\n/g, ' ')}`]); return out;
 };
 
 (async () => {

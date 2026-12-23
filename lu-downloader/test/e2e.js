@@ -39,7 +39,15 @@ if (out) fs.mkdirSync(out, { recursive: true });
   } else {
 
   const ext = path.join(data, 'tarayici-eklentisi'); assert.ok(fs.existsSync(path.join(ext, 'config.json')));
-  const { b, worker } = await eklentili(chromium, path.join(root, 'krom'), ext), swk = await worker(); await b.addCookies([{ name: 'oturum', value: '42', url: s.url }]);
+  // Kurulu Chrome ya da Edge'de eklenti kullanıcının yaptığı gibi kurulur: yol kopyalanır, tarayıcının klasör penceresine yapıştırılır.
+  const elle = process.platform !== 'win32' ? undefined : async (b) => {
+    await w.click('.rail [data-a=settings]'); await w.click('[data-p="Tarayıcı"]'); await w.click('.ext'); await w.waitForSelector('.toast:has-text("kopyalandı")'); await pic('16-eklenti-kurma');
+    const p = b.pages()[0], shot = (n) => p.screenshot({ path: path.join(out || root, n + '.png') }).catch(() => {}); await p.goto('chrome://extensions'); await p.waitForTimeout(1500); await shot('17-uzantilar');
+    await p.locator('#devMode, #developer-mode, [role=switch][aria-label*="eveloper"]').first().click({ timeout: 8000 }); await p.waitForTimeout(500); await shot('18-gelistirici'); await p.locator('#loadUnpacked, button:has-text("Load unpacked")').first().click({ timeout: 8000 }); await p.waitForTimeout(2500);
+    execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -A System.Windows.Forms,System.Drawing; function s($n) { $s=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $b=New-Object Drawing.Bitmap $s.Width,$s.Height; [Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$b.Size); $b.Save('${path.resolve(out || root)}\' + $n + '.png') }; [Windows.Forms.SendKeys]::SendWait('^v'); Start-Sleep -m 700; s '19-klasor-penceresi'; [Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 2; s '20-yuklendi'`]);
+    await w.waitForSelector('h4:text-is("Tarayıcı eklentisi: Bağlı")', { timeout: 15000 }); await pic('21-bagli'); await w.keyboard.press('Escape'); step('eklenti elle kuruldu, uygulama "Bağlı" diyor');
+  };
+  const { b, worker } = await eklentili(chromium, path.join(root, 'krom'), ext, { elle }), swk = await worker(); await b.addCookies([{ name: 'oturum', value: '42', url: s.url }]);
   const swLog = []; swk.on('console', (m) => swLog.push(m.text())); const p = await b.newPage(); await eklentiHazir(p, swk, s.url + '/sayfa');
   // Playwright indirmeleri kendi üstlenir; tarayıcının gerçek davranışını geri aç.
   await (await b.newCDPSession(p)).send('Browser.setDownloadBehavior', { behavior: 'default' });

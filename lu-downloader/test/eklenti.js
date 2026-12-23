@@ -40,7 +40,7 @@ const wait = async (f, ms = 8000) => { const t0 = Date.now(); for (;;) { const v
   { const p = await b.newPage(); await p.goto('chrome://extensions'); await p.evaluate(() => chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true })); await p.close(); } // kullanıcıda da açıktır; kapalıyken eklenti kendini yenileyemez
   const page = async (u) => { const p = await b.newPage(); await (await b.newCDPSession(p)).send('Browser.setDownloadBehavior', { behavior: 'default' }); p.setDefaultTimeout(8000); if (u) { await p.goto(u); await sleep(350); } return p; };
   const downs = () => sw.evaluate(() => chrome.downloads.search({})), count = (u) => lu.got.filter(([x]) => x === u).length;
-  const t = async (name, f) => { if (process.env.SEC && !new RegExp(process.env.SEC).test(name)) return; lu.got.length = 0; lu.reply = {}; try { await f(); good++; console.log('✓', name); } catch (e) { bad++; console.log('✗', name, '\n   ', String(e.stack || e).split('\n').slice(0, 5).join('\n    ')); } for (const p of b.pages().slice(1)) await p.close().catch(() => {}); };
+  const t = async (name, f) => { if (process.env.SEC && !new RegExp(process.env.SEC).test(name)) return; lu.got.length = 0; lu.reply = {}; try { await f(); good++; console.log('✓', name); } catch (e) { bad++; console.log('✗', name, '\n   ', String(e.stack || e).split('\n').slice(0, 22).join('\n    ')); } for (const p of b.pages().slice(1)) await p.close().catch(() => {}); };
   /** Tıklar; indirmenin tarayıcıda mı kaldığını yoksa Lu'ya mı geçtiğini döndürür. */
   const press = async (html, sel, opt) => { pages['/s'] = html; const p = await page(S + '/s'), before = (await downs()).length; await p.click(sel, opt); await sleep(500); await wait(async () => (await downs()).every((d) => d.state !== 'in_progress')); await sleep(150); const after = await downs(); return { kept: after.slice(before).find((d) => d.state === 'complete') || (after.length > before && after[0].state === 'complete' ? after[0] : null), sent: lu.got.find(([x]) => x === '/add')?.[1], p }; };
   const info = { ok: true, title: 'yt başlığı', heights: [{ height: 1080, size: 5e8 }, { height: 720, size: 2e8 }], audioSize: 4e6 };
@@ -136,6 +136,10 @@ const wait = async (f, ms = 8000) => { const t0 = Date.now(); for (;;) { const v
       for (const k of ['s1', 's2']) video(k, 1200); const p = await play(V(), 'await oynat(v);await al("/s1/ana.m3u8","/s1/720.m3u8")', '/dizi/1'); await sleep(1200);
       await p.evaluate(async () => { await al('/s2/ana.m3u8', '/s2/720.m3u8'); await bekle(1500); history.pushState(0, '', '/dizi/2'); }); await sleep(400); eq(await ask(p), '/s2/ana.m3u8'); await p.evaluate(() => al('/s2/1080.m3u8')); await sleep(1200); eq(await ask(p), '/s2/ana.m3u8');
       await p.evaluate(async () => { await al('/s2/720.m3u8?yine'); await bekle(1150); history.pushState(0, '', '/dizi/1'); await al('/s1/ana.m3u8', '/s1/720.m3u8'); }); await sleep(500); eq([await ask(p), await rows(p), await badge(p)], ['/s1/ana.m3u8', ['ana.m3u8'], '1']);
+    });
+    await t('yeni bölümün yayını adres değişmeden hemen önce istenince öncekiler sayılmıyor', async () => {
+      for (const k of ['s1', 's2']) video(k, 1200); const p = await play(V(), 'await oynat(v);await al("/s1/ana.m3u8","/s1/720.m3u8")', '/dizi/3'); await sleep(1200);
+      await p.evaluate(async () => { await al('/s2/ana.m3u8', '/s2/720.m3u8'); history.pushState(0, '', '/dizi/4'); }); await sleep(700); eq([await badge(p), await ask(p), await rows(p), await badge(p)], ['1', '/s2/ana.m3u8', ['ana.m3u8'], '1']);
     });
     await t('sitenin kendi service worker’ı isteyince de bulunuyor', async () => {
       pages['/sw.js'] = (q, r) => { r.setHeader('Content-Type', 'text/javascript'); r.end('oninstall=()=>skipWaiting();onactivate=(e)=>e.waitUntil(clients.claim());onfetch=(e)=>e.respondWith(fetch(e.request))'); };

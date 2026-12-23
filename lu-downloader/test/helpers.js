@@ -76,11 +76,12 @@ async function eklentiHazir(page, sw, url) {
   throw new Error('eklenti sayfadaki yayını görmedi: ' + JSON.stringify(await sw.evaluate(async () => [chrome.webRequest.onHeadersReceived.hasListeners(), await chrome.storage.session.get()])));
 }
 /** Eklentili tarayıcı. LU_TARAYICI=chrome ya da msedge: bilgisayarda kurulu gerçek tarayıcı; onlar eklentiyi komut satırından almadığı için açıldıktan sonra yüklenir. */
-async function eklentili(chromium, prof, ext, { args = [], ignoreDefaultArgs = [], ...o } = {}) {
+async function eklentili(chromium, prof, ext, { args = [], ignoreDefaultArgs = [], elle, ...o } = {}) {
   const channel = process.env.LU_TARAYICI, all = ['--no-proxy-server', ...args]; let id = '';
   const b = await chromium.launchPersistentContext(prof, channel ? { ...o, channel, headless: false, ignoreDefaultArgs: ['--disable-extensions', ...ignoreDefaultArgs], args: ['--enable-unsafe-extension-debugging', ...all] }
     : { ...o, channel: 'chromium', headless: true, ignoreDefaultArgs, args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, ...all] });
-  if (channel) { ({ id } = await (await b.browser().newBrowserCDPSession()).send('Extensions.loadUnpacked', { path: ext })); console.log(`${channel} ${b.browser().version()}`); }
+  if (channel) console.log(`${channel} ${b.browser().version()}`);
+  if (channel && elle) await elle(b); else if (channel) ({ id } = await (await b.browser().newBrowserCDPSession()).send('Extensions.loadUnpacked', { path: ext }));
   const mine = (w) => w.url().endsWith('/background.js') && w.url().includes(id);
   return { b, worker: async () => b.serviceWorkers().filter(mine).at(-1) || b.waitForEvent('serviceworker', mine) };
 }

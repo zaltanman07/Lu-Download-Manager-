@@ -40,25 +40,27 @@ function modal({ title, body, foot = '', wide, cls = '', onClose, focus }) {
   (focus ? $(focus, el) : $('input,textarea,select,footer button', el) || $('button', el))?.focus();
   return { el, close };
 }
+let closeMenu = () => {};
 function menu(x, y, items) {
-  $('.menu')?.remove();
+  closeMenu();
   const el = document.createElement('div'); el.className = 'menu'; el.setAttribute('role', 'menu');
   el.innerHTML = items.map((i, n) => (i ? `<button role="menuitem" data-n="${n}" class="${i.danger ? 'danger' : ''}" ${i.off ? 'disabled' : ''}><span>${esc(i.t)}</span>${i.k ? `<kbd>${i.k}</kbd>` : ''}${i.on ? icon('check', 15) : ''}</button>` : '<hr>')).join('');
   document.body.append(el);
   // Üstteki 44 piksele Windows küçült, büyüt, kapat düğmelerini çizer; oraya giren satır onların altında kalır.
   el.style.left = Math.max(6, Math.min(x, innerWidth - el.offsetWidth - 8)) + 'px'; el.style.top = Math.max(48, y + el.offsetHeight > innerHeight - 8 ? y - el.offsetHeight : y) + 'px';
   const back = document.activeElement;
-  const close = () => { el.remove(); removeEventListener('mousedown', out, true); removeEventListener('blur', close); if (back && back.isConnected) back.focus(); };
+  const close = closeMenu = () => { if (!el.isConnected) return; el.remove(); removeEventListener('mousedown', out, true); for (const n of ['blur', 'resize']) removeEventListener(n, close); document.removeEventListener('keydown', key, true); if (back && back.isConnected) back.focus(); };
   const out = (e) => {
     if (el.contains(e.target)) return; close();
     // Menüyü açan düğmeye yeniden basmak yalnızca kapatır; ardından gelen tık onu yeniden açmasın.
     if (back?.tagName === 'BUTTON' && back.contains(e.target)) addEventListener('mouseup', () => { const yut = (x) => x.stopPropagation(); addEventListener('click', yut, { capture: true, once: true }); setTimeout(() => removeEventListener('click', yut, true)); }, { capture: true, once: true });
   };
-  addEventListener('mousedown', out, true); addEventListener('blur', close);
+  // Tuşlar odak nerede olursa olsun menünündür; soluk satıra basmak da odağı kaçırmasın.
+  const key = (e) => { e.stopPropagation(); if (['Escape', 'Tab'].includes(e.key)) return close(); const s = { ArrowDown: 1, ArrowUp: -1 }[e.key], b = $$('button:not(:disabled)', el), i = b.indexOf(document.activeElement); if (s && b.length) { e.preventDefault(); b[i < 0 ? (s > 0 ? 0 : b.length - 1) : (i + s + b.length) % b.length].focus(); } };
+  addEventListener('mousedown', out, true); for (const n of ['blur', 'resize']) addEventListener(n, close); document.addEventListener('keydown', key, true); el.onmousedown = (e) => e.preventDefault();
   el.onclick = (e) => { const b = e.target.closest('button'); if (b) { close(); items[b.dataset.n].run(); } };
   // Odak fareyi izler: yoksa ilk satırla farenin altındaki satır birlikte seçili görünür, Enter da ötekini çalıştırır.
   el.onmousemove = (e) => e.target.closest('button:not(:disabled)')?.focus({ preventScroll: true });
-  el.onkeydown = (e) => { e.stopPropagation(); const b = $$('button:not(:disabled)', el), i = b.indexOf(document.activeElement); if (['Escape', 'Tab'].includes(e.key)) close(); const s = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (s) { e.preventDefault(); b[(i + s + b.length) % b.length].focus(); } };
   $('button:not(:disabled)', el)?.focus();
 }
 const field = (label, input, hint) => `<label class="f"><span>${T(label)}</span>${input}${hint ? `<small>${T(hint)}</small>` : ''}</label>`;

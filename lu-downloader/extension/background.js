@@ -99,7 +99,7 @@ async function keep(tab, list, out = []) {
   // Ana liste kalitelerinden önce istenir. Bir kez okunur ki kaliteler rozette ayrı video sayılmasın.
   const heads = list.filter((m, i) => m.stream && !m.read && !list.slice(0, i).some((x) => x.stream && x.doc === m.doc && m.at - x.at < 1500)); for (const m of heads) m.read = true;
   await chrome.storage.session.set({ [key(tab)]: list, ...(out.length ? { [oldKey(tab)]: [...(await stored(oldKey(tab), [])), ...out].slice(-60) } : {}) });
-  badge(tab, String(list.filter((x) => !list.some((m) => within(x, m))).length || ''), '#e8212e');
+  badge(tab, String(clear(list).length || ''), '#e8212e'); // açılır penceredekiyle aynı sayı
   for (const m of heads) look(m, tab).then(({ parts }) => { if (parts) chain = chain.then(async () => { const l = await found(tab), x = l.find((y) => y.url === m.url && y.doc === m.doc); if (x) { x.parts = parts; await keep(tab, l); } }).catch(() => {}); });
 }
 function remember(tab, m, hidden) {

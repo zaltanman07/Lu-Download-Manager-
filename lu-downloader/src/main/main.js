@@ -388,7 +388,8 @@ const api = {
     const s = decode(Buffer.from(bytes)), ef2 = readEf2(s); if (!ef2.length) return m.extract(s, s);
     return ef2.map((x) => { keepTicket(x.url, { cookie: x.cookie, head: { Referer: x.referer, 'User-Agent': x['user-agent'] } }); return { url: x.url, kind: kindOf(x.url) }; });
   },
-  extension: () => { const p = writeExtension(); shell.openPath(p); return p; },
+  /** Yol kopyalanır: tarayıcının klasör penceresi gizli AppData'yı göstermediği için orada elle bulunamaz. */
+  extension: async (open) => { const p = writeExtension(); if (open) await shell.openPath(p); else await clipboard.writeText(ownClip = p); return true; },
   drop: (t) => ui('add', { links: extractLinks(t, t) }), show: () => showWindow(),
   hideMini: () => { m.setSettings({ miniWindow: false }); toggleMini(false); },
 };
