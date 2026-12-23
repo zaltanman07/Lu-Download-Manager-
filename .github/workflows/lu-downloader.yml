@@ -49,13 +49,14 @@ jobs:
       - name: Kurulum, kaldırma, magnet, taşınabilir sürüm
         if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
         run: node test/kurulum.js dist/Lu-Downloader-Kurulum-*.exe dist/Lu-Downloader-Tasinabilir-*.exe ekran
-      # Eski sürümü kurar; uygulamanın önce GitHub'daki, sonra buradaki yeni sürüme kendi kendine geçtiğini doğrular
-      - name: Kendi kendine güncelleme
+      # Eski sürümün sihirbazını fareyle gezer (makine İngilizce olduğundan yalnızca Türkçe derlenir); sonra eskiyi kurup uygulamanın önce GitHub'daki, sonra buradaki yeni sürüme kendi kendine geçtiğini doğrular
+      - name: Kurulum sihirbazı ve kendi kendine güncelleme
         if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          npx electron-builder --win nsis --publish never -c.extraMetadata.version=0.0.1 -c.directories.output=dist-eski
-          node test/guncelleme.js dist-eski/Lu-Downloader-Kurulum-*.exe dist "$(node -p "require('./package.json').version")"
+          npx electron-builder --win nsis --publish never -c.extraMetadata.version=0.0.1 -c.directories.output=dist-eski -c.nsis.installerLanguages=tr_TR
+          k=0; node test/sihirbaz.js dist-eski/Lu-Downloader-Kurulum-*.exe ekran || k=1
+          node test/guncelleme.js dist-eski/Lu-Downloader-Kurulum-*.exe dist "$(node -p "require('./package.json').version")" || k=1; exit $k
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: ekran-goruntuleri, path: lu-downloader/ekran, if-no-files-found: ignore, retention-days: 3 }

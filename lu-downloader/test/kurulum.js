@@ -6,6 +6,7 @@ const { server, sha, DATA } = require('./helpers');
 const [setup, portable, out] = process.argv.slice(2).map((x) => path.resolve(x)), want = require('../package.json').version;
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lu-kur-')), home = path.join(root, 'Çağrı ğüş', 'Lu Downloader'), exe = path.join(home, 'Lu Downloader.exe'), data = path.join(root, 'veri ğüş'), port = 17980;
 const env = { ...process.env, LU_DATA: data, LU_DOWNLOADS: path.join(root, 'inen') }, eq = assert.deepEqual, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const kept = path.join(process.env.LOCALAPPDATA, 'lu-downloader-updater'), tools = path.join(process.env.APPDATA, 'Lu Downloader', 'araclar'); // güncelleme için saklanan kurulum kopyası, sonradan inen video araçları
 let bad = 0, good = 0;
 const until = async (f, ms = 60000) => { const t = Date.now(); for (;;) { let v; try { v = await f(); } catch {} if (v) return v; if (Date.now() - t > ms) throw new Error('zaman aşımı: ' + f); await sleep(250); } };
 const ps = (s, e = env) => {
@@ -56,7 +57,7 @@ const LU = `"${exe}" -- "%1"`, hash = 'c'.repeat(40), magnet = `magnet:?xt=urn:b
   await t('kapalıyken magnet kabuktan: uygulama açılıyor', async () => { shell(magnet); await until(running, 20000); await until(async () => (await fetch(`http://127.0.0.1:${port}/ping`, { method: 'POST', body: '{}', headers: { 'x-lu-token': JSON.parse(fs.readFileSync(path.join(data, 'bridge.json'))).token } })).ok, 20000); await sleep(1500); shot('kurulum-3-kapaliyken-magnet'); spawnSync('taskkill', ['/F', '/T', '/IM', 'Lu Downloader.exe']); await until(() => !running()); });
   await t('bilgisayarla birlikte başlatma ve açıkken üzerine kurulum', async () => {
     let u = await launch(); await u.call('setSettings', { startWithSystem: true }); eq(state().run?.replace(/"/g, ''), `${exe} --hidden`); await u.call('add', { url: 'http://127.0.0.1:9/kalan.zip', paused: true });
-    install(); await until(() => !running()); eq(state().run?.replace(/"/g, ''), `${exe} --hidden`); u = await launch(); const s = await u.call('snapshot'); eq([s.meta.version, s.meta.settings.startWithSystem, s.items.map((i) => i.name)], [want, true, ['kalan.zip']]);
+    fs.mkdirSync(tools, { recursive: true }); fs.writeFileSync(path.join(tools, 'isaret.txt'), 'x'); install(); await until(() => !running()); eq([fs.readdirSync(tools), fs.existsSync(path.join(kept, 'installer.exe'))], [['isaret.txt'], true]); eq(state().run?.replace(/"/g, ''), `${exe} --hidden`); u = await launch(); const s = await u.call('snapshot'); eq([s.meta.version, s.meta.settings.startWithSystem, s.items.map((i) => i.name)], [want, true, ['kalan.zip']]);
     await u.quit(); ps(`Remove-ItemProperty '${RUN}\\Run' 'com.lu.downloader'`); u = await launch(['--hidden']); await until(() => state().run, 15000); await u.quit(); // silinen kayıt açılışta onarılır
   });
   await t('--hidden ile açılınca pencere görünmüyor', async () => { const p = spawn(exe, ['--hidden'], { env, stdio: 'ignore' }); await until(running); await sleep(5000); eq(ps('(Get-Process "Lu Downloader" -EA 0 | ? { $_.MainWindowHandle -ne 0 } | Measure-Object).Count'), '0'); p.kill(); spawnSync('taskkill', ['/F', '/T', '/IM', 'Lu Downloader.exe']); await until(() => !running()); });
@@ -69,7 +70,7 @@ const LU = `"${exe}" -- "%1"`, hash = 'c'.repeat(40), magnet = `magnet:?xt=urn:b
   await t('kaldırma: iz kalmıyor, liste ve ayarlar duruyor', async () => {
     const u = await launch(); await uninstall(); await until(() => !running()); void u; const s = state();
     eq({ magnet: s.magnet, torrent: s.torrent, with: s.with, cls: s.cls, cls2: s.cls2, cap: s.cap, reg: s.reg, run: s.run, apps: s.apps, links: s.links }, { magnet: null, torrent: null, with: false, cls: null, cls2: null, cap: null, reg: null, run: null, apps: [], links: [] });
-    assert.ok(fs.existsSync(path.join(data, 'state.json'))); if (fs.existsSync(home)) eq(fs.readdirSync(home), []); if (fs.existsSync(path.join(data, 'hatalar.txt'))) throw new Error('uygulama hata yazmış:\n' + fs.readFileSync(path.join(data, 'hatalar.txt'), 'utf8').slice(0, 1500));
+    eq([fs.existsSync(tools), fs.existsSync(kept)], [false, false]); assert.ok(fs.existsSync(path.join(data, 'state.json'))); if (fs.existsSync(home)) eq(fs.readdirSync(home), []); if (fs.existsSync(path.join(data, 'hatalar.txt'))) throw new Error('uygulama hata yazmış:\n' + fs.readFileSync(path.join(data, 'hatalar.txt'), 'utf8').slice(0, 1500));
   });
   await t('taşınabilir sürüm: yanındaki klasörde çalışıyor, indiriyor, kayıt bırakmıyor', async () => {
     const s = await server(), dir = path.join(root, 'Taşınabilir ğ'), own = path.join(dir, 'Lu Downloader Veri'), dl = path.join(dir, 'inen'); fs.mkdirSync(own, { recursive: true }); fs.copyFileSync(portable, path.join(dir, 'Lu.exe'));

@@ -5,6 +5,51 @@
 !define LU_ICON "$INSTDIR\${APP_EXECUTABLE_FILENAME},0"
 !define LU_RUN "Software\Microsoft\Windows\CurrentVersion"
 
+; electron-builder ile NSIS'in Türkçe kurulum metinlerinin bir kısmı eksik (İngilizce çıkıyor), bir kısmı yanlış yazılmış. Doğruları burada verilir.
+!macro customHeader
+  !pragma warning disable 6030 ; aynı metnin ikinci kez verilmesi: son verilen geçerlidir
+  LangString chooseInstallationOptions ${LANG_TURKISH} "Kurulum Seçenekleri"
+  LangString chooseUninstallationOptions ${LANG_TURKISH} "Kaldırma Seçenekleri"
+  LangString whoShouldThisApplicationBeInstalledFor ${LANG_TURKISH} "Uygulama kimin için kurulsun?"
+  LangString whichInstallationShouldBeRemoved ${LANG_TURKISH} "Hangi kurulum kaldırılsın?"
+  LangString selectUserMode ${LANG_TURKISH} "Uygulama yalnızca sizin için ya da bu bilgisayarı kullanan herkes için kurulabilir."
+  LangString whichInstallationRemove ${LANG_TURKISH} "Uygulama hem yalnızca sizin için hem de herkes için kurulmuş.$\r$\nKaldırmak istediğinizi seçin."
+  LangString onlyForMe ${LANG_TURKISH} "Yalnızca &benim için"
+  LangString forAll ${LANG_TURKISH} "Bu bilgisayarı kullanan &herkes için"
+  LangString freshInstallForCurrent ${LANG_TURKISH} "Yalnızca sizin için kurulacak."
+  LangString freshInstallForAll ${LANG_TURKISH} "Herkes için kurulacak. Yönetici izni istenir."
+  ; Bunlardan sonra ayraç içinde klasör yazılır
+  LangString perUserInstallExists ${LANG_TURKISH} "Yalnızca sizin için kurulu bir sürüm var "
+  LangString perUserInstall ${LANG_TURKISH} "Yalnızca sizin için kurulu sürüm "
+  LangString perMachineInstallExists ${LANG_TURKISH} "Herkes için kurulu bir sürüm var "
+  LangString perMachineInstall ${LANG_TURKISH} "Herkes için kurulu sürüm "
+  LangString reinstallUpgrade ${LANG_TURKISH} "Onun üzerine kurulacak."
+  LangString uninstall ${LANG_TURKISH} "Kaldırılacak."
+  LangString loginWithAdminAccount ${LANG_TURKISH} "Devam etmek için yönetici hesabıyla oturum açmanız gerekiyor."
+  LangString installing ${LANG_TURKISH} "Kuruluyor, lütfen bekleyin..."
+  LangString appRunning ${LANG_TURKISH} "${PRODUCT_NAME} açık.$\r$\nKapatmak için Tamam'ı tıklayın. Kapanmazsa elle kapatın."
+  LangString appCannotBeClosed ${LANG_TURKISH} "${PRODUCT_NAME} kapatılamadı.$\r$\nElle kapatıp Yeniden Dene'yi tıklayın."
+  LangString appClosing ${LANG_TURKISH} "${PRODUCT_NAME} kapatılıyor..."
+  LangString areYouSureToUninstall ${LANG_TURKISH} "${PRODUCT_NAME} kaldırılsın mı?"
+  LangString uninstallFailed ${LANG_TURKISH} "Eski sürümün dosyaları kaldırılamadı. Kurulumu yeniden çalıştırmayı deneyin."
+  LangString decompressionFailed ${LANG_TURKISH} "Dosyalar açılamadı. Kurulumu yeniden çalıştırmayı deneyin."
+  !ifndef BUILD_UNINSTALLER
+    LangString MUI_TEXT_DIRECTORY_TITLE ${LANG_TURKISH} "Kurulum Dizini"
+    LangString MUI_TEXT_DIRECTORY_SUBTITLE ${LANG_TURKISH} "$(^NameDA) programının kurulacağı dizini seçin."
+    LangString MUI_TEXT_INSTALLING_SUBTITLE ${LANG_TURKISH} "$(^NameDA) kurulurken lütfen bekleyin."
+    LangString MUI_TEXT_FINISH_INFO_TITLE ${LANG_TURKISH} "$(^NameDA) kuruldu"
+    LangString MUI_TEXT_FINISH_INFO_TEXT ${LANG_TURKISH} "$(^NameDA) kullanıma hazır.$\r$\n$\r$\nSihirbazı kapatmak için Bitir düğmesine basın."
+  !else
+    LangString MUI_UNTEXT_WELCOME_INFO_TITLE ${LANG_TURKISH} "$(^NameDA) kaldırılacak"
+    LangString MUI_UNTEXT_WELCOME_INFO_TEXT ${LANG_TURKISH} "Bu sihirbaz $(^NameDA) programını bilgisayarınızdan kaldırır. İndirdiğiniz dosyalar, indirme listeniz ve ayarlarınız kalır.$\r$\n$\r$\n$_CLICK"
+    LangString MUI_UNTEXT_UNINSTALLING_SUBTITLE ${LANG_TURKISH} "$(^NameDA) kaldırılırken lütfen bekleyin."
+    LangString MUI_UNTEXT_FINISH_TITLE ${LANG_TURKISH} "Kaldırma Tamamlandı"
+    LangString MUI_UNTEXT_FINISH_INFO_TITLE ${LANG_TURKISH} "$(^NameDA) kaldırıldı"
+    LangString MUI_UNTEXT_FINISH_INFO_TEXT ${LANG_TURKISH} "$(^NameDA) bilgisayarınızdan kaldırıldı.$\r$\n$\r$\nSihirbazı kapatmak için Bitir düğmesine basın."
+  !endif
+  !pragma warning default 6030
+!macroend
+
 !macro customInstall
   Push $0
   WriteRegStr SHELL_CONTEXT "Software\Classes\LuDownloader.Torrent" "" "Torrent"
@@ -52,8 +97,16 @@
   DeleteRegKey SHELL_CONTEXT "Software\Classes\LuDownloader.Magnet"
   DeleteRegValue SHELL_CONTEXT "Software\RegisteredApplications" "Lu Downloader"
   DeleteRegKey SHELL_CONTEXT "Software\LuDownloader"
-  ; "Bilgisayarla birlikte başlat" kaydı: güncellemede kalır, kaldırmada silinir
+  ; Güncellemede kalır, kaldırmada silinir: "Bilgisayarla birlikte başlat" kaydı, güncelleme için saklanan kurulum kopyası, sonradan inen video araçları
   ${ifNot} ${isUpdated}
+    ${if} $installMode == "all"
+      SetShellVarContext current
+    ${endIf}
+    RMDir /r "$LOCALAPPDATA\${APP_PACKAGE_NAME}-updater"
+    RMDir /r "$APPDATA\${PRODUCT_NAME}\araclar"
+    ${if} $installMode == "all"
+      SetShellVarContext all
+    ${endIf}
     DeleteRegValue HKCU "${LU_RUN}\Run" "com.lu.downloader"
     DeleteRegValue HKCU "${LU_RUN}\Explorer\StartupApproved\Run" "com.lu.downloader"
   ${endIf}
