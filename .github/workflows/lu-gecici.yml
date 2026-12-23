@@ -4,36 +4,25 @@ on:
     paths: ['.github/workflows/lu-gecici.yml']
 permissions:
   contents: read
+defaults:
+  run:
+    working-directory: lu-downloader
+    shell: bash
 jobs:
-  video:
+  tarayici:
+    strategy: { fail-fast: false, matrix: { t: [chrome, msedge] } }
     runs-on: windows-latest
-    timeout-minutes: 15
-    concurrency: { group: lu-gecici, cancel-in-progress: true }
+    timeout-minutes: 25
+    concurrency: { group: 'lu-gecici-${{ matrix.t }}', cancel-in-progress: true }
+    env: { LU_TARAYICI: '${{ matrix.t }}' }
     steps:
-      - shell: powershell
-        run: |
-          $ProgressPreference='SilentlyContinue'; $ErrorActionPreference='Continue'; [Console]::OutputEncoding=New-Object Text.UTF8Encoding $false
-          Add-Type -A System.Windows.Forms,System.Drawing; [void](New-Item -ItemType Directory -Force ekran)
-          function Al-Goruntu($n) { $s=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $b=New-Object Drawing.Bitmap $s.Width,$s.Height; [Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$b.Size); $b.Save("$PWD\ekran\$n.png") }
-          Invoke-WebRequest -UseBasicParsing 'https://github.com/zaltanman07/Lu-Download-Manager-/releases/download/v1.3.1/Lu-Downloader-Kurulum-1.3.1.exe' -OutFile "$env:RUNNER_TEMP\kur.exe"
-          Start-Process "$env:RUNNER_TEMP\kur.exe" -ArgumentList '/S' -Wait
-          $d="$env:RUNNER_TEMP\veri"; $i="$env:RUNNER_TEMP\inen"; [void](New-Item -ItemType Directory $d,$i)
-          [IO.File]::WriteAllText("$d\state.json", '{"settings":{"language":"tr","confirmAdd":false,"bridgePort":17991,"phonePort":17992,"autoUpdate":false,"clipboardWatch":false}}')
-          $env:LU_DATA=$d; $env:LU_DOWNLOADS=$i; $exe="$env:LOCALAPPDATA\Programs\Lu Downloader\Lu Downloader.exe"; Start-Process $exe; Start-Sleep 8
-          $t=(Get-Content "$d\bridge.json" | ConvertFrom-Json).token
-          function Sor($yol,$govde) { try { Invoke-RestMethod "http://127.0.0.1:17991$yol" -Method Post -Headers @{'x-lu-token'=$t} -Body ($govde|ConvertTo-Json) -TimeoutSec 60 } catch { "HATA $_" } }
-          $liste='https://www.dailymotion.com/video/x5kesuj','https://twitter.com/starwars/status/665052190608723968','https://www.tiktok.com/@patroxofficial/video/6742501081818877190','https://www.instagram.com/p/aye83DjauH/','https://www.facebook.com/radiokicksfm/videos/3676516585958356/','https://www.reddit.com/r/videos/comments/6rrwyj/that_small_heart_attack/','https://streamable.com/dnd1','https://soundcloud.com/ethmusic/lostin-powers-she-so-heavy','https://youtube-dl.bandcamp.com/track/youtube-dl-test-song','https://clips.twitch.tv/FaintLightGullWholeWheat','https://vimeo.com/76979871','https://www.ted.com/talks/candace_parker_how_to_break_down_barriers_and_not_accept_limits','https://archive.org/details/Cops1922','https://rutube.ru/video/3eac3b4561676c17df9132a9a1e62e3e/','https://ok.ru/video/20079905452'
-          foreach ($u in $liste) {
-            $bas=Get-Date; for ($k=0;$k -lt 8;$k++) { $r=Sor '/inspect' @{url=$u}; if (-not $r.pending) { break } }
-            "== $([math]::Round(((Get-Date)-$bas).TotalSeconds,1)) sn $u"; "   " + ($r | ConvertTo-Json -Compress)
-            if (-not $r.error) { [void](Sor '/pick' @{url=$u;quality='720'}) }
-          }
-          Al-Goruntu 'inerken'; $bas=Get-Date
-          for ($k=0;$k -lt 90;$k++) { Start-Sleep 2; $s=Get-Content "$d\state.json" -Raw -Encoding UTF8 | ConvertFrom-Json; if ($k -eq 3) { Al-Goruntu 'inerken2' }; if ($s.items.Count -and -not ($s.items | ? { $_.status -notin 'completed','error' })) { break } }
-          "## bekleme $([math]::Round(((Get-Date)-$bas).TotalSeconds)) sn"
-          $s.items | % { "$($_.status) | $($_.name) | $($_.size) | $($_.url) | $($_.error.code) $($_.error.message)" }; "## dosyalar"; Get-ChildItem $i -Recurse -File | % { $p=& "$d\araclar\ffprobe.exe" -v error -show_entries 'format=duration:stream=codec_name,width,height' -of csv=p=0 $_.FullName 2>&1; "$($_.FullName.Substring($i.Length)) $($_.Length) [$($p -join ' ')]" }; Al-Goruntu 'sonunda'
-          Get-ChildItem "$d\araclar" | % { "$($_.Name) $($_.Length)" }
-          Get-Content "$d\hatalar.txt" -EA 0 | Select-Object -First 20; exit 0
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
+      - run: npm ci && node node_modules/electron/install.js && npm i --no-save --no-package-lock playwright@1.63.0
+      - run: k=0; for p in dugme menu yakala video yayin telefon; do echo "== $p"; timeout 280 node test/eklenti.js $p ekran || k=1; done; exit $k
+      - if: ${{ !cancelled() }}
+        run: node test/e2e.js eklenti ekran
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
-        with: { name: gecici, path: ekran, if-no-files-found: ignore, retention-days: 1 }
+        with: { name: 'gecici-${{ matrix.t }}', path: lu-downloader/ekran, if-no-files-found: ignore, retention-days: 1 }
