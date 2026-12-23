@@ -1,0 +1,30 @@
+name: Geçici "herkes için" denemesi
+on:
+  push:
+    paths: ['.github/workflows/lu-herkes.yml']
+permissions:
+  contents: read
+defaults:
+  run: { shell: bash, working-directory: lu-downloader }
+jobs:
+  herkes:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { is: herkes-arm, os: windows-11-arm, node: arm64 }
+          - { is: herkes-x64, os: windows-latest, node: x64 }
+    name: ${{ matrix.is }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, architecture: x64 }
+      - run: npm ci
+      - run: npx electron-builder --win nsis --x64 --publish never -c.compression=store
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, architecture: '${{ matrix.node }}' }
+      - run: node test/herkes.js dist/Lu-Downloader-Kurulum-*.exe
+        timeout-minutes: 12
