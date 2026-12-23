@@ -313,6 +313,12 @@ const parts = {
       await call('setSettings', { confirmAdd: false }); const iste = () => ask('/add', { url: s.url + '/cift.zip', file: true, name: 'cift.zip' }), say = async () => (await u.items()).filter((i) => /^cift/.test(i.name)).length;
       eq(await iste(), { ok: true }); await wait(() => named('cift.zip')); await bitti('cift.zip'); eq(await iste(), { ok: true }); await w.waitForTimeout(500); eq([await say(), await u.modal()], [1, 0]); await w.waitForTimeout(1700); await iste(); await wait(async () => (await say()) === 2); await call('setSettings', { confirmAdd: true });
     });
+    await t(u, 'sayfadaki videonun dosya adı anlamsızsa sayfanın başlığı kullanılıyor, okunur ad korunuyor', async () => {
+      await call('setSettings', { confirmAdd: false }); for (const [yol, title, want] of [['1797077923477_jfj6bdb7xvgyez15', '(3) Son dakika | Haber', /^Son dakika . Haber\.mp4$/], ['cd91e899-5b01-4d6a-8135-4605bb4f2b5c_1080p', '27. Bölüm', /^27\. Bölüm\.mp4$/], ['%C3%A7%C3%B6l_gezisi', 'Sayfa', /^çöl_gezisi\.mp4$/], ['x7k_720p', '', /^x7k_720p\.mp4$/]]) {
+        eq(await ask('/add', { url: `${s.url}/${yol}.mp4`, title }), { ok: true }); const it = await wait(async () => (await u.items()).find((i) => want.test(i.name))); await bitti(it.name); assert.ok(fs.existsSync((await named(it.name)).path), it.name);
+      }
+      await call('setSettings', { confirmAdd: true });
+    });
     await t(u, 'onay sorulmasa da tarayıcıdan gelen yarım dosya için soruluyor', async () => { await call('setSettings', { confirmAdd: false }); await yarim('sor.zip'); await ask('/add', { url: s.url + '/sor.zip?tarayici', file: true, name: 'sor.zip' }); await w.click('.half .btn'); await bitti('sor.zip'); await call('setSettings', { confirmAdd: true }); });
     await t(u, 'menüde yalnızca uygun indirmede açık; inerken de değiştirilebiliyor', async () => {
       await row('sor.zip').click({ button: 'right' }); assert.ok(await w.locator('.menu button:has-text("Yeni bağlantıyla sürdür")').isDisabled()); await u.esc(); s.olu = false; s.delay = 100; await call('add', { url: s.url + '/inerken.zip?eski', connections: 8 }); await wait(async () => (await named('inerken'))?.downloaded > 2e6); await row('inerken.zip').click({ button: 'right' }); await u.menu('Yeni bağlantıyla sürdür…'); await w.waitForSelector('.modal [name=url]');
