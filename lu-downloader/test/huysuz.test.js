@@ -50,6 +50,11 @@ test('sonraki aralıkları gzip ile saran sunucuda dosya bozulmuyor', () => ile(
   const it = await settle(m, m.add({ url: s.url + '/a.zip' })); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(oku(it), sha(DATA));
 }));
 
+test('Range başlığını reddeden sunucudan düz istekle iniyor', () => Promise.all([400, 403, 405, 500, 501].map((kod) => ile({ noRange: true }, { retries: 1 }, async (s, m) => {
+  s.route = (q, r) => { if (!q.headers.range) return false; r.writeHead(kod); r.end(); return true; };
+  const it = await settle(m, m.add({ url: s.url + '/a.zip' })); assert.equal(it.status, 'completed', kod + ' ' + JSON.stringify(it.error)); assert.equal(oku(it), sha(DATA));
+}))));
+
 test('durdurulan indirmenin hız sınırında ayırdığı süre arkadakini bekletmiyor', async () => {
   const l = new Limiter(1e5), ac = new AbortController(), sira = l.take(65536).then(() => 'geçti'); const dur = Array.from({ length: 16 }, () => l.take(65536, ac.signal).catch((e) => e.code)), arkada = l.take(65536);
   await bekle(50); ac.abort(); assert.deepEqual(await Promise.all(dur), Array(16).fill('aborted')); const t0 = Date.now(); assert.equal(await sira, 'geçti'); await arkada; assert.ok(Date.now() - t0 < 3000, `${Date.now() - t0} ms`); // 128 KB, 100 KB/sn

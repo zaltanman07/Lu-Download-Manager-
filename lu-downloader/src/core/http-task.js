@@ -21,7 +21,7 @@ const lend = (step) => spare[step].pop() || Buffer.allocUnsafeSlow(SIZES[step]);
 const giveBack = (b) => { const s = spare[SIZES.indexOf(b.length)]; if (s.length < 32) s.push(b); };
 let active = 0; // süren indirme sayısı
 const TICK = 50; // ms: yavaş hatta blok dolmasa da bir iki turda yazılır; takılan bağlantıya da bu aralıkla bakılır
-const REFUSED = [403, 429, 503, 509];
+const REFUSED = [403, 429, 503, 509], NO_RANGE = new Set([400, 403, 405, 406, 412, 416, 417, 500, 501]);
 const PROOF = 64 * 1024; // yeni bağlantıdaki dosyanın aynı olup olmadığı bu kadar baytla sınanır
 const PAGE_START = /^\s*(<!--|<\?xml|<!doctype|<(html|head|body|script|meta|title|style|div|p|center|h1)\b)/i;
 const TEXT_EXTS = new Set(['txt', 'csv', 'md', 'srt', 'ass', 'rtf']);
@@ -196,8 +196,8 @@ class HttpTask {
         if (seg && this.validator) o.headers['If-Range'] = this.validator;
         const asked = steady(); let { res, url, cookie } = await request(it.url, o);
         this.ttfb ||= steady() - asked;
-        if (res.statusCode === 416 && !seg) {
-          // Boş dosya ya da Range başlığını reddeden sunucu.
+        if (!seg && NO_RANGE.has(res.statusCode)) {
+          // Boş dosya ya da Range başlığını reddeden sunucu: eski güvenlik duvarları "bytes=0-" ile başlayan isteği 403 ile çevirir.
           res.destroy();
           ({ res, url, cookie } = await request(it.url, this.opts({ timeout: 90000 })));
         }
