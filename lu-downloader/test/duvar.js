@@ -6,7 +6,7 @@
 const assert = require('assert'), fs = require('fs'), path = require('path'), { execFileSync, spawnSync } = require('child_process'); const { Phone, lanAddresses } = require('../src/core/phone');
 if (process.platform !== 'win32' || !process.env.CI) { console.log('ATLANDI: güvenlik duvarı denemesi yalnızca GitHub makinesinde'); process.exit(0); }
 const tam = process.argv[2] === 'tam', exe = process.execPath, ps = (s) => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$ProgressPreference='SilentlyContinue'; ${s}`], { encoding: 'utf8', env: { ...process.env, LU_P: exe } }).trim();
-const KURAL = 'Get-NetFirewallApplicationFilter -Program $env:LU_P -ErrorAction SilentlyContinue | Get-NetFirewallRule', sil = () => ps(`${KURAL} | Remove-NetFirewallRule`), kurallar = () => ps(`${KURAL} | % { "$($_.Action)/$($_.Profile)/$($_.DisplayName)" }`).split(/\r?\n/).filter(Boolean);
+const KURAL = 'Get-NetFirewallApplicationFilter -Program $env:LU_P -ErrorAction SilentlyContinue | Get-NetFirewallRule', sil = () => ps(`${KURAL} | Remove-NetFirewallRule; exit 0`), kurallar = () => ps(`${KURAL} | % { "$($_.Action)/$($_.Profile)/$($_.DisplayName)" }; exit 0`).split(/\r?\n/).filter(Boolean);
 const ip = () => lanAddresses()[0], PORT = 17899, IMG = 'mcr.microsoft.com/windows/nanoserver:ltsc2025';
 const cek = (ad) => { if (!tam) return; fs.mkdirSync('ekran', { recursive: true }); ps(`Add-Type -A System.Windows.Forms,System.Drawing; $r=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $b=New-Object Drawing.Bitmap $r.Width,$r.Height; [Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$b.Size); $b.Save('${path.resolve('ekran', ad + '.png')}')`); };
 /** Windows'un sorusu ekranın ortasında: solda "İzin ver", sağda "İptal". */
@@ -16,7 +16,7 @@ const telefon = async () => { const p = new Phone({ token: 'x', lang: () => 'tr'
 const bekle = async (p, engelli) => { const t = Date.now(); let l; for (;;) { l = await p.blocked(); if (l.includes(ip()) === engelli) return Date.now() - t; if (Date.now() - t > 20000) throw new Error(`beklenen ${engelli ? 'engel' : 'izin'}, görülen ${JSON.stringify(l)}; kurallar ${kurallar()}`); } };
 let gecti = 0, sorun = 0; const t = async (ad, f) => { try { console.log(`✓ ${ad}`, (await f()) || ''); gecti++; } catch (e) { sorun++; console.log(`✗ ${ad}\n    ${e.stack}`); cek('hata' + sorun); } };
 (async () => {
-  if (process.argv[2] === 'oku') { const p = await telefon(), l = await p.blocked(); console.log('engelli:', l, 'kural:', p.rule); p.close(); process.exit(p.rule ? 0 : 1); }
+  if (process.argv[2] === 'oku') { const p = await telefon(), a = Date.now(), l = await p.blocked(); console.log('engelli:', l, 'kural:', p.rule, Date.now() - a, 'ms'); p.close(); process.exit(p.rule ? 0 : 1); }
   console.log(ps('Get-NetConnectionProfile | % { "$($_.InterfaceAlias): $($_.NetworkCategory)" }'), '|', ip()); sil(); ps('Set-NetFirewallProfile -All -Enabled True -NotifyOnListen True -DefaultInboundAction Block'); if (tam) console.log(spawnSync('docker', ['pull', '-q', IMG], { encoding: 'utf8' }).stdout.trim());
   let p;
   await t('soru yanıtlanmadan engel görülüyor', async () => { p = await telefon(); const ms = await bekle(p, true); cek('1-soru'); if (tam) assert.equal(disari(), '000'); return `${ms} ms, ${kurallar().join(' ')}`; });
