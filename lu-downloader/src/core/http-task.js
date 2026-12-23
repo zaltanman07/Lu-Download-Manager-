@@ -774,4 +774,4 @@ function normalize(e) {
   return new LuError('network', msg);
 }
 
-module.exports = { HttpTask, normalize, compare, writeAll, MIN_SPLIT, REFUSED };
+module.exports = { HttpTask, normalize, compare, apology, writeAll, MIN_SPLIT, REFUSED };
