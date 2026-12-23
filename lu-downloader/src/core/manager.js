@@ -709,7 +709,7 @@ class Manager extends EventEmitter {
     }
     if (p.mirrors) it.mirrors = mirrorList(p.mirrors);
     if (p.checksum !== undefined) it.checksum = normalizeSum(p.checksum);
-    if (p.url && p.url !== it.url) {
+    if (p.url && (p.url !== it.url || Object.keys(obj(p.headers)).length || rows(p.jar).length)) { // oturumu düşen sitede adres aynı kalır, yalnızca çerezi yenilenir
       // Süresi dolan bağlantının yenisi: inenler korunur, motor sürdürmeden önce dosyanın aynı olduğunu denetler (renewed).
       const u = this.newUrl(it, p.url);
       it.headers = this.headersFor(it, u, p.headers); if (!sameHost(it.url, u)) delete it.jar;

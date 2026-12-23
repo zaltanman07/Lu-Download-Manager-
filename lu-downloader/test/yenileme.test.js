@@ -64,3 +64,12 @@ test('boş alan (hep sıfır) aynı dosya sanılmıyor: karşılaştırma dolu b
   try { fs.writeFileSync(p, A); const it = { size: n, partPath: p, type: 'application/zip', segments: [{ s: 0, e: 999999, p: 5e5 }, { s: 1e6, e: n - 1, p: 35e5 }] }; assert.equal((await compare(it, s.url + '/a.zip', {})).differ, 'content'); s.data = A; assert.equal((await compare(it, s.url + '/a.zip', {})).differ, ''); }
   finally { s.close(); fs.rmSync(dir, { recursive: true }); }
 });
+
+test('oturumu düşen site: aynı adres tarayıcıdan yeni çerezle gelince sürüyor', async () => {
+  let oturum = 'k=eski'; const s = await server({ delay: 6, route: (q, r) => { if (q.headers.cookie === oturum) return false; r.writeHead(403); r.end(); return true; } }), m = manager({ connections: 4, retries: 1 });
+  try {
+    const url = s.url + '/a.zip', id = m.add({ url, headers: { Cookie: oturum } }), it = m.items.get(id); await until(() => it.downloaded > 3e6); m.pause(id); await until(() => !m.tasks.size); const once = it.downloaded;
+    oturum = 'k=yeni'; const headers = { Cookie: oturum }; assert.equal((await m.checkRenewal(id, url, headers)).differ, ''); await m.renew(id, { url, headers }); await settle(m, id);
+    assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(oku(it), sha(DATA)); assert.ok(once > 3e6);
+  } finally { await m.close(); s.close(); fs.rmSync(m.root, { recursive: true, force: true, maxRetries: 5 }); }
+});
