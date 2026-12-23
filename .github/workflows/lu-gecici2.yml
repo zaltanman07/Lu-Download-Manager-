@@ -1,4 +1,4 @@
-name: Geçici proxy denemesi
+name: Geçici Windows 11 motor denemesi
 on:
   push:
     paths: ['.github/workflows/lu-gecici2.yml']
@@ -9,19 +9,15 @@ defaults:
     working-directory: lu-downloader
     shell: bash
 jobs:
-  proxy:
-    runs-on: windows-latest
-    timeout-minutes: 12
-    concurrency: { group: lu-gecici-proxy, cancel-in-progress: true }
+  motor11:
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    concurrency: { group: lu-gecici-motor11, cancel-in-progress: true }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: npm ci
-      - run: node node_modules/electron/install.js
-      - run: npm i --no-save --no-package-lock playwright@1.63.0
-      - run: node --test --test-name-pattern='proxy' test/misc.test.js
+      - run: npm ci --omit=dev
+      - run: k=0; for i in 1 2 3; do SEC='Q hız' node test/motor/dayanma.js || k=1; done; exit $k
       - if: ${{ !cancelled() }}
-        run: node test/proxy.js
-      - if: ${{ !cancelled() }}
-        run: reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings' || true
+        run: k=0; for i in 1 2; do SEC='V3[1-4]' node test/motor/video.js || k=1; done; exit $k
