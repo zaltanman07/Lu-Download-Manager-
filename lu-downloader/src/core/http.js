@@ -362,7 +362,7 @@ const decompress = (res, decode) => decode.reduce((s, x) => { const z = DECODERS
 /** Yanıt dosya getirmiyor mu? Gövdesiz 202 ve 204 de öyle: site dosyayı daha hazırlıyor ya da önce tarayıcıda doğrulama istiyor. Boş dosya inmiş sayılmasın. */
 const refusal = (res) => res.statusCode >= 400 || res.statusCode === 204 || (res.statusCode === 202 && res.headers['content-length'] === '0');
 function httpError(res) {
-  const s = res.statusCode;
+  const s = res.statusCode; if (s === 407) return new LuError('proxyAuth', 'HTTP 407', { fatal: true });
   const ra = Number(res.headers['retry-after']);
   const transient = s === 408 || s === 425 || s === 429 || s >= 500 || (s === 202 && ra > 0);
   return new LuError('http', `HTTP ${s}`, { status: s, fatal: !transient, retryAfter: ra > 0 ? Math.min(ra, 120) * 1000 : 0 });

@@ -118,6 +118,15 @@ test('yanıt vermeyen proxy yerine listede sıradaki kullanılıyor; ona bir kez
     const t0 = Date.now(), it = await settle(m, m.add({ url: px.url + '/kalkti.txt' })); assert.deepEqual([it.status, fs.readFileSync(it.path, 'utf8')], ['completed', 'doğrudan']); assert.ok(Date.now() - t0 < 3000, 'geçiş ' + (Date.now() - t0) + ' ms');
   } finally { net.connect = asil; await m.close(); px.close(); }
 });
+test('proxy sorunu sitenin sorunu gibi gösterilmiyor', async () => {
+  const px = http.createServer((q, r) => { r.writeHead(407, { 'Proxy-Authenticate': 'Basic realm="x"' }); r.end(); }).on('connect', (q, k) => k.end('HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="x"\r\n\r\n')); await new Promise((r) => px.listen(0, '127.0.0.1', r));
+  const m = manager({ proxyMode: 'manual', proxy: 'http://127.0.0.1:' + px.address().port, retries: 0 });
+  try { for (const u of ['http://ornek.test/a.zip', 'https://ornek.test/a.zip']) { const it = await settle(m, m.add({ url: u })); assert.deepEqual([it.status, it.error.code], ['error', 'proxyAuth'], u); } } finally { await m.close(); px.closeAllConnections(); px.close(); }
+  const { explain } = require('../src/core/media'), kod = (s) => explain('ERROR: [generic] film: Unable to download webpage: ' + s).code; // yt-dlp'nin gerçek çıktıları
+  assert.equal(kod(`('Unable to connect to proxy', NewConnectionError("HTTPSConnection(host='127.0.0.1', port=9): Failed to establish a new connection: [Errno 111] Connection refused")) (caused by ProxyError(...))`), 'proxyDown');
+  for (const x of ['[Errno 111] Connection refused', '[WinError 10061] No connection could be made']) assert.equal(kod(`SocksHTTPSConnection(host='ornek.test', port=443): Failed to establish a new connection: ${x} (caused by TransportError(...))`), 'proxyDown');
+  assert.equal(kod(`HTTPSConnection(host='ornek.test', port=443): Failed to establish a new connection: [Errno 111] Connection refused`), 'network'); for (const x of ['HTTP Error 407: Proxy Authentication Required', "('Unable to connect to proxy', OSError('Tunnel connection failed: 407 Proxy Authentication Required'))"]) assert.equal(kod(x), 'proxyAuth');
+});
 test('telefon sunucusu: anahtar, ağ ve ad denetimi', async () => {
   const { Phone, lanAddresses, isPrivate } = require('../src/core/phone'); const got = [];
   assert.ok(isPrivate('::ffff:192.168.1.5') && isPrivate('172.20.1.1') && !isPrivate('172.32.0.1') && !isPrivate('8.8.8.8') && !isPrivate('192.168.1.5.kotu.com'));

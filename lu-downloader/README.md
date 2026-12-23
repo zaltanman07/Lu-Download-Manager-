@@ -14,7 +14,7 @@ Kurulum dosyası imzasız olduğundan Windows "bilgisayarınızı korudu" diyebi
 - **Beklemeden başlama:** Ekleme penceresi açıkken dosya arkada inmeye başlar; onaylayınca kaldığı yerden sürer, vazgeçince silinir.
 - **Kaldığı yerden devam:** Kopma, kapanma ve elektrik kesintisi sonrası sürer. Bağlantının süresi dolduysa yenisi yapıştırılır, inen kısım korunur. Başka bir dosyaysa parçalar karıştırılmaz.
 - **Toplu indirme:** Panodaki metin ve biçimli içerikteki bütün bağlantılar, `foto[01-20].jpg` kalıpları, liste içe aktarma (TXT, IDM EF2, HTML), sürükle-bırak.
-- **Video ve ses:** yt-dlp + FFmpeg ile kalite seçimi, MP3/M4A, oynatma listesi, kesit indirme, HLS/DASH. Altyazılar videoyla birlikte kendiliğinden iner (iki dile kadar, ayrı dosya ya da videonun içinde). Siteler değiştikçe yt-dlp kendini günceller. DRM korumalı içerik indirilemez.
+- **Video ve ses:** yt-dlp + FFmpeg ile kalite seçimi, MP3/M4A, oynatma listesi, kesit indirme, HLS/DASH, canlı yayın kaydı. Altyazılar videoyla birlikte kendiliğinden iner (iki dile kadar, ayrı dosya ya da videonun içinde). Siteler değiştikçe yt-dlp kendini günceller. Üyelik isteyen videoda oturumu tarayıcı eklentisi gönderir; Firefox'unki doğrudan okunur (Windows'ta Chrome ve Edge bunu engelliyor). DRM korumalı içerik indirilemez.
 - **Diğer türler:** HTTP(S), FTP(S), torrent, magnet.
 - **Düzen:** Uzantıya, siteye ve türe göre kategori klasörleri; site ya da aya göre alt klasör; kuyruklar ve zamanlama.
 - **Denetim:** Genel, indirme başına ve saate göre hız sınırı; SHA/MD5 doğrulama; ZIP açma; bitince kapat/uyut; istatistik; mini pencere; komut paleti (Ctrl+K).
@@ -22,7 +22,7 @@ Kurulum dosyası imzasız olduğundan Windows "bilgisayarınızı korudu" diyebi
 - **Otomatik bağlantı sayısı:** İndirme sürerken hızı ölçer, 16 bağlantıdan 32'ye kadar yalnızca hız artıyorsa çıkar, sunucu sınır koyarsa iner. Bulduğu sayıyı site başına 3 gün hatırlar.
 - **Telefondan gönderme:** Ayarlar > Telefon'daki karekod okutulur; aynı ağdaki telefondan yapıştırılan bağlantı bilgisayarda iner; bağlantı bir video sayfasıysa içindeki video iner. Windows güvenlik duvarı telefonu engelliyorsa uygulama söyler ve izin verdirir. Varsayılan olarak kapalıdır.
 - **Otomatik güncelleme:** `package.json` sürümü artırılıp gönderilince testleri geçen sürüm GitHub Releases'ta yayınlanır, uygulama kendini günceller. Depo herkese açıkken ayar gerekmez; gizliyse Ayarlar > Genel'e, bu depoda yalnızca *Contents: Read* izni olan bir GitHub anahtarı girilir. Taşınabilir sürüm yalnızca haber verir.
-- **Ağ:** Sistem proxy'si ve PAC, elle HTTP/SOCKS proxy, Basic ve Digest giriş. NTLM/Kerberos desteklenmez.
+- **Ağ:** Sistem proxy'si ve PAC (yanıt vermeyen proxy'nin yedeğine geçer), elle HTTP/SOCKS proxy, Basic ve Digest giriş. NTLM/Kerberos desteklenmez.
 - **Tarayıcı eklentisi:** İndirmeleri devralır, videonun üzerinde kalite menüsü açar (1080p, 720p, MP3...), sayfadaki tüm bağlantıları gönderir.
 
 ## Eklentiyi kurma
@@ -47,7 +47,7 @@ npm run dist:win     # Windows kurulum dosyası (dist/)
 | `npm run test:eklenti` | Gerçek Chromium + eklenti + HLS video |
 | `npm run test:gorsel` | 4 pencere boyutu, 2 dil, 328 ekranda taşma/örtüşme/kontrast |
 | `test/kurulum.js`, `test/sihirbaz.js`, `test/guncelleme.js`, `test/tasinabilir.js`, `test/kullanici.ps1` | Windows'ta kurulum, sihirbazın her sayfası, kaldırma, kendi kendine güncelleme, taşınabilir sürümün açılışı, yönetici olmayan hesap |
-| `test/duvar.js` | Windows güvenlik duvarı telefonu engelleyince uygulamanın bunu görmesi ve izin verdirmesi (yalnızca GitHub makinesinde) |
+| `test/duvar.js`, `test/proxy.js` | Windows güvenlik duvarı telefonu engelleyince uygulamanın bunu görmesi ve izin verdirmesi; sistemin proxy ayarı ve PAC betiği (Windows'ta yalnızca GitHub makinesinde) |
 
 Hepsi her gönderimde GitHub'ın Windows makinesinde de çalışır. Motor denemeleri Python'da `pyftpdlib` ve `pyOpenSSL`, ondan sonrakiler Playwright ister (`npm i --no-save playwright && npx playwright install chromium`).
 

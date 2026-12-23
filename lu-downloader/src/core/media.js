@@ -65,6 +65,8 @@ function explainLine(line) {
   if (/fragment.*(not found|unable to continue|unavailable)/i.test(msg)) return fatal('fragment');
   if (/unsupported url|no video formats|no video could|no media found/i.test(msg)) return fatal('novideo');
   if (/sign in|log ?in\b|logged in|--cookies|private video|members-only|not a bot|registered users/i.test(msg)) return fatal('login');
+  if (status === 407 || /proxy authentication|\b407 proxy/i.test(msg)) return fatal('proxyAuth');
+  if (/unable to connect to proxy|socks\w*connection.*(errno 111|winerror 10061)/i.test(msg)) return new LuError('proxyDown', msg);
   if (status >= 400 && status < 500 && status !== 408 && status !== 429) return fatal('http', { status });
   if (status || /timed? ?out|connection|getaddrinfo|name or service|name resolution|resolve host|unreachable|incompleteread|unable to connect|disconnected|\bEOF\b/i.test(msg)) return new LuError('network', msg);
   if (/\[(Errno \d{1,2}|WinError \d{1,4})\]/.test(msg)) return fatal('disk'); // dosyaya yazılamamış; ağ hatalarının sayıları daha büyük
@@ -108,6 +110,7 @@ async function withSession(ctx, item, url, run) {
 /** Siteler değiştikçe eski yt-dlp videoyu bulamaz: bundan kaynaklanabilecek hatada yenisi varsa kurulur, bir kez daha denenir. Sorun yokken de arada yenisine bakılır. */
 async function lively(ctx, run) {
   let r; try { r = await run(); } catch (e) {
+    if (e.code === 'proxyDown' && ctx.proxy.lost) ctx.proxy.lost(); // sonraki denemede proxy'ye yeniden bakılır, yanıt vermiyorsa yedeğine geçilir
     if (!['media', 'novideo', 'login', 'http'].includes(e.code) || !(await ctx.tools.freshen(6).catch(() => false))) throw e;
     return run();
   }
