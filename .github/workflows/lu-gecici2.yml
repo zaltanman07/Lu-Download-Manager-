@@ -1,0 +1,42 @@
+name: Geçici çerez denemesi
+on:
+  push:
+    paths: ['.github/workflows/lu-gecici2.yml']
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: lu-downloader
+    shell: bash
+jobs:
+  cerez:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    concurrency: { group: lu-gecici-cerez, cancel-in-progress: true }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --omit=dev
+      - run: |
+          cat > dene.js <<'J'
+          const http = require('http'), os = require('os'), fs = require('fs'), path = require('path'), { spawn, spawnSync, execFile } = require('child_process'); const { Manager } = require('./src/core/manager');
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), PF = process.env.ProgramFiles, P86 = process.env['ProgramFiles(x86)'];
+          const B = { chrome: [PF + '\\Google\\Chrome\\Application\\chrome.exe', ['--no-first-run', '--no-default-browser-check']], edge: [P86 + '\\Microsoft\\Edge\\Application\\msedge.exe', ['--no-first-run', '--no-default-browser-check']], firefox: [PF + '\\Mozilla Firefox\\firefox.exe', ['-no-remote']] }, EXE = { chrome: 'chrome.exe', edge: 'msedge.exe', firefox: 'firefox.exe' };
+          (async () => {
+            const gelen = []; const srv = http.createServer((q, r) => { gelen.push(q.url + ' ' + (q.headers.cookie || '-')); if (q.url === '/koy') { r.writeHead(200, { 'Set-Cookie': 'lu=gizli; Max-Age=864000; Path=/', 'Content-Type': 'text/html' }); return r.end('<title>koy</title>tamam'); } if (q.url.startsWith('/uye') && !/lu=gizli/.test(q.headers.cookie || '')) { r.writeHead(403); return r.end(); } r.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': 1000 }); r.end(Buffer.alloc(1000)); }).listen(0, '127.0.0.1'); await new Promise((r) => srv.once('listening', r));
+            const url = `http://127.0.0.1:${srv.address().port}`, d = fs.mkdtempSync(path.join(os.tmpdir(), 'lu-')), m = new Manager({ dataDir: d + '/v', downloadsDir: d }); await m.tools.ensure(); const yt = fs.readdirSync(m.tools.dir).find((f) => /^yt-dlp.*exe$/.test(f)); console.log(m.tools.dir, yt);
+            for (const b of Object.keys(B)) {
+              if (!fs.existsSync(B[b][0])) { console.log('##', b, 'kurulu değil'); continue; } console.log('##', b, spawnSync('powershell', ['-NoProfile', '-Command', `(Get-Item '${B[b][0]}').VersionInfo.ProductVersion`], { encoding: 'utf8' }).stdout.trim());
+              spawn(B[b][0], [...B[b][1], url + '/koy'], { detached: true, stdio: 'ignore' }).unref(); for (let i = 0; i < 40 && !gelen.some((x) => x.startsWith('/koy')); i++) await sleep(500); console.log('sayfa açıldı', gelen.splice(0).join(', ')); await sleep(35000);
+              for (const hal of ['açık', 'kapalı']) {
+                if (hal === 'kapalı') { spawnSync('taskkill', ['/IM', EXE[b]]); await sleep(5000); spawnSync('taskkill', ['/F', '/T', '/IM', EXE[b]]); await sleep(1500); }
+                gelen.length = 0; const ham = await new Promise((ok) => execFile(path.join(m.tools.dir, yt), ['--cookies-from-browser', b, '--simulate', '--no-playlist', url + '/uye.mp4'], { encoding: 'utf8' }, (e, o, x) => ok((o + x).trim())));
+                console.log(`-- ${b} ${hal}: yt-dlp |`, ham.split(/\r?\n/).filter((l) => /ERROR|WARNING|Extract|cookies/i.test(l)).join(' | ').slice(0, 700)); console.log('   gelen', gelen.join(', '));
+                m.setSettings({ cookiesBrowser: b }); for (const f of ['/uye.mp4', '/acik.mp4']) { gelen.length = 0; const t = Date.now(); const s = await m.inspectMedia({ url: url + f, headers: {} }).then((o) => 'bulundu ' + o.title, (e) => 'hata ' + e.code); console.log(`   uygulama ${f}: ${s} (${Date.now() - t} ms) gelen ${gelen.join(', ')}`); }
+              }
+            }
+            await m.close(); process.exit(0);
+          })().catch((e) => { console.error(e); process.exit(1); });
+          J
+          node dene.js
