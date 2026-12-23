@@ -18,6 +18,7 @@ function audit() {
     const scroller = (() => { for (let n = e.parentElement; n; n = n.parentElement) if (/auto|scroll/.test(getComputedStyle(n).overflowY)) return n; return null; })();
     // Kaydırmalı ya da taşanı gizleyen kutu ezilip içeriği görünmez olmuş mu? (canlı içerik en az bir satır yüksekliğinde olmalı)
     if (/auto|scroll|hidden/.test(s.overflowY) && !e.matches('input,textarea,select,i') && e.innerText?.trim() && e.scrollHeight > 12 && e.clientHeight < Math.min(14, e.scrollHeight)) bad.push(`ezilmiş (${e.clientHeight}/${e.scrollHeight}): ` + id(e));
+    if (e.tagName === 'BUTTON' && text) { const g = document.createRange(); g.selectNodeContents(e); const y = [...g.getClientRects()].map((q) => q.top + q.height / 2); if (Math.max(...y) - Math.min(...y) > 9) bad.push('düğme yazısı iki satıra bölünmüş: ' + id(e)); }
     if (e.matches('.det dd') && e.clientWidth < 60) bad.push(`okunmayacak kadar dar (${e.clientWidth}): ` + id(e));
     if (r.width && (r.right > innerWidth + 1 || r.left < -1) ) bad.push('pencere dışında: ' + id(e));
     if (r.height && !scroller && (r.bottom > innerHeight + 1 || r.top < -1)) bad.push('pencere dışında (dikey): ' + id(e));
@@ -76,6 +77,9 @@ if (out) fs.mkdirSync(out, { recursive: true });
   await app.evaluate(({ ipcMain }) => { const real = ipcMain._invokeHandlers.get('lu'); ipcMain.removeHandler('lu'); ipcMain.handle('lu', (e, n, a) => (n !== 'inspect' ? real(e, n, a) : { value: /liste/.test(a[0].url) ? { playlist: true, title: 'Oynatma listesi', entries: Array.from({ length: 40 }, (_, i) => ({ url: 'http://127.0.0.1:9/b' + i, title: `${i + 1}. bölüm: oldukça uzun adlı bir ders videosu, ikinci kısım ve soru çözümü`, duration: 3600 + i })) } : { playlist: false, list: 'http://127.0.0.1:9/liste.m3u8', title: 'Uzun başlıklı bir konser kaydı: açılış, ara ve kapanış bölümleriyle birlikte tamamı (4K, yeniden düzenlenmiş)', duration: 7512, uploader: 'Bir hayli uzun adlı yayıncı kanalı', thumbnail: '', heights: [2160, 1440, 1080, 720].map((height) => ({ height, size: height * 9e6 })), audioSize: 9e7, subtitles: ['tr', 'en', 'de', 'pt-BR', 'zh-Hans'] } })); });
   const film = async (u) => { await w.click('.bar [data-a=add]'); await w.fill('[name=links]', u); await w.waitForSelector('[name=subs]'); }; S1.video = () => film('http://127.0.0.1:9/a.m3u8'); S1['video-secenek'] = async () => { await film('http://127.0.0.1:9/a.m3u8'); await w.click('summary'); }; S1['video-liste'] = () => film('http://127.0.0.1:9/liste.m3u8');
   S1['altyazi-satiri'] = async () => { await w.locator('.row').nth(4).click(); await w.evaluate(() => { const i = S.items.get([...S.sel][0]); i.subs = [{ lang: 'tr', auto: true }, { lang: 'en', bad: true }]; paintDetail(); }); };
+  // En kalabalık alt çubuk: kota dolmuş ve başka gün bitiyor, sınır açık, bitince kapanacak.
+  const dolu = (on) => w.evaluate((x) => { // yalnızca çizim değişir: arada gelen durum bilgisi denemeyi bozamaz
+    const real = window.realStat ||= renderStat; window.renderStat = !x ? real : () => { const { meta, speed } = S; Object.assign(S, { speed: 990 * 1048576, meta: { ...meta, quotaUntil: Date.now() + 20 * 864e5, whenDone: 'shutdown', settings: { ...meta.settings, limitOn: true, limitKB: 10485760 } } }); real(); Object.assign(S, { meta, speed }); }; renderStat(); }, on); S1.cubuk = () => dolu(true);
   for (const p of ['Genel', 'İndirme', 'Kategoriler', 'Tarayıcı', 'Video', 'Telefon', 'Ağ']) S1['ayar-' + p] = async () => { await w.click('.rail [data-a=settings]'); await w.click(`[data-p="${p}"]`); if (p === 'Telefon') await w.waitForSelector('.qr > *'); };
   // Yüksek ölçekte sanal ekran küçülür; yalnızca sığan boyutlar denenir.
   let innerW = 0; const area = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().workAreaSize);
@@ -87,7 +91,7 @@ if (out) fs.mkdirSync(out, { recursive: true });
       if (r.length) { bad += r.length; console.log(`✗ ${lang} ${W}x${H} ${name}\n   ` + r.slice(0, 8).join('\n   ')); }
       if (out) await w.screenshot({ path: path.join(out, `${lang}-${W}-${name}.png`) });
       for (let k = 0; k < 4 && await w.evaluate(() => !!document.querySelector('.menu,#layer>*')); k++) await w.keyboard.press('Escape');
-      await w.keyboard.press('Escape'); await w.evaluate(() => { document.querySelector('#toasts').replaceChildren(); dispatchEvent(new Event('dragleave')); });
+      await w.keyboard.press('Escape'); await w.evaluate(() => { document.querySelector('#toasts').replaceChildren(); dispatchEvent(new Event('dragleave')); }); if (name === 'cubuk') await dolu(false);
     }
   }
   // Akıcılık: 3000 satırda hızlı kaydırma

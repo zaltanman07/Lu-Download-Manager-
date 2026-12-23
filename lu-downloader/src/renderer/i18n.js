@@ -44,4 +44,6 @@ const fmtPct = (n) => (LANG === 'en' ? `${Math.floor(n)}%` : `%${Math.floor(n)}`
 const nf = (n, d) => n.toLocaleString(LANG, { maximumFractionDigits: d, minimumFractionDigits: d });
 function fmtSize(b) { if (!(b >= 0)) return '—'; const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (b >= 1000 && i < 4) { b /= 1024; i++; } return `${nf(b, i < 2 || b >= 100 ? 0 : b >= 10 ? 1 : 2)} ${u[i]}`; }
 function fmtSpeed(b) { return fmtSize(Math.max(0, b < 1024 && b > 0 ? 1024 : b)).replace(/^0 B$/, '0 KB') + (LANG === 'en' ? '/s' : '/sn'); }
+/** Gelecekteki bir an: bugünse yalnızca saat, değilse günüyle. */
+function fmtWhen(t) { const d = new Date(t), day = d.toDateString() === new Date().toDateString() ? {} : { day: 'numeric', month: 'short' }; return d.toLocaleString(LANG, { ...day, hour: '2-digit', minute: '2-digit' }); }
 function fmtTime(s) { if (!Number.isFinite(s) || s < 0) return '—'; s = Math.ceil(s); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = LANG === 'en' ? ['d', 'h', 'm', 's'] : ['g', 'sa', 'dk', 'sn']; if (h > 47) return `${Math.floor(h / 24)} ${x[0]}`; return h ? `${h} ${x[1]} ${m} ${x[2]}` : m ? `${m} ${x[2]} ${s % 60} ${x[3]}` : `${s} ${x[3]}`; }

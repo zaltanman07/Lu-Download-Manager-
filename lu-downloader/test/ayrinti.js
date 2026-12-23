@@ -233,6 +233,10 @@ const parts = {
       await basili('.stat [data-a=done]', async () => { const a = await hiz(); await wait(async () => (await hiz()) !== a); }); await w.waitForSelector('.menu', { timeout: 1500 }); await u.esc();
       await basili('.rail [data-a=stats]', async () => { await u.add(s.url + '/sayi.zip', { paused: true }); await wait(async () => (await w.innerText('[data-v=all] em')) === '42'); }); await w.waitForSelector('.kpi', { timeout: 1500 });
     });
+    await t(u, 'kota başka gün bitiyorsa çubukta günü de yazıyor', async () => {
+      const yazi = (d) => w.evaluate((x) => { const q = S.meta.quotaUntil; S.meta.quotaUntil = x; renderStat(); const s = $('[data-a=quota]').textContent; S.meta.quotaUntil = q; renderStat(); return s; }, d.getTime()), ay = (d) => d.toLocaleString('tr', { month: 'short' });
+      const son = new Date(Date.now() + 12 * 864e5), bu = new Date(new Date().setHours(23, 59)); assert.ok((await yazi(son)).includes(`${son.getDate()} ${ay(son)}`), await yazi(son)); assert.ok(!(await yazi(bu)).includes(ay(bu)), await yazi(bu));
+    });
     return u;
   },
 };
