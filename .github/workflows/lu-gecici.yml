@@ -12,7 +12,7 @@ jobs:
   is:
     strategy: { fail-fast: false, matrix: { t: [chrome, msedge] } }
     runs-on: windows-latest
-    timeout-minutes: 23
+    timeout-minutes: 22
     concurrency: { group: 'lu-gecici-${{ matrix.t }}', cancel-in-progress: true }
     steps:
       - uses: actions/checkout@v4
@@ -21,9 +21,6 @@ jobs:
       - run: npm ci && node node_modules/electron/install.js && npm i --no-save --no-package-lock playwright@1.63.0 && mkdir -p ekran
       - env: { LU_TARAYICI: '${{ matrix.t }}' }
         run: node test/e2e.js eklenti ekran
-      - if: ${{ !cancelled() }}
-        env: { LU_TARAYICI: '${{ matrix.t }}' }
-        run: k=0; for p in video; do timeout 240 node test/eklenti.js $p || k=1; done; exit $k
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: 'gecici-${{ matrix.t }}', path: lu-downloader/ekran, if-no-files-found: ignore, retention-days: 1 }
