@@ -3,9 +3,13 @@ const { request, readBody, parseHead, decompress } = require('./http');
 const { LuError } = require('./util');
 const MAX_HTML = 5 * 1024 * 1024, MAX_LINKS = 20000;
 
-function decode(s) {
-  return s.replace(/&amp;/g, '&').replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16) % 0x110000))
-    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d) % 0x110000)).replace(/&quot;/g, '"');
+const NAMED = { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', nbsp: '\u00a0' };
+const decode = (s) => s.replace(/&(?:#x([\da-f]{1,6})|#(\d{1,7})|(amp|quot|apos|lt|gt|nbsp));/gi, (_, h, d, n) => (n ? NAMED[n.toLowerCase()] : String.fromCodePoint(parseInt(h || d, h ? 16 : 10) % 0x110000)));
+/** srcset içindeki en büyük resim: "a.jpg 1024w, a-300.jpg 300w" ya da "a.jpg, a2.jpg 2x". Adresin içinde virgül olabilir. */
+function largest(v) {
+  let best = '', top = -1;
+  for (const part of v.slice(0, 65536).split(/,\s+|(?<=\s\d{1,6}(?:\.\d{1,4})?[wxh]),/)) { const [u, n] = part.trim().split(/\s+/), x = parseFloat(n) || 1; if (u && x > top) { best = u; top = x; } }
+  return best;
 }
 
 /** Yorumları ve betikleri atar; kapanmayan yorum ya da betik, tarayıcıdaki gibi sayfanın sonuna kadar sürer. */
@@ -42,7 +46,7 @@ function parsePage(html, base) {
       if (k === 'href' && el === 'base') { if (!based && v.length < 4096) { try { root = new URL(decode(v.trim()), base).href; based = true; } catch {} } }
       else if (k === 'href' && (el === 'a' || el === 'area')) add(links, v);
       else if ((k === 'src' || k === 'data-src' || k === 'poster') && el !== 'iframe' && el !== 'script') add(assets, v);
-      else if (k === 'srcset') { const best = v.split(/,\s+/).pop().trim().split(/\s+/)[0]; if (best) add(assets, best); }
+      else if (k === 'srcset' || k === 'data-srcset') { const best = largest(v); if (best) add(assets, best); }
       else if (k === 'content' && og && /^https?:/.test(v)) add(assets, v);
     }
   }
@@ -64,7 +68,9 @@ async function grab({ url, depth = 0, maxPages = 60 }, httpOptions, onProgress =
   const start = new URL(url);
   const files = new Set(), seen = new Set([start.href]);
   let level = [start.href], pages = 0;
-  const isPage = (u) => { const m = /\.([a-z0-9]{1,8})$/i.exec(new URL(u).pathname); return !m || /^(html?|php|aspx?|jsp|cgi)$/i.test(m[1]); };
+  // "/surum/1.2" gibi bir yol dosya değil sayfadır; ".001" ise bölünmüş arşivin parçası olabilir.
+  const isPage = (u) => { const m = /\.([a-z0-9]{1,8})$/i.exec(new URL(u).pathname); return !m || /^([xsp]?html?|php\d?|aspx?|jspx?|cgi|cfm|do|action|pl|\d{1,2})$/i.test(m[1]); };
+  const bare = (h) => h.replace(/^www\./, ''), hosts = new Set([bare(start.host)]); // site.com, www.site.com'a yönlendirebilir
   let firstError = null;
   for (let d = 0; d <= Math.min(3, depth) && level.length && pages < maxPages; d++) {
     const next = [];
@@ -76,12 +82,13 @@ async function grab({ url, depth = 0, maxPages = 60 }, httpOptions, onProgress =
         try {
           const { res, url: final } = await request(page, { ...httpOptions, signal, headers: { ...httpOptions.headers, Accept: 'text/html,*/*' }, timeout: 15000 });
           if (res.statusCode >= 400 || final.length > 8192) { res.destroy(); throw new LuError('http', `HTTP ${res.statusCode}`, { status: res.statusCode, fatal: true }); }
+          if (page === start.href) hosts.add(bare(new URL(final).host));
           if (!/html|xml/.test(res.headers['content-type'] || 'html')) { files.add(final); res.destroy(); continue; }
           const { links, assets } = parsePage(await pageText(res, final), final);
           assets.forEach((a) => files.add(a));
           for (const l of links) {
             if (l.startsWith('magnet:') || !isPage(l)) files.add(l);
-            else if (!seen.has(l) && new URL(l).host === start.host) { seen.add(l); next.push(l); }
+            else if (!seen.has(l) && hosts.has(bare(new URL(l).host))) { seen.add(l); next.push(l); }
           }
         } catch (e) { firstError = firstError || e; }
         pages++;

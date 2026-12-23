@@ -53,6 +53,11 @@ test('site tarama: windows-1254 ve sıkıştırılmış sayfa', async () => {
   const s = await server({ route: (q, r) => { r.writeHead(200, S[q.url][0]); r.end(S[q.url][1]); return true; } }), m = manager();
   for (const y of Object.keys(S)) assert.deepEqual((await m.grab({ url: s.url + y })).files.map((f) => decodeURI(f.url)), [s.url + '/şubat ödevı.zip'], y); await m.close(); s.close();
 });
+test('site tarama: başka ada yönlenen site, sürüm numaralı sayfa, en büyük resim', async () => {
+  const S = { '/ust': '<a href="/surum/1.2">s</a><a href="/arsiv.7z.001">p</a><img srcset="/b.jpg 1024w, /b-300.jpg 300w, /b-768.jpg 768w"><img srcset="/x,y.png, /x2,y.png 2x"><a href="/a&amp;quot;b.zip">', '/surum/1.2': '<a href="/ic.zip"><a href="http://baska.example/d.html">' };
+  const s = await server({ route: (q, r) => { if (q.headers.host.startsWith('127')) { r.writeHead(302, { Location: s.url.replace('127.0.0.1', 'localhost') + q.url }); r.end(); } else { r.writeHead(S[q.url] ? 200 : 404, { 'Content-Type': 'text/html' }); r.end(S[q.url]); } return true; } }), m = manager();
+  assert.deepEqual((await m.grab({ url: s.url + '/ust', depth: 1 })).files.map((f) => new URL(f.url).pathname).sort(), ['/a&quot;b.zip', '/arsiv.7z.001', '/b.jpg', '/ic.zip', '/x2,y.png']); await m.close(); s.close();
+});
 test('torrent iki istemci arasında iner', { timeout: 40000 }, async () => {
   const WebTorrent = require('webtorrent'); const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'seed-')); fs.writeFileSync(path.join(dir, 'veri.bin'), DATA);
   const seed = new WebTorrent({ dht: false, tracker: false, lsd: false }); const t = await new Promise((r) => seed.seed(path.join(dir, 'veri.bin'), { announce: [] }, r));

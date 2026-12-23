@@ -8,7 +8,7 @@ const crypto = require('crypto');
 const { pipeline } = require('stream/promises');
 const { Transform } = require('stream');
 const { request, readBody } = require('./http');
-const { LuError, steady } = require('./util');
+const { LuError, steady, moveFile } = require('./util');
 
 const YT_BASE = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/';
 const YT_FILE = {
@@ -123,7 +123,7 @@ class Tools {
     try {
       await pipeline([res, meter, ...(gz ? [zlib.createGunzip()] : []), fs.createWriteStream(tmp, { mode: 0o755 })]);
       if (hash.digest('hex') !== sha) throw new LuError('checksum', label, { fatal: true });
-      await fs.promises.rename(tmp, dest);
+      await moveFile(tmp, dest); // Windows'ta virüs tarayıcı yeni programı birkaç saniye tutabilir
     } finally {
       clearTimeout(stall); await fs.promises.rm(tmp, { force: true });
       this.onProgress({ label, done: true });
