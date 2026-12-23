@@ -24,6 +24,8 @@ const state = () => JSON.parse(ps(`function g($k,$n=''){ $v=$null; if(Test-Path 
 const running = () => /Lu Downloader\.exe/i.test(spawnSync('tasklist', ['/FI', 'IMAGENAME eq Lu Downloader.exe'], { encoding: 'utf8' }).stdout);
 const install = () => { const t = Date.now(), r = spawnSync(setup, ['/S', '/D=' + home], { windowsVerbatimArguments: true, env }); eq(r.status, 0); return ((Date.now() - t) / 1000).toFixed(1); };
 const uninstall = async () => { spawnSync(path.join(home, 'Uninstall Lu Downloader.exe'), ['/S'], { env }); await until(() => !fs.existsSync(exe) && !state().apps.length); await sleep(500); };
+/** Dosyayı, yeni kapanan programı tarayan antivirüs gibi bir süre silinemez tutar. */
+const hold = (file, sec) => new Promise((ok) => { spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', `$f=[IO.File]::Open($env:LU_F,'Open','Read','Read'); 'tutuluyor'; Start-Sleep ${sec}; $f.Close()`], { env: { ...env, LU_F: file }, stdio: ['ignore', 'pipe', 'inherit'] }).stdout.once('data', ok); });
 const shot = (n) => { if (out) { fs.mkdirSync(out, { recursive: true }); try { ps(`Add-Type -A System.Windows.Forms,System.Drawing; $s=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $b=New-Object Drawing.Bitmap $s.Width,$s.Height; [Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$b.Size); $b.Save('${path.join(out, n + '.png')}')`); } catch (e) { console.log('ekran görüntüsü alınamadı', e.message.slice(0, 200)); } } };
 /** Ekranda gerçekten görünen renkler: Windows'un çizdiği küçült, büyüt, kapat köşesinin sol ucu, hemen yanındaki başlık çubuğu, pencerenin en üst çizgisi. */
 const kose = async (w) => { const [x, y] = await w.evaluate(() => { const r = navigator.windowControlsOverlay.getTitlebarAreaRect(); return [(screenX + (outerWidth - innerWidth) / 2 + r.right) * devicePixelRatio, screenY * devicePixelRatio].map(Math.round); }); return ps(`Add-Type -A System.Drawing; $b=New-Object Drawing.Bitmap 12,9; [Drawing.Graphics]::FromImage($b).CopyFromScreen(${x - 6},${y},0,0,$b.Size); $b.GetPixel(10,8).Name + ' ' + $b.GetPixel(1,8).Name + ' ' + $b.GetPixel(1,0).Name`).trim().split(' '); };
@@ -81,8 +83,8 @@ const LU = `"${exe}" -- "%1"`, hash = 'c'.repeat(40), magnet = `magnet:?xt=urn:b
     const u = await launch(), once = state().hedef; await u.app.evaluate(({ Notification }) => new Promise((r, j) => { const n = (globalThis.dn = new Notification({ title: 'Deneme', body: 'ğüşİı' })); n.on('show', r); n.on('failed', (_e, x) => j(new Error(x))); n.show(); setTimeout(() => j(new Error('bildirim çıkmadı')), 15000); }));
     const s = state(); await u.quit(); eq([s.hedef, s.clsid.length], [once, 1]); assert.ok(once.endsWith('\\Lu Downloader\\Lu Downloader.exe'), once); return JSON.stringify(s.clsid);
   });
-  await t('kaldırma: iz kalmıyor, liste ve ayarlar duruyor', async () => {
-    const u = await launch(); await uninstall(); await until(() => !running()); void u; const s = state();
+  await t('kaldırma: iz kalmıyor (dosyaları o sırada antivirüs tutsa da), liste ve ayarlar duruyor', async () => {
+    const u = await launch(); await Promise.all([hold(exe, 5), hold(path.join(home, 'ffmpeg.dll'), 7)]); await uninstall(); await until(() => !fs.existsSync(path.join(home, 'ffmpeg.dll'))); await until(() => !running()); void u; const s = state();
     eq({ magnet: s.magnet, torrent: s.torrent, with: s.with, cls: s.cls, cls2: s.cls2, cap: s.cap, reg: s.reg, run: s.run, apps: s.apps, links: s.links, clsid: s.clsid }, { magnet: null, torrent: null, with: false, cls: null, cls2: null, cap: null, reg: null, run: null, apps: [], links: [], clsid: [] });
     eq([fs.existsSync(tools), fs.existsSync(kept)], [false, false]); assert.ok(fs.existsSync(path.join(data, 'state.json'))); if (fs.existsSync(home)) eq(fs.readdirSync(home), []); if (fs.existsSync(path.join(data, 'hatalar.txt'))) throw new Error('uygulama hata yazmış:\n' + fs.readFileSync(path.join(data, 'hatalar.txt'), 'utf8').slice(0, 1500));
   });

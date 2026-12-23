@@ -46,6 +46,22 @@
     LangString MUI_UNTEXT_FINISH_TITLE ${LANG_TURKISH} "Kaldırma Tamamlandı"
     LangString MUI_UNTEXT_FINISH_INFO_TITLE ${LANG_TURKISH} "$(^NameDA) kaldırıldı"
     LangString MUI_UNTEXT_FINISH_INFO_TEXT ${LANG_TURKISH} "$(^NameDA) bilgisayarınızdan kaldırıldı.$\r$\n$\r$\nSihirbazı kapatmak için Bitir düğmesine basın."
+
+    ; Üzerine kurulurken ve güncellemede eski sürüm önce geçici klasöre taşınır, NSIS orayı çıkarken bir kez siler. O sırada tutulan dosya (customUnInstall'a bakın) orada kalırdı.
+    Function un.onUninstSuccess
+      Push $0
+      StrCpy $0 0
+      ${do}
+        RMDir /r "$PLUGINSDIR\old-install"
+        ${ifNot} ${FileExists} "$PLUGINSDIR\old-install\*.*"
+          ${exitDo}
+        ${endIf}
+        Sleep 500
+        IntOp $0 $0 + 1
+      ${loopUntil} $0 >= 30
+      ClearErrors
+      Pop $0
+    FunctionEnd
   !endif
   !pragma warning default 6030
 !macroend
@@ -222,6 +238,21 @@
     ${loop}
     Pop $2
     Pop $1
+    ; Uygulama az önce kapandıysa dosyalarını antivirüs ya da (ARM'da) Windows'un çeviricisi birkaç saniye tutabilir. electron-builder bir kez dener,
+    ; tutulan dosya diskte kalırdı; burada bırakılana dek (en çok 15 sn) yeniden denenir.
+    SetOutPath $TEMP
+    StrCpy $0 0
+    ${do}
+      RMDir /r $INSTDIR
+      ${ifNot} ${FileExists} "$INSTDIR\*.exe"
+      ${andIfNot} ${FileExists} "$INSTDIR\*.dll"
+      ${andIfNot} ${FileExists} "$INSTDIR\resources\*.*"
+        ${exitDo}
+      ${endIf}
+      Sleep 500
+      IntOp $0 $0 + 1
+    ${loopUntil} $0 >= 30
+    ClearErrors
   ${endIf}
   Pop $0
 !macroend
