@@ -39,6 +39,12 @@ test('dosya indirme sürerken değişirse, etiketi yok sayan sunucuda da karış
   assert.equal(it.status, 'error', 'iki sürüm karıştı'); assert.equal(it.error.code, 'changed'); m.resume(id); await settle(m, id); assert.equal(oku(it), sha(data));
 }));
 
+test('sürdürürken 200 ile gelen hata yazısı dosya sanılmıyor, inen kısım duruyor', () => Promise.all([['application/json', '{"error":"expired"}'], ['text/plain', 'Link expired'], ['application/xml', '<Error/>']].map(([tur, yazi]) => ile({ delay: 6 }, { connections: 4, retries: 1 }, async (s, m) => {
+  const { id, it, vardi } = await yarim(m, s.url + '/a.zip'); s.route = (q, r) => { r.writeHead(200, { 'Content-Type': tur }); r.end(yazi); return true; };
+  m.resume(id); await settle(m, id); assert.deepEqual([it.status, it.error && it.error.code, it.downloaded], ['error', 'webpage', vardi], tur);
+  s.route = null; m.resume(id); await settle(m, id); assert.equal(oku(it), sha(DATA));
+}))));
+
 test('sonraki aralıkları gzip ile saran sunucuda dosya bozulmuyor', () => ile({}, { connections: 4, retries: 1 }, async (s, m) => {
   s.route = (q, r) => { const [a, e] = aralik(q); if (s.hits === 1) return ver(s, r, a, e, { hiz: 3 }); const g = zlib.gzipSync(DATA.subarray(a, e + 1)); r.writeHead(206, { 'Content-Range': `bytes ${a}-${e}/${S}`, 'Content-Encoding': 'gzip', 'Content-Length': g.length }); r.end(g); return true; };
   const it = await settle(m, m.add({ url: s.url + '/a.zip' })); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(oku(it), sha(DATA));

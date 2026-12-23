@@ -26,6 +26,8 @@ const PROOF = 64 * 1024; // yeni bağlantıdaki dosyanın aynı olup olmadığı
 const PAGE_START = /^\s*(<!--|<\?xml|<!doctype|<(html|head|body|script|meta|title|style|div|p|center|h1)\b)/i;
 const TEXT_EXTS = new Set(['txt', 'csv', 'md', 'srt', 'ass', 'rtf']);
 const copy = (segs) => segs.map((g) => ({ ...g }));
+/** Dosya yerine hata yazısı mı geldi? Süresi dolan bağlantı 200 ile web sayfası, JSON, XML ya da düz yazı verebilir. */
+const apology = (it, head) => !head.partial && head.type !== it.type && (isPage(head.type) || (!head.attachment && /^(text\/(plain|xml)|application\/(problem\+)?(json|xml))$/.test(head.type))) && !isPage(it.type);
 
 /**
  * Tek bir HTTP indirmesi. Dosya önce tek bağlantıyla başlar (ayrı bir yoklama
@@ -208,7 +210,7 @@ class HttpTask {
             if (this.validator) { this.loose = true; res.destroy(); continue; } // denetim başlığı olmadan bir daha sor
             skip = seg.p; this.flat = true;
           }
-          else if (isPage(head.type) && !isPage(it.type)) { res.destroy(); throw new LuError('webpage', null, { fatal: true }); }
+          else if (apology(it, head)) { res.destroy(); throw new LuError('webpage', null, { fatal: true }); }
           else { res.destroy(); await this.afresh(); continue; }
         } else if (seg && !this.sure && !this.like(head)) { this.doubt = true; res.destroy(); continue; } // If-Range'i yok sayan sunucu değişmiş dosyayı da 206 ile verir: içeriğe bak
         if (!seg) {
@@ -550,7 +552,7 @@ class HttpTask {
     }
     res.destroy();
     // Fazla bağlantıya hata yerine web sayfasıyla yanıt veren siteler de var.
-    const page = isPage(head.type) && !isPage(it.type);
+    const page = apology(it, head);
     throw new LuError(page ? 'webpage' : 'changed', null, { fatal: true, refused: page });
   }
 
@@ -695,7 +697,7 @@ async function compare(it, url, opts) {
     if (res.statusCode === 416) return { size: Number((/\/(\d+)/.exec(res.headers['content-range'] || '') || [0, -1])[1]), differ: 'size', flat: false };
     if (res.statusCode >= 400) throw httpError(res);
     const head = parseHead(res, at, url), out = { name: head.name, size: head.size, differ: '', flat: !head.partial };
-    if (isPage(head.type) && !isPage(it.type)) throw new LuError('webpage', null, { fatal: true });
+    if (apology(it, head)) throw new LuError('webpage', null, { fatal: true });
     if (it.size > 0 && head.size !== it.size) return { ...out, differ: 'size' };
     if (out.flat) s = await sample(it, true);
     if (!s) return out;
