@@ -23,7 +23,11 @@ const state = () => JSON.parse(ps(`function g($k,$n=''){ $v=$null; if(Test-Path 
  links=@(@([Environment]::GetFolderPath('Programs'),[Environment]::GetFolderPath('Desktop')) | % { Get-ChildItem $_ -Recurse -Filter 'Lu Downloader*.lnk' -EA 0 } | % { $_.Name }) } | ConvertTo-Json -Compress`));
 const running = () => /Lu Downloader\.exe/i.test(spawnSync('tasklist', ['/FI', 'IMAGENAME eq Lu Downloader.exe'], { encoding: 'utf8' }).stdout);
 const install = () => { const t = Date.now(), r = spawnSync(setup, ['/S', '/D=' + home], { windowsVerbatimArguments: true, env }); eq(r.status, 0); return ((Date.now() - t) / 1000).toFixed(1); };
-const uninstall = async () => { spawnSync(path.join(home, 'Uninstall Lu Downloader.exe'), ['/S'], { env }); await until(() => !fs.existsSync(exe) && !state().apps.length); await sleep(500); };
+const uninstall = async () => {
+  spawnSync(path.join(home, 'Uninstall Lu Downloader.exe'), ['/S'], { env });
+  try { await until(() => !fs.existsSync(exe)); await until(() => !state().apps.length); } catch (e) { throw new Error(`${e.message}\nkalan: ${fs.existsSync(home) ? fs.readdirSync(home).join(', ') : 'yok'}\naçık: ${spawnSync('tasklist', ['/FO', 'CSV', '/NH'], { encoding: 'utf8' }).stdout.split('\n').map((l) => l.split('","')[0].slice(1)).filter((x) => /lu down|un_|uninst|xtac|msmpeng/i.test(x)).join(', ')}`); }
+  await sleep(500);
+};
 /** Dosyayı, yeni kapanan programı tarayan antivirüs gibi bir süre silinemez tutar. */
 const hold = (file, sec) => new Promise((ok) => { spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', `$f=[IO.File]::Open($env:LU_F,'Open','Read','Read'); 'tutuluyor'; Start-Sleep ${sec}; $f.Close()`], { env: { ...env, LU_F: file }, stdio: ['ignore', 'pipe', 'inherit'] }).stdout.once('data', ok); });
 const shot = (n) => { if (out) { fs.mkdirSync(out, { recursive: true }); try { ps(`Add-Type -A System.Windows.Forms,System.Drawing; $s=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $b=New-Object Drawing.Bitmap $s.Width,$s.Height; [Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$b.Size); $b.Save('${path.join(out, n + '.png')}')`); } catch (e) { console.log('ekran görüntüsü alınamadı', e.message.slice(0, 200)); } } };
