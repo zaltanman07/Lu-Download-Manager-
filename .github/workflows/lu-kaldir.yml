@@ -8,6 +8,10 @@ defaults:
   run: { shell: bash, working-directory: lu-downloader }
 jobs:
   kaldir:
+    strategy:
+      fail-fast: false
+      matrix: { hal: [once, sonra] }
+    name: kaldir-${{ matrix.hal }}
     runs-on: windows-11-arm
     timeout-minutes: 25
     env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
@@ -16,25 +20,31 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, architecture: x64 }
       - run: npm ci
+      - if: matrix.hal == 'once'
+        run: |
+          curl -sfL -o build/installer.nsh "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/37c7850/lu-downloader/build/installer.nsh"; git diff --stat
       - run: npx electron-builder --win nsis --x64 --publish never -c.compression=store
       - uses: actions/setup-node@v4
         with: { node-version: 22, architecture: arm64 }
       - run: |
           cat > "$RUNNER_TEMP/k.js" <<'JS'
           const { spawn, spawnSync, execFileSync } = require('child_process'), fs = require('fs'), os = require('os'), path = require('path'), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-          const setup = path.resolve(process.argv[2]), home = path.join(os.tmpdir(), 'lu-kurulum'), exe = path.join(home, 'Lu Downloader.exe'), t0 = Date.now(), de = (...x) => console.log(((Date.now() - t0) / 1000).toFixed(1), ...x);
-          const list = () => { const o = []; (function g(d) { for (const e of fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }) : []) e.isDirectory() ? g(path.join(d, e.name)) : o.push(path.relative(home, path.join(d, e.name))); })(home); return o; };
-          const ps = () => execFileSync('tasklist', ['/FO', 'CSV', '/NH']).toString().split('\n').map((l) => l.split('","')[0].slice(1)).filter((x) => /xta|un_|au_|~nsu|lu down|uninstall|msmpeng|smartscreen/i.test(x));
+          const setup = path.resolve(process.argv[2]), tmp = os.tmpdir(), home = path.join(tmp, 'lu-kurulum'), exe = path.join(home, 'Lu Downloader.exe'), t0 = Date.now(), de = (...x) => console.log(((Date.now() - t0) / 1000).toFixed(1), ...x);
+          const list = (d) => { const o = []; try { for (const e of fs.readdirSync(d, { recursive: true, withFileTypes: true })) if (e.isFile()) { const p = path.join(e.parentPath, e.name); let n = -1; try { n = fs.statSync(p).size; } catch {} o.push(path.relative(d, p) + ' ' + (n / 1e6).toFixed(1)); } } catch {} return o; };
+          const ps = () => execFileSync('tasklist', ['/FO', 'CSV', '/NH']).toString().split('\n').map((l) => l.split('","')[0].slice(1)).filter((x) => /xtac|un_|au_|~nsu|lu down|uninstall/i.test(x)).join(' ');
+          const temps = () => fs.readdirSync(tmp).filter((x) => /^(ns\w+\.tmp|~nsu)/i.test(x)).map((x) => { const l = list(path.join(tmp, x)); return x + ': ' + l.length + ' dosya ' + l.slice(0, 4).join(', '); });
+          const kill = async () => { spawnSync('taskkill', ['/F', '/T', '/IM', 'Lu Downloader.exe']); while (/Lu Downloader/.test(execFileSync('tasklist').toString())) await sleep(100); }, sil = () => { for (const x of fs.readdirSync(tmp)) if (/^ns\w+\.tmp$/i.test(x)) try { fs.rmSync(path.join(tmp, x), { recursive: true, force: true }); } catch (e) { de('silinemedi', e.code, e.path); } };
           (async () => {
-            for (const acik of [3000, 3000, 40000]) {
-              spawnSync(setup, ['/S', '/D=' + home], { windowsVerbatimArguments: true }); de('kuruldu', list().length, 'dosya');
-              const data = fs.mkdtempSync(path.join(os.tmpdir(), 'lu-veri-')); spawn(exe, [], { detached: true, stdio: 'ignore', env: { ...process.env, LU_DATA: data } }).unref(); await sleep(acik + 3000); de('açık kaldı', acik + 3000, 'ms', ps().join(' '));
-              spawnSync('taskkill', ['/F', '/T', '/IM', 'Lu Downloader.exe']); while (/Lu Downloader/.test(execFileSync('tasklist').toString())) await sleep(200); de('öldürüldü');
-              const t = Date.now(), r = spawnSync(path.join(home, 'Uninstall Lu Downloader.exe'), ['/S']); de('kaldırıcı döndü', r.status); let son = '';
-              while (Date.now() - t < 150000) { const l = list(), s = l.length + ' ' + l.slice(0, 6).join(', '); if (s !== son) { son = s; de('kalan', s, '|', ps().join(' ')); } if (!l.length) break; if (!ps().some((x) => /un_|au_|~nsu|uninstall/i.test(x)) && Date.now() - t > 5000) for (const f of l.slice(0, 3)) { try { fs.unlinkSync(path.join(home, f)); de('elle silindi:', f, Math.round((Date.now() - t) / 1000) + ' sn sonra'); } catch (e) { de(e.code, f); } } await sleep(2000); }
-              de('sonuç', list().length, 'dosya kaldı'); fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 1000 });
+            sil(); let kalan = 0, artik = 0;
+            for (let i = 0; i < 6; i++) {
+              const data = fs.mkdtempSync(path.join(tmp, 'lu-veri-')), ac = async (ms) => { spawn(exe, [], { detached: true, stdio: 'ignore', env: { ...process.env, LU_DATA: data } }).unref(); await sleep(ms); };
+              const kur = () => { const t = Date.now(), r = spawnSync(setup, ['/S', '/D=' + home], { windowsVerbatimArguments: true }); return r.status + ' ' + ((Date.now() - t) / 1000).toFixed(1) + ' sn'; };
+              de(`-- ${i}: kuruldu`, kur()); await ac(5000 + i * 1500); de('açıkken üzerine kuruldu', kur(), '|', ps()); let l = temps(); if (l.length) { artik++; de('geçici klasörde:', l.join(' ; ')); await sleep(6000); de('6 sn sonra:', temps().join(' ; ') || 'yok', '|', ps()); } sil();
+              await ac(5000 + i * 1500); await kill(); const t = Date.now(); spawnSync(path.join(home, 'Uninstall Lu Downloader.exe'), ['/S']); await sleep(1000); while (/un_|au_|uninstall/i.test(ps())) await sleep(300);
+              const r = list(home); de('kaldırıldı', ((Date.now() - t) / 1000).toFixed(1) + ' sn, kalan', r.length, r.slice(0, 4).join(', '), fs.existsSync(home) ? '(klasör duruyor)' : ''); if (r.length) kalan++; await sleep(500); l = temps(); if (l.length) de('geçici klasörde:', l.join(' ; ')); sil(); for (let k = 0; k < 30 && fs.existsSync(home); k++) { try { fs.rmSync(home, { recursive: true, force: true }); } catch { await sleep(1000); } }
             }
+            de(`SONUÇ ${process.argv[3]}: 6 kaldırmanın ${kalan} tanesinde dosya, 6 üzerine kurmanın ${artik} tanesinde geçici klasör kaldı`);
           })();
           JS
-          node "$RUNNER_TEMP/k.js" dist/Lu-Downloader-Kurulum-*.exe
-        timeout-minutes: 12
+          node "$RUNNER_TEMP/k.js" dist/Lu-Downloader-Kurulum-*.exe ${{ matrix.hal }}
+        timeout-minutes: 14
