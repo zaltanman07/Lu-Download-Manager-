@@ -43,12 +43,19 @@ jobs:
       - name: Tarayıcı eklentisi
         if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
         run: k=0; for p in yakala video yayin dugme menu telefon; do echo "== $p"; node test/eklenti.js $p ekran || k=1; done; exit $k
+      - name: Eklenti, kurulu Chrome ve Edge'de
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        run: k=0; for b in chrome msedge; do for p in yakala video dugme; do echo "== $b $p"; LU_TARAYICI=$b node test/eklenti.js $p || k=1; done; done; exit $k
       - name: Görsel denetim
         if: ${{ !cancelled() }}
         run: node test/gorsel.js tr ekran & a=$!; node test/gorsel.js en ekran; b=$?; wait $a && exit $b
       - name: Kurulum, kaldırma, magnet, taşınabilir sürüm
         if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
         run: node test/kurulum.js dist/Lu-Downloader-Kurulum-*.exe dist/Lu-Downloader-Tasinabilir-*.exe ekran
+      # Açıkken yeniden tıklama, art arda tıklama, kapanırken tıklama, iki klasördeki kopya, öldürülenin artığı
+      - name: Taşınabilir sürümün açılışı
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        run: node test/tasinabilir.js dist/Lu-Downloader-Tasinabilir-*.exe
       # Eski sürümün sihirbazını fareyle gezer (makine İngilizce olduğundan yalnızca Türkçe derlenir); sonra eskiyi kurup uygulamanın önce GitHub'daki, sonra buradaki yeni sürüme kendi kendine geçtiğini doğrular
       - name: Kurulum sihirbazı ve kendi kendine güncelleme
         if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
