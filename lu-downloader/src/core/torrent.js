@@ -1,5 +1,6 @@
 'use strict';
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const FSChunkStore = require('fs-chunk-store');
 const parseTorrent = require('parse-torrent');
@@ -16,7 +17,9 @@ function getClient() {
   if (!client || client.destroyed) {
     const WebTorrent = require('webtorrent'); if (!webSeeds.on) { webSeeds.on = true; webSeeds(require('webtorrent/lib/webconn').prototype); }
     require('./certs').trustSystem(); // https izleyicilerinin reddi buraya ulaşmaz
-    client = new WebTorrent({ maxConns: 80, dht: { maxTables: 50 } }); // aranan her torrentin adres tablosu 64 KB tutar, silinenlerinki de kalır; kütüphane 1000 tanesini saklıyordu
+    // utp: kütüphane kopan eşe UTP ile dönüyor, onun UTP'si de saniyede 3-4 MB'ı geçemiyor (TCP 170). maxTables: aranan her torrentin adres tablosu
+    // 64 KB tutar, silinenlerinki de kalır; kütüphane 1000 tanesini saklıyordu.
+    client = new WebTorrent({ maxConns: 80, utp: false, dht: { maxTables: 50 } });
     for (const g of Object.values(client.throttleGroups)) { // giden eşin hız sınırlayıcısı kütüphanenin listesinde kalır, eşi ve torrentini de bellekte tutardı
       const make = g.throttle; g.throttle = (o) => { const t = make.call(g, o); t.once('pipe', (from) => from.once('close', () => g._removeThrottle(t))); return t; };
     }
@@ -111,7 +114,7 @@ class TorrentTask {
         this.cancel = () => reject(new LuError('aborted'));
         fail = (e) => reject(/duplicate/i.test(e.message) ? new LuError('duplicate', e.message, { fatal: true }) : e.code ? (/^(read|write)$/.test(e.syscall) ? onDisk(e) : normalize(e)) : new LuError('torrent', e.message, { fatal: true }));
         t = c.add(source, { path: it.dir, store }); t.web = () => ctx.httpOptions();
-        t.on('error', fail); c.on('error', fail); this.pace(t);
+        t.on('error', fail); c.on('error', fail); this.pace(t); this.seek(t);
         t.on('metadata', () => {
           it.phase = 'checking'; it.infoHash = t.infoHash; it.resumable = true;
           it.name = path.basename(it.path); it.size = t.length;
@@ -148,10 +151,27 @@ class TorrentTask {
     t._request = (wire, ...a) => { const n = wire.requests.length; if (own.full() || !ask.call(t, wire, ...a)) return false; if (own.rate) for (const r of wire.requests.slice(n)) own.spend(r.length); return true; };
     const timer = setInterval(() => { if (own.rate) t._update(); }, 100); t.once('close', () => clearInterval(timer));
   }
+  /**
+   * Eş kalmayınca yeniden arar. Kütüphane izleyiciye ve DHT'ye 15 dakikada bir sorar: internet yokken açılan ya da ağı gidip gelen torrent o kadar beklerdi.
+   * Bir kez konuşulan eşler dakikada bir, hiç eş yokken 20 saniyede bir yoklanır. Yanıt vermiş izleyiciye kendi istediği aralıktan sık sorulmaz.
+   */
+  seek(t) {
+    const met = new Set(), here = () => Object.values(os.networkInterfaces()).flat().filter((a) => !a.internal).map((a) => a.address).join(); let alone = 0, next = 3, n = 0, heard = false, net = here();
+    t.on('wire', (w, addr) => { if (w.type !== 'tcpOutgoing') return; met.delete(addr); met.add(addr); if (met.size > 200) met.delete(met.values().next().value); });
+    t.on('trackerAnnounce', () => { heard = true; });
+    const timer = setInterval(() => {
+      if (t.destroyed) return; const now = here(); if (now !== net) { net = now; heard = false; next = 0; } // ağ değişti: eş kalmadığı an sorulur
+      if (t.numPeers) { alone = 0; if (next) next = 3; } else alone++;
+      const ask = !t.numPeers && alone >= next, d = t.discovery;
+      if (++n % (t.numPeers ? 12 : 4) === 0 || ask) for (const a of met) if (!t._peers[a]) { const p = t._addPeer(a, 'tcp'); if (p) p.retries = 3; } // tek deneme: kütüphanenin yineleme zincirleri birikmesin
+      if (!ask || !d) return; alone = 0; next = next ? Math.min(next * 2, 60) : 3;
+      if (d.dht) d._dhtAnnounce(); if (d.tracker && !heard) d.tracker.update();
+    }, TorrentTask.SEEK); t.once('close', () => clearInterval(timer));
+  }
   /** Bitince paylaşımı sürdürmez; dosyalar yerinde kalır. */
   close(t) { return Promise.race([new Promise((r) => t.destroy({ destroyStore: false }, r)), sleep(5000)]); }
 }
 
-TorrentTask.IDLE = 30000;
+TorrentTask.IDLE = 30000; TorrentTask.SEEK = 5000;
 function shutdownTorrents() { return new Promise((r) => (client && !client.destroyed ? client.destroy(() => r()) : r())); }
 module.exports = { TorrentTask, shutdownTorrents, readTorrent, layout, MAX_FILE };

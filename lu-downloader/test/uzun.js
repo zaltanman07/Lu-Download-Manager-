@@ -3,7 +3,7 @@
 // Durmadan indirir, duraklatır, siler, pencere açar; video, arşiv, torrent ve telefon sayfası da işin içindedir. Bellek, açık dosya, süreç ve
 // geçici klasör baştaki turlarla sondakiler arasında karşılaştırılır: uygulama günlerce saatin yanında açık durur, hiçbiri birikmemeli.
 const { _electron } = require('playwright'); const assert = require('assert'); const fs = require('fs'); const os = require('os'); const path = require('path'); const { execFileSync, spawnSync } = require('child_process');
-const { server, sha, DATA, zipOf } = require('./helpers'); const { Tools } = require('../src/core/tools');
+const { server, sha, DATA, zipOf } = require('./helpers'); const { Tools } = require('../src/core/tools'); const { yap, es } = require('./motor/esler');
 const minutes = Number(process.argv[2]) || 10, port = 17992, WIN = process.platform === 'win32', sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
@@ -49,7 +49,12 @@ const minutes = Number(process.argv[2]) || 10, port = 17992, WIN = process.platf
     async arşiv(k) { await call('addMany', [1, 2, 3].map((i) => ({ url: `${s.url}/a/${k}-${i}.zip` }))); for (const i of await done(3)) { await wait(async () => (await items()).find((x) => x.id === i.id).extracted); const to = (await items()).find((x) => x.id === i.id).extracted; assert.equal(fs.readdirSync(to, { recursive: true }).filter((x) => x.endsWith('.txt')).length, 24, to); fs.rmSync(to, { recursive: true }); } }, // indirme silinince açılmış klasör bilerek kalır, içindekiler kullanıcınındır
     async video(k) { await call('add', { url: `${s.url}/v/film.m3u8?${k}`, kind: 'media', name: `Film ${k}` }); const [i] = await done(1); assert.ok(fs.statSync(i.path).size > 50000, i.path); },
     async kesilen(k) { await call('add', { url: `${s.url}/v/film.m3u8?kes${k}`, kind: 'media', name: `Kesilen ${k}` }); await call('add', { url: `${s.url}/b/kes-${k}.zip` }); await sleep(900); }, // inerken silinir
-    async torrent(k) { await call('add', { url: `magnet:?xt=urn:btih:${(k + 4096).toString(16).padStart(40, 'a')}&dn=Deneme&tr=http%3A%2F%2F127.0.0.1%3A9%2Fannounce` }); await sleep(900); },
+    async torrent(k) { // biri hiç eşi olmayan, biri gerçekten inen, biri inerken silinen
+      const tor = yap(`Albüm ${k}`, [{ path: ['CD1', 'şarkı.bin'], d: DATA.subarray(k * 13, k * 13 + 6e6) }, { path: ['kapak.jpg'], d: small(k) }]), magnet = (t, at) => `magnet:?xt=urn:btih:${t.hash}&dn=Deneme&tr=http%3A%2F%2F127.0.0.1%3A9%2Fannounce${at ? '&x.pe=' + at : ''}`, undo = [], a = await es((f) => undo.push(f), tor);
+      await call('add', { url: magnet({ hash: (k + 4096).toString(16).padStart(40, 'a') }) }); await call('add', { url: magnet(tor, a.addr) }); const i = await wait(async () => (await items()).find((x) => x.status === 'completed'));
+      assert.equal(sha(fs.readFileSync(path.join(i.path, 'CD1', 'şarkı.bin'))), sha(DATA.subarray(k * 13, k * 13 + 6e6)), i.path);
+      const half = yap(`Yarım ${k}`, [{ d: DATA.subarray(k * 17, k * 17 + 9e6) }]), b = await es((f) => undo.push(f), half, { uploadLimit: 3e6 }); await call('add', { url: magnet(half, b.addr) }); await wait(async () => (await items()).some((x) => x.status === 'downloading' && x.downloaded > 5e5)); await empty(); for (const f of undo) await f();
+    },
     async telefon() { await call('setSettings', { phoneOn: true }); await sleep(300); await fetch(`http://127.0.0.1:${port + 1}/`).then((r) => r.text()).catch(() => ''); await call('setSettings', { phoneOn: false }); },
     async pencereler() {
       await call('addMany', Array.from({ length: 12 }, (_, i) => ({ url: `${s.url}/k/${900000 + i}.bin`, paused: true })));
