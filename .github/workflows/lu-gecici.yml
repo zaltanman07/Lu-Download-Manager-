@@ -1,51 +1,26 @@
-name: Geçici deneme 11
+name: Geçici deneme 12
 on:
   push:
     paths: ['.github/workflows/lu-gecici.yml']
 permissions:
   contents: read
+defaults:
+  run:
+    working-directory: lu-downloader
+    shell: pwsh
 jobs:
   duvar:
     runs-on: windows-latest
     timeout-minutes: 15
     concurrency: { group: 'lu-gecici-duvar', cancel-in-progress: true }
     steps:
-      - name: Güvenlik duvarı sorusu ve telefon sayfası
-        shell: pwsh
-        env: { GH_TOKEN: '${{ github.token }}' }
-        run: |
-          $ErrorActionPreference = 'Continue'
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
-          New-Item -ItemType Directory ekran, ind -Force | Out-Null
-          function Cek($ad) { $r = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $b = New-Object System.Drawing.Bitmap $r.Width, $r.Height; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($r.Location, [System.Drawing.Point]::Empty, $r.Size); $b.Save("$pwd\ekran\$ad.png"); $g.Dispose(); $b.Dispose() }
-          function Pencereler { [System.Windows.Automation.AutomationElement]::RootElement.FindAll('Children', [System.Windows.Automation.Condition]::TrueCondition) }
-          function Icerik($w) { foreach ($e in $w.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition)) { $t = $null; $d = ''; if ($e.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$t)) { $d = $t.Current.ToggleState }; '   {0} | {1} | {2}' -f $e.Current.ControlType.ProgrammaticName, $e.Current.Name, $d } }
-          function Kurallar { Get-NetFirewallApplicationFilter -Program $exe -ErrorAction SilentlyContinue | Get-NetFirewallRule | Format-Table DisplayName, Direction, Action, Profile, Enabled -AutoSize | Out-String }
-          function Disaridan { foreach ($ip in $ipler) { "   {0}: {1}" -f $ip, (docker run --rm $img curl.exe -s -m 6 -o NUL -w '%{http_code}' "http://${ip}:17846/" 2>&1 | Out-String).Trim() } }
-          gh release download v1.3.1 -R $env:GITHUB_REPOSITORY -p '*Kurulum*' -D ind
-          Start-Process (Get-ChildItem ind/*.exe)[0].FullName -ArgumentList '/S' -Wait
-          $exe = "$env:LOCALAPPDATA\Programs\Lu Downloader\Lu Downloader.exe"; "kurulu: $(Test-Path $exe)"
-          '== sistem'; (Get-CimInstance Win32_OperatingSystem).Caption; Get-NetFirewallProfile | Format-Table Name, Enabled, NotifyOnListen, DefaultInboundAction -AutoSize | Out-String; Get-NetConnectionProfile | Format-Table Name, InterfaceAlias, NetworkCategory -AutoSize | Out-String
-          Set-NetFirewallProfile -All -Enabled True -NotifyOnListen True -DefaultInboundAction Block
-          $img = 'mcr.microsoft.com/windows/nanoserver:ltsc2025'; docker pull -q $img; $ipler = @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127|169)\.' } | ForEach-Object IPAddress); "adresler: $($ipler -join ', ')"
-          $v = "$env:APPDATA\Lu Downloader"; New-Item -ItemType Directory $v -Force | Out-Null; '{"settings":{"phoneOn":true,"language":"tr"}}' | Set-Content "$v\state.json"
-          $once = @(Pencereler | ForEach-Object { $_.Current.NativeWindowHandle })
-          Start-Process $exe; Start-Sleep 12; Cek '1-soru'
-          "kendi içinden: $(curl.exe -s -m 5 -o NUL -w '%{http_code}' "http://$($ipler[0]):17846/")"
-          '== yeni pencereler'; $soru = $null
-          foreach ($w in Pencereler) { if ($once -contains $w.Current.NativeWindowHandle) { continue }; $p = (Get-Process -Id $w.Current.ProcessId -ErrorAction SilentlyContinue).ProcessName; "$($w.Current.Name) [$p] $($w.Current.ClassName)"; if ($p -ne 'Lu Downloader') { $soru = $w; Icerik $w } }
-          '== soru yanıtlanmadan dışarıdan'; Disaridan; Kurallar
-          if ($soru) {
-            foreach ($e in $soru.FindAll('Descendants', (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Button)))) { if ($e.Current.Name -match '^(Allow|Allow access)$') { $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); "basıldı: $($e.Current.Name)"; break } }
-            Start-Sleep 3; Cek '2-izin'; '== izin verilince'; Kurallar; Disaridan
-          }
-          '== yalnız özel ağa izin (uygulamanın bugünkü öğüdü)'; Get-NetFirewallApplicationFilter -Program $exe -ErrorAction SilentlyContinue | Get-NetFirewallRule | Remove-NetFirewallRule
-          New-NetFirewallRule -DisplayName lu-ozel -Direction Inbound -Program $exe -Action Allow -Profile Private | Out-Null; Kurallar; Disaridan
-          '== Windows durumu ne kadar sürede öğreniliyor'
-          foreach ($k in 'Get-NetConnectionProfile | ForEach-Object NetworkCategory', "Get-NetFirewallApplicationFilter -Program '$exe' | Get-NetFirewallRule | ForEach-Object { `$_.Action.ToString() + ' ' + `$_.Profile }") { $s = [Diagnostics.Stopwatch]::StartNew(); $c = powershell -NoProfile -Command $k; "$($s.ElapsedMilliseconds) ms: $($c -join '; ')" }
-          $s = [Diagnostics.Stopwatch]::StartNew(); $r = reg query HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules | Select-String 'Lu Downloader'; "$($s.ElapsedMilliseconds) ms reg: $r"
-          $s = [Diagnostics.Stopwatch]::StartNew(); $r = netsh advfirewall show currentprofile; "$($s.ElapsedMilliseconds) ms netsh: $($r -join ' / ')"
-          exit 0
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node test/duvar.js tam
+      - if: always()
+        env: { SEC: duvar }
+        run: ./test/kullanici.ps1
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: gecici-duvar, path: ekran, retention-days: 1 }
+        with: { name: gecici-duvar, path: lu-downloader/ekran, retention-days: 1 }
