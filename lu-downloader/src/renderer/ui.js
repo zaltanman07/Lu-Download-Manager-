@@ -56,6 +56,8 @@ function menu(x, y, items) {
   };
   addEventListener('mousedown', out, true); addEventListener('blur', close);
   el.onclick = (e) => { const b = e.target.closest('button'); if (b) { close(); items[b.dataset.n].run(); } };
+  // Odak fareyi izler: yoksa ilk satırla farenin altındaki satır birlikte seçili görünür, Enter da ötekini çalıştırır.
+  el.onmousemove = (e) => e.target.closest('button:not(:disabled)')?.focus({ preventScroll: true });
   el.onkeydown = (e) => { e.stopPropagation(); const b = $$('button:not(:disabled)', el), i = b.indexOf(document.activeElement); if (['Escape', 'Tab'].includes(e.key)) close(); const s = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (s) { e.preventDefault(); b[(i + s + b.length) % b.length].focus(); } };
   $('button:not(:disabled)', el)?.focus();
 }

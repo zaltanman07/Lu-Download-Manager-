@@ -44,6 +44,8 @@ function errText(e) {
   return (ERR[code] || [e.message || 'Hata', e.message || 'Error'])[i];
 }
 const fmtPct = (n) => (LANG === 'en' ? `${Math.floor(n)}%` : `%${Math.floor(n)}`);
+/** Sayılı ad: İngilizcede tek olan çoğul yazılmaz ("1 file", "2 files"). */
+const fmtCount = (n, k) => `${n} ${n === 1 && LANG === 'en' ? T(k).replace(/s\b/, '') : T(k)}`;
 const nf = (n, d) => n.toLocaleString(LANG, { maximumFractionDigits: d, minimumFractionDigits: d });
 function fmtSize(b) { if (!(b >= 0)) return '—'; const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (b >= 999.5 && i < 4) { b /= 1024; i++; } return `${nf(b, i < 2 || b >= 100 ? 0 : b >= 10 ? 1 : 2)} ${u[i]}`; }
 function fmtSpeed(b) { return fmtSize(Math.max(0, b < 1024 && b > 0 ? 1024 : b)).replace(/^0 B$/, '0 KB') + (LANG === 'en' ? '/s' : '/sn'); }

@@ -104,7 +104,9 @@ function paintSegs(cv, i, h) {
   for (const [a, b] of i.seg || []) g.fillRect(a * cv.width, 0, Math.max(d, (b - a) * cv.width), cv.height);
 }
 function drawDetail() {
-  paintDetail();
+  // Hata nedeni ya da altyazı satırı gelince panel uzar, liste kısalır: görünen seçili satır panelin arkasında kalmasın.
+  const l = $('.list'), [id] = S.sel, y = shown.findIndex((i) => i.id === id) * ROW, acik = y >= l.scrollTop && y + ROW <= l.scrollTop + l.clientHeight;
+  paintDetail(); if (acik && S.sel.size === 1) reach(id);
   $('#toasts').style.setProperty('--det', $('.det').offsetHeight + 'px'); // bildirimler ayrıntı panelini örtmesin
 }
 function paintDetail() {
@@ -117,7 +119,8 @@ function paintDetail() {
   // Hatanın teknik metni ipucunda durur; nedeni yalnızca o metinde yazan türlerde açıkça görünür.
   const why = i.error || {}; if (why.message && why.message !== why.code && why.code !== 'http' && !i.behind) { rowsD[0][2] = `${errText(why)}: ${why.message}`; if (['media', 'ftp', 'torrent'].includes(why.code)) rowsD[0][1] = rowsD[0][2]; }
   if (i.checksumOk) rowsD[0][1] += ` · ${T('Doğrulandı')}`; if (i.extracted) rowsD[0][1] += ` · ${T('Arşiv açıldı')}`; if (i.extracted === false) rowsD[0][1] += ` · ${T('Arşiv açılamadı')}`;
-  const html = rowsD.map(([a, b, t], n) => `<dt>${T(a)}</dt><dd ${!n && b.length > 30 ? 'class="wide"' : ''} title="${esc(t || b)}">${esc(b)}</dd>`).join(''), dl = $('dl', p); if (dl._h !== html && !(getSelection().toString() && dl.contains(getSelection().anchorNode))) { dl.innerHTML = html; dl._h = html; }
+  const uzun = rowsD[0][1].length > 30, tek = (rowsD.length - uzun) % 2 && rowsD.length - 1; // son satırda tek kalan adres satırın tamamını kullanır
+  const html = rowsD.map(([a, b, t], n) => `<dt>${T(a)}</dt><dd class="${!n && uzun ? 'wide' : n && n === tek ? 'tek' : ''}" title="${esc(t || b)}">${esc(b)}</dd>`).join(''), dl = $('dl', p); if (dl._h !== html && !(getSelection().toString() && dl.contains(getSelection().anchorNode))) { dl.innerHTML = html; dl._h = html; }
   i.hist = i.hist || [];
   const max = Math.max(1024, ...i.hist), gh = $('.gh', p).children; gh[0].textContent = T('Hız'); gh[1].textContent = i.status === 'downloading' ? fmtSpeed(i.speed) : '';
   const cv = $('.g', p), d = devicePixelRatio; cv.width = 250 * d; cv.height = 96 * d; const g = cv.getContext('2d'); g.scale(d, d); g.strokeStyle = '#2a2424'; for (const y of [0.5, 48, 95.5]) { g.beginPath(); g.moveTo(0, y); g.lineTo(250, y); g.stroke(); }
@@ -208,7 +211,7 @@ lu.on((t, d) => {
   else if (t === 'toast') toast(errText({ code: d.error, message: d.message }), { bad: true });
   else if (t === 'update' && S.meta) { S.meta.update = d; live?.(); if (d.status === 'ready') toast(`${T('Yeni sürüm hazır')}: ${d.version}`, { action: T('Yeniden başlat ve kur'), run: () => call('installUpdate'), ms: 60000, tag: 'update' }); }
   else if (t === 'tools') { const e = $('[data-tools]'); if (e) e.textContent = d.done ? T('Video inceleniyor') + '…' : `${T('Video araçları hazırlanıyor')}: ${d.label} ${d.total ? fmtPct((d.got / d.total) * 100) : fmtSize(d.got)}`; }
-  else if (t === 'grab') { const e = $('[data-grab]'); if (e) e.textContent = `${T('Taranıyor')}: ${d.pages} ${T('sayfa')}, ${d.files} ${T('dosya')}`; }
+  else if (t === 'grab') { const e = $('[data-grab]'); if (e) e.textContent = `${T('Taranıyor')}: ${fmtCount(d.pages, 'sayfa')}, ${fmtCount(d.files, 'dosya')}`; }
   else if (t === 'countdown') {
     if (!d) { const c = countModal; countModal = null; c?.close(); return; }
     if (!countModal) countModal = modal({ title: T('İndirmeler bitti'), body: `<div class="body count"><b></b><p>${T({ quit: 'saniye sonra uygulama kapanacak', sleep: 'saniye sonra bilgisayar uyku moduna geçecek', shutdown: 'saniye sonra bilgisayar kapanacak' }[d.act])}</p></div>`, foot: `<button class="btn red" data-close>${T('Vazgeç')}</button>`, onClose: () => { if (countModal) { countModal = null; call('cancelCountdown'); } } });

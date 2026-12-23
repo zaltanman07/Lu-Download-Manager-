@@ -152,9 +152,9 @@ function grabDialog() {
     d.close(); addDialog({ links: hit, headers: { Referer: u } });
   };
   const box = $('.projs', d.el);
-  const list = () => { const h = S.meta.projects.length ? `<h4>${T('Kayıtlı taramalar')}</h4>${S.meta.projects.map((p) => `<div class="proj" data-id="${esc(p.id)}"><div><b title="${esc(p.url)}">${esc(p.url)}</b><span class="sub ${p.error ? 'bad' : ''}">${esc(p.error ? errText(p.error) : `${(EVERY().find((x) => x[0] === p.every) || [0, p.every + ' h'])[1]} · ${p.found} ${T('dosya bulundu')}`)}</span></div><button class="ib" data-run aria-label="${T('Şimdi tara')}" title="${T('Şimdi tara')}">${icon('retry', 16)}</button><button class="ib" data-rm aria-label="${T('Sil')}" title="${T('Sil')}">${icon('x', 16)}</button></div>`).join('')}` : ''; if (box._h === h) return; const at = $$('button', box).indexOf(document.activeElement); box.innerHTML = box._h = h; box.hidden = !h; if (at >= 0) $$('button', box)[at]?.focus(); };
+  const list = () => { const h = S.meta.projects.length ? `<h4>${T('Kayıtlı taramalar')}</h4>${S.meta.projects.map((p) => `<div class="proj" data-id="${esc(p.id)}"><div><b title="${esc(p.url)}">${esc(p.url)}</b><span class="sub ${p.error ? 'bad' : ''}">${esc(p.error ? errText(p.error) : `${(EVERY().find((x) => x[0] === p.every) || [0, p.every + ' h'])[1]} · ${fmtCount(p.found, 'dosya bulundu')}`)}</span></div><button class="ib" data-run aria-label="${T('Şimdi tara')}" title="${T('Şimdi tara')}">${icon('retry', 16)}</button><button class="ib" data-rm aria-label="${T('Sil')}" title="${T('Sil')}">${icon('x', 16)}</button></div>`).join('')}` : ''; if (box._h === h) return; const at = $$('button', box).indexOf(document.activeElement); box.innerHTML = box._h = h; box.hidden = !h; if (at >= 0) $$('button', box)[at]?.focus(); };
   const refresh = async () => { S.meta = await lu.call('meta'); list(); }; live = list;
-  box.onclick = async (e) => { const id = e.target.closest('[data-id]')?.dataset.id; if (!id) return; if (e.target.closest('[data-rm]')) await call('removeProject', id); else if (e.target.closest('[data-run]')) { n.textContent = T('Taranıyor') + '…'; const r = await call('runProject', id); n.textContent = r ? `${r.added} ${T('yeni dosya')}` : ''; } else return; refresh(); };
+  box.onclick = async (e) => { const id = e.target.closest('[data-id]')?.dataset.id; if (!id) return; if (e.target.closest('[data-rm]')) await call('removeProject', id); else if (e.target.closest('[data-run]')) { n.textContent = T('Taranıyor') + '…'; const r = await call('runProject', id); n.textContent = r ? fmtCount(r.added, 'yeni dosya') : ''; } else return; refresh(); };
   $('[name=every]', d.el).onchange = name;
   refresh();
   b.onclick = run;
@@ -279,10 +279,10 @@ function settingsDialog(tab = settingsTab) {
     $('section', b).scrollTop = top; if (at >= 0) all()[at]?.focus(); // odak aynı sırada kalır: eklenen satırda adına, silinende bir sonrakine geçer
     qr();
   };
-  live = () => { // yazılmakta olan kutulara dokunmaz
-    const n = document.createElement('div'); n.innerHTML = pages[tab](); const z = $$('[data-live]', n);
-    $$('[data-live]', b).forEach((x, i) => { if (x.outerHTML === z[i].outerHTML) return; const f = x.contains(document.activeElement); x.replaceWith(z[i]); if (f) $('button', z[i])?.focus(); });
-    for (const x of $$('.sw input', b)) x.checked = $(`[data-k="${x.dataset.k}"]`, n).checked;
+  live = () => { // yazılmakta olan kutulara dokunmaz; tıklanan sekme (tab) henüz çizilmemiş olabilir, ekrandaki yenilenir
+    const n = document.createElement('div'); n.innerHTML = pages[$('section', b).dataset.t](); const z = $$('[data-live]', n);
+    $$('[data-live]', b).forEach((x, i) => { if (!z[i] || x.outerHTML === z[i].outerHTML) return; const f = x.contains(document.activeElement); x.replaceWith(z[i]); if (f) $('button', z[i])?.focus(); });
+    for (const x of $$('.sw input', b)) { const y = $(`[data-k="${x.dataset.k}"]`, n); if (y) x.checked = y.checked; }
   };
   const fresh = async () => { S.meta = await lu.call('meta'); if (LANG !== S.meta.locale) { LANG = S.meta.locale; renderShell(); } else { renderRail(); renderStat(); draw2(); } draw(); };
   const words = (x) => x.split(/[\s,;]+/).filter(Boolean);
@@ -293,7 +293,7 @@ function settingsDialog(tab = settingsTab) {
     if (k) { const v = t.type === 'checkbox' ? t.checked : t.type === 'number' ? Number(t.value) : t.value; const [a, c] = k.split('.'); await call('setSettings', c ? { [a]: { ...s()[a], [c]: v } } : { [a]: v }); if (['proxyMode', 'phoneOn', 'phonePort', 'bridgePort', 'autoConnections'].includes(k)) await fresh(); else if (k === 'language') { d.close(); await fresh(); settingsDialog(tab); } else S.meta = await lu.call('meta');
       if (['number', 'time'].includes(t.type) && t.isConnected) t.value = c ? s()[a][c] : s()[a]; } // sınırların dışında kalan değer düzeltilmiş olabilir
     else if ('upkey' in t.dataset) { await call('setUpdateKey', t.value); await fresh(); }
-    else if (t.closest('[data-c]')) { await call('setCategories', cats()); S.meta = await lu.call('meta'); if (t.dataset.f === 'name' && !t.value.trim()) t.value = T(S.meta.categories.find((x) => x.id === t.closest('[data-c]').dataset.c).name); }
+    else if (t.closest('[data-c]')) { await call('setCategories', cats()); S.meta = await lu.call('meta'); if (t.dataset.f === 'name' && !t.value.trim()) t.value = T(S.meta.categories.find((x) => x.id === t.closest('[data-c]').dataset.c)?.name || ''); } // arada silinmiş olabilir
     else if (t.closest('[data-l]')) { const r = t.closest('[data-l]'); if (r.dataset.l) await call('setLogins', logins()); else if ($$('input', r).every((x) => x.value.trim())) { await call('setLogins', logins()); await fresh(); } } // yeni satır dolunca kaydet, unutulmasın
   });
   b.addEventListener('click', async (e) => {
@@ -317,7 +317,7 @@ function palette() {
     ['plus', 'Yeni indirme', () => addDialog()], ['clip', 'Panodan indir', fromClip], ['globe', 'Site tarayıcı', grabDialog], ['play', 'Tümünü sürdür', () => call('resumeAll')], ['pause', 'Tümünü duraklat', () => call('pauseAll')], ['gauge', 'Hız sınırı', ACT.limit], ['folder', 'İndirme klasörünü aç', () => call('openBase')], ['check', 'Tamamlananları temizle', () => call('clearCompleted')], ['list', 'Listeyi içe aktar', importList], ['list', 'Listeyi dışa aktar', () => call('exportList')], ['globe', 'Telefondan gönder', () => settingsDialog('Telefon')], ['chart', 'İstatistik', statsDialog], ['gear', 'Ayarlar', () => settingsDialog()], ['wait', 'Yeni kuyruk', () => queueDialog()],
   ].map(([i, t, run]) => ({ i, t: T(t), run }));
   const d = modal({ title: T('Komut ara'), cls: 'pal', body: `<input placeholder="${T('Komut ara')}" aria-label="${T('Komut ara')}"><div class="l"></div>` }), inp = $('input', d.el), l = $('.l', d.el); let hit = [], n = 0;
-  const draw = () => { const w = fold(inp.value.trim()); hit = [...cmds, ...(w.length > 1 ? [...S.items.values()].slice(0, 5000).map((x) => ({ i: x.category in P ? x.category : 'other', t: x.name, run: () => { S.q = $('#q').value = ''; setView('all'); select(x.id); $('.list').focus(); } })) : [])].filter((c) => fold(c.t).includes(w)).slice(0, 12); n = Math.min(n, Math.max(0, hit.length - 1)); l.innerHTML = hit.map((c, i) => `<button tabindex="-1" class="nav ${i === n ? 'on' : ''}" data-i="${i}">${icon(c.i)}<span>${esc(c.t)}</span></button>`).join('') || `<div class="sub">${T('Sonuç yok')}</div>`; $('.on', l)?.scrollIntoView({ block: 'nearest' }); };
+  const draw = () => { const w = fold(inp.value.trim()); hit = [...cmds, ...(w.length > 1 ? [...S.items.values()].slice(0, 5000).map((x) => ({ i: x.category in P ? x.category : 'other', t: x.name, run: () => { S.q = $('#q').value = ''; setView('all'); select(x.id); $('.list').focus(); } })) : [])].filter((c) => fold(c.t).includes(w)).slice(0, cmds.length); n = Math.min(n, Math.max(0, hit.length - 1)); l.innerHTML = hit.map((c, i) => `<button tabindex="-1" class="nav ${i === n ? 'on' : ''}" data-i="${i}">${icon(c.i)}<span>${esc(c.t)}</span></button>`).join('') || `<div class="sub">${T('Sonuç yok')}</div>`; $('.on', l)?.scrollIntoView({ block: 'nearest' }); };
   const run = (i) => { const c = hit[i]; if (c) { d.close(); c.run(); } };
   inp.oninput = () => { n = 0; draw(); }; inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); run(n); } const s = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (s && hit.length) { e.preventDefault(); n = (n + s + hit.length) % hit.length; draw(); } };
   l.onclick = (e) => { const b = e.target.closest('button'); if (b) run(b.dataset.i); }; draw();
