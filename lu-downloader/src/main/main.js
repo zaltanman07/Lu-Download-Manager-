@@ -362,6 +362,7 @@ const api = {
   reveal: (id) => { const it = item(id); if (it.path && fs.existsSync(it.path)) shell.showItemInFolder(it.path); else if (fs.existsSync(it.dir)) shell.openPath(it.dir); else throw Object.assign(new Error(), { code: 'missing' }); },
   openBase: () => { fs.mkdirSync(m.settings.baseDir, { recursive: true }); return shell.openPath(m.settings.baseDir); },
   copy: (t) => { ownClip = String(t); return clipboard.writeText(ownClip); },
+  edit: (n) => { if (win && ['cut', 'copy', 'paste', 'selectAll'].includes(n)) win.webContents[n](); }, // yazı kutusunun sağ tık menüsü
   pickDir: async (d) => { const r = await dialog.showOpenDialog(win, { defaultPath: d || m.settings.baseDir, properties: ['openDirectory', 'createDirectory'] }); return r.canceled ? null : r.filePaths[0]; },
   exportList: async () => { const r = await dialog.showSaveDialog(win, { defaultPath: 'lu-liste.txt' }); if (r.canceled) return false; await fs.promises.writeFile(r.filePath, m.exportList()); return true; },
   importList: async () => {

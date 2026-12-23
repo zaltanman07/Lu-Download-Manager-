@@ -1,7 +1,7 @@
 'use strict';
 const S = { items: new Map(), sel: new Set(), view: 'all', q: '', sort: { k: 'order', d: -1 }, meta: null, history: [], speed: 0, active: 0, anchor: null, cur: null, at: 0 };
 const ROW = 60, rows = new Map();
-let shown = [], countModal = null, pressed = null;
+let shown = [], countModal = null, pressed = null, first = null;
 
 const VIEWS = { all: () => true, active: (i) => ['downloading', 'verifying'].includes(i.status), waiting: (i) => ['queued', 'paused'].includes(i.status), done: (i) => i.status === 'completed', failed: (i) => i.status === 'error' };
 const test = (v) => VIEWS[v] || (v.startsWith('c:') ? (i) => i.category === v.slice(2) : (i) => i.queue === v.slice(2) && i.status !== 'completed');
@@ -159,7 +159,8 @@ function select(id, e = {}) {
 function reach(id) { const l = $('.list'), y = shown.findIndex((i) => i.id === id) * ROW; if (y < 0) return; if (y < l.scrollTop) l.scrollTop = y; else if (y + ROW > l.scrollTop + l.clientHeight) l.scrollTop = y + ROW - l.clientHeight; }
 
 document.addEventListener('click', (e) => {
-  const r = e.target.closest('.row'); if (e.detail < 2) pressed = e.target.closest('button') ? null : r?.dataset.id; else if (pressed && r && r.dataset.id !== pressed) return; // çift tıkın ikincisi: ayrıntı paneli açılınca satırlar kayar
+  const r = e.target.closest('.row'), id = r?.dataset.id;
+  if (e.detail !== 2) { first = id; pressed = e.target.closest('button') ? null : id; } else if (first && id && id !== first) return; // çift tıkın ikincisi: ayrıntı paneli açılınca satırlar kayar, silinen satırın yerine alttaki gelir
   const a = e.target.closest('#app [data-a]'); if (a) return ACT[a.dataset.a](a);
   const v = e.target.closest('[data-v]'); if (v) return setView(v.dataset.v);
   const s = e.target.closest('[data-s]'); if (s && s.closest('.cols')) { const k = s.dataset.s; S.sort = { k, d: S.sort.k === k ? -S.sort.d : k === 'name' || k === 'eta' ? 1 : -1 }; renderCols(); return draw2(); }
@@ -170,6 +171,11 @@ document.addEventListener('dblclick', () => { const i = S.items.get(pressed); if
 // Yer darlığından kesilen yazının tamamı üzerine gelince görünür.
 document.addEventListener('mouseover', ({ target: x }) => { if (x.title && x.title !== x._t) return; if (x.scrollWidth > x.clientWidth && getComputedStyle(x).textOverflow === 'ellipsis') x.title = x._t = x.textContent; else if (x._t) { x._t = ''; x.removeAttribute('title'); } });
 document.addEventListener('contextmenu', (e) => {
+  const f = e.target.closest('input:not([type=checkbox]),textarea'), yazi = getSelection().toString();
+  if (f || (yazi && e.target.closest('.det,.modal'))) {
+    const at = e.clientX || e.clientY ? [e.clientX, e.clientY] : [f.getBoundingClientRect().left + 12, f.getBoundingClientRect().bottom], on = f ? f.type !== 'password' && f.selectionStart !== f.selectionEnd || f.selectionStart === null : true, is = (n) => () => call('edit', n);
+    return menu(...at, f ? [{ t: T('Kes'), k: 'Ctrl+X', off: !on, run: is('cut') }, { t: T('Kopyala'), k: 'Ctrl+C', off: !on, run: is('copy') }, { t: T('Yapıştır'), k: 'Ctrl+V', run: is('paste') }, 0, { t: T('Tümünü seç'), k: 'Ctrl+A', run: is('selectAll') }] : [{ t: T('Kopyala'), k: 'Ctrl+C', run: () => call('copy', yazi) }]);
+  }
   const r = e.target.closest('.row'); if (r) { if (!S.sel.has(r.dataset.id)) select(r.dataset.id); return itemMenu(e.clientX, e.clientY); }
   // Klavyedeki menü tuşu
   if (e.target.closest('.list') && S.sel.size && !e.button) { const b = (rows.get(S.cur) || $('.row.sel') || $('.list')).getBoundingClientRect(); return itemMenu(b.left + 60, b.top + 40); }

@@ -28,7 +28,7 @@ function modal({ title, body, foot = '', wide, cls = '', onClose, focus }) {
   el.innerHTML = `<div class="modal ${wide ? 'wide' : ''} ${cls}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><header><h2>${esc(title)}</h2><button class="ib" data-close aria-label="${T('Kapat')}">${icon('x')}</button></header><div class="body">${body}</div>${foot ? `<footer>${foot}</footer>` : ''}</div>`;
   const close = () => { if (!el.isConnected) return; el.remove(); document.removeEventListener('keydown', key, true); onClose && onClose(); if (back && back.isConnected) back.focus(); };
   const key = (e) => {
-    if ($('#layer').lastElementChild !== el) return;
+    if ($('#layer').lastElementChild !== el || $('.menu')) return; // açık menünün tuşları onundur
     if (e.key === 'Escape') { e.stopPropagation(); close(); }
     // Kutudayken Enter (metin alanında Ctrl+Enter) asıl düğmeye basar.
     if (e.key === 'Enter' && !e.isComposing && (e.ctrlKey || e.metaKey || (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox'))) { const g = $('footer .go', el); if (g) { e.preventDefault(); e.stopPropagation(); if (!g.disabled) g.click(); } }
