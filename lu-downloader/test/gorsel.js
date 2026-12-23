@@ -45,6 +45,7 @@ function audit() {
       if (e.tagName === 'BUTTON' && !e.innerText.trim() && !e.getAttribute('aria-label')) bad.push('adsız düğme: ' + e.outerHTML.slice(0, 80));
     }
   }
+  const isik = [...document.querySelectorAll('.menu button')].filter((b) => rgb(getComputedStyle(b).backgroundColor)[3]); if (isik.length > 1) bad.push('menüde birden çok satır vurgulu: ' + isik.map((b) => b.innerText).join(', '));
   if (tepe.size > 1) bad.push(`ad satırdan satıra kayıyor (${[...tepe]} piksel)`);
   const head = [...document.querySelectorAll('.cols>*')], line = document.querySelector('.list .row'); // sütun başlıkları altındaki değerlerle aynı hizada mı?
   if (line && !document.querySelector('.back')) head.forEach((h, i) => { const c = line.children[i]; if (i && vis(h) && c && Math.abs(h.getBoundingClientRect().left - c.getBoundingClientRect().left) > 1) bad.push(`sütun kaymış (${h.innerText}): ${h.getBoundingClientRect().left} / ${c.getBoundingClientRect().left}`); });
