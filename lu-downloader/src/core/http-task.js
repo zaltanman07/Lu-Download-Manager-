@@ -105,7 +105,7 @@ class HttpTask {
   /** Takılan bağlantıyı koparır; bağlantı kaldığı yerden yeniden kurulur. */
   watch() {
     const now = steady(), pooled = !!this.finish, others = now - this.lastData < 1500 || this.running < this.maxWorkers;
-    if (this.fh && !(this.looks = (this.looks + 1) % 5)) partSize(this.item.partPath).then((n) => { if (n < 0) throw new LuError('disk', 'yarım dosya silinmiş', { fatal: true }); }).catch((e) => { for (const w of this.workers) w.kill(e); }); // silinen dosyaya boşuna indirilmesin
+    if (this.fh && !(this.looks = (this.looks + 1) % 5)) partSize(this.item.partPath).then((n) => { if (n < 0) for (const w of this.workers) w.kill(new LuError('disk', 'yarım dosya silinmiş', { fatal: true })); }, () => {}); // silinen dosyaya boşuna indirilmesin
     if (pooled && this.live) this.drop(SILENT_MS);
     for (const w of this.workers) {
       if (!w.waitingSince) continue;
