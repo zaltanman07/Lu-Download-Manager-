@@ -33,6 +33,7 @@ function renderShell() {
   renderRail(); renderCols(); renderStat(); draw2();
 }
 function renderRail() {
+  if (/^[cq]:/.test(S.view) && ![...S.meta.categories.map((x) => 'c:' + x.id), ...S.meta.queues.map((x) => 'q:' + x.id)].includes(S.view)) return setView('all'); // bakılan kategori ya da kuyruk silinmiş
   const n = {}, c = {}, q = {}, num = [];
   for (const i of S.items.values()) { for (const v in VIEWS) if (VIEWS[v](i)) n[v] = (n[v] || 0) + 1; c[i.category] = (c[i.category] || 0) + 1; if (i.status !== 'completed') q[i.queue] = (q[i.queue] || 0) + 1; }
   const b = (v, ic, t, k, off) => num.push(k || '') && `<button class="nav ${S.view === v ? 'on' : ''} ${off ? 'off' : ''}" data-v="${esc(v)}" ${S.view === v ? 'aria-current="page"' : ''}>${icon(ic)}<span>${esc(T(t))}</span><em></em></button>`;
@@ -197,7 +198,7 @@ lu.on((t, d) => {
   else if (t === 'done' && document.hasFocus()) toast(`${d.name}: ${T('Tamamlandı')}`, { action: T('Aç'), run: () => call('open', d.id), tag: 'done' });
   else if (t === 'opening') toast(T('Dosya diske işleniyor, birazdan açılacak'), { tag: 'open' });
   else if (t === 'toast') toast(errText({ code: d.error, message: d.message }), { bad: true });
-  else if (t === 'update' && S.meta) { S.meta.update = d; const e = $('.upst'); if (e) e.textContent = updateText(); if (d.status === 'ready') toast(`${T('Yeni sürüm hazır')}: ${d.version}`, { action: T('Yeniden başlat ve kur'), run: () => call('installUpdate'), ms: 60000, tag: 'update' }); }
+  else if (t === 'update' && S.meta) { S.meta.update = d; live?.(); if (d.status === 'ready') toast(`${T('Yeni sürüm hazır')}: ${d.version}`, { action: T('Yeniden başlat ve kur'), run: () => call('installUpdate'), ms: 60000, tag: 'update' }); }
   else if (t === 'tools') { const e = $('[data-tools]'); if (e) e.textContent = d.done ? T('Video inceleniyor') + '…' : `${T('Video araçları hazırlanıyor')}: ${d.label} ${d.total ? fmtPct((d.got / d.total) * 100) : fmtSize(d.got)}`; }
   else if (t === 'grab') { const e = $('[data-grab]'); if (e) e.textContent = `${T('Taranıyor')}: ${d.pages} ${T('sayfa')}, ${d.files} ${T('dosya')}`; }
   else if (t === 'countdown') {
@@ -209,7 +210,7 @@ lu.on((t, d) => {
     for (const i of d.items) { const o = S.items.get(i.id); i.hist = o?.hist || []; if (i.status === 'downloading') { i.hist.push(i.speed); if (i.hist.length > 120) i.hist.shift(); } if (!o || o.status !== i.status || o.category !== i.category || o.queue !== i.queue || o.order !== i.order || o.name !== i.name) order = true; S.items.set(i.id, i); }
     for (const id of d.removed) { order = S.items.delete(id) || order; }
     S.speed = d.speed; S.active = d.active; S.history = d.history; if (d.early && addOpen) addOpen.early(d.early);
-    if (d.meta) { S.meta = d.meta; if (LANG !== d.meta.locale) { LANG = d.meta.locale; return renderShell(); } }
+    if (d.meta) { S.meta = d.meta; if (LANG !== d.meta.locale) { LANG = d.meta.locale; return renderShell(); } live?.(); }
     if (order || d.meta) renderRail(); renderStat();
     if (order || (d.items.length && ['speed', 'eta', 'size'].includes(S.sort.k))) draw2(); else if (d.items.length) { const m = new Map(d.items.map((i) => [i.id, i])); shown = shown.map((i) => m.get(i.id) || i); drawRows(); drawDetail(); }
   }

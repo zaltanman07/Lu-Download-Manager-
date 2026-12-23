@@ -123,7 +123,7 @@ const parts = {
       const f = (await u.named('Deneme')).id; await call('pause', [f]); await wait(async () => (await u.named('Deneme')).status === 'paused'); await w.waitForTimeout(700); await w.evaluate((id) => { Object.assign(S.items.get(id), { subs: [{ lang: 'tr', auto: true }, { lang: 'en', bad: true }, { lang: '' }] }); S.sel = new Set([id]); paintDetail(); }, f); assert.match(await w.innerText('.det, #detail, [data-id] dl'), /Altyazı\s+Türkçe \(otomatik\), İngilizce \(alınamadı\), Dili belirsiz/);
       await call('remove', has((await u.items()).map((i) => i.id))); await call('setSettings', { subs: true, subLang: 'tr', subLang2: 'en', subsMode: 'file', maxConcurrent: 3 }); s.delay = 0; void mesgul;
     });
-    await t(u, 'eklenti bağlantı noktası dolu olunca uyarıyor', async () => { const net = require('net'), x = net.createServer().listen(port + 90, '127.0.0.1'); await tab('Tarayıcı'); await w.fill('[data-k=bridgePort]', String(port + 90)); await w.press('[data-k=bridgePort]', 'Tab'); await wait(async () => (await meta()).bridge.error); x.close(); await call('setSettings', { bridgePort: port }); await wait(async () => !(await meta()).bridge.error); });
+    await t(u, 'eklenti bağlantı noktası dolu olunca uyarıyor', async () => { const net = require('net'), x = net.createServer().listen(port + 90, '127.0.0.1'); await tab('Tarayıcı'); await w.fill('[data-k=bridgePort]', String(port + 90)); await w.press('[data-k=bridgePort]', 'Tab'); await wait(async () => (await meta()).bridge.error); await w.waitForSelector('.f:has([data-k=bridgePort]) small:has-text("Bağlantı noktası kullanımda")'); x.close(); await call('setSettings', { bridgePort: port }); await wait(async () => !(await meta()).bridge.error); });
     return u;
   },
   async pencere(s) {
@@ -249,6 +249,42 @@ const parts = {
     });
     await t(u, 'Shift+tıktan sonra Shift+ok seçimi ucundan büyütüyor', async () => {
       await tepe(); const l = await w.locator('.list').boundingBox(), tik = (n) => w.mouse.click(l.x + 90, l.y + 20 + 60 * n); await tik(0); await w.keyboard.down('Shift'); await tik(3); await w.keyboard.up('Shift'); eq((await secili()).n, 4); await u.key('Shift+ArrowDown'); eq((await secili()).n, 5);
+    });
+    const tab = async (p) => { await u.clear(); await w.click('.rail [data-a=settings]'); await w.click(`[data-p="${p}"]`); await w.waitForSelector(`.nav.on[data-p="${p}"]`); }, odak = () => w.evaluate(() => { const { p, k, a, f } = document.activeElement.dataset; return p || k || a || f || document.activeElement.tagName; });
+    const boy = async (W, H) => { await u.app.evaluate(({ BrowserWindow }, z) => BrowserWindow.getAllWindows().find((x) => x.isResizable()).setContentSize(...z), [W, H]); await w.waitForFunction((x) => Math.abs(innerWidth - x) < 3, W); await ms(80); };
+    await t(u, 'ayarlar açılıp sekme değişince arkadaki liste başa sarmıyor', async () => {
+      await tepe(); await w.evaluate(() => { $('.list').scrollTop = 900; }); await tab('Video'); await tab('Genel'); await u.clear(); eq(await w.evaluate(() => $('.list').scrollTop), 900);
+    });
+    await t(u, 'ayarlar: klavye odağı ve kaydırma, sekmede, anahtarda ve kapanınca yerinde kalıyor', async () => {
+      await w.focus('.rail [data-a=settings]'); await u.key('Enter'); await w.focus('[data-p="İndirme"]'); await u.key('Enter'); await w.waitForSelector('[data-k=maxConcurrent]'); await ms(100); eq(await odak(), 'İndirme');
+      const top = () => w.evaluate(() => $('.set section').scrollTop); await w.evaluate(() => { $('.set section').scrollTop = 30; }); await w.focus('[data-k=autoConnections]'); const y = await top(); assert.ok(y > 0); await u.key('Space'); await w.waitForSelector('[data-k=connections]'); await ms(100); eq([await odak(), await top()], ['autoConnections', y]); await u.key('Space'); await u.esc(); eq(await odak(), 'settings');
+    });
+    await t(u, 'açık ayarlar: eklenti bağlanınca "Bağlı" yazıyor', async () => {
+      await tab('Tarayıcı'); await w.waitForSelector('h4:has-text("Bağlı değil")'); const { token } = JSON.parse(fs.readFileSync(path.join(data, 'bridge.json'))); await fetch(`http://127.0.0.1:${port}/ping`, { method: 'POST', headers: { 'x-lu-token': token }, body: '{}' }); await w.waitForSelector('h4:text-is("Tarayıcı eklentisi: Bağlı")', { timeout: 2500 });
+    });
+    await t(u, 'açık ayarlar: yeni sürüm hazır olunca kurma düğmesi geliyor', async () => {
+      await tab('Genel'); await u.app.evaluate(({ BrowserWindow }) => { for (const x of BrowserWindow.getAllWindows()) x.webContents.send('lu', 'update', { status: 'ready', version: '9.9.9' }); }); await w.waitForSelector('.modal .upin', { timeout: 2500 });
+    });
+    await t(u, 'açık ayarlar: mini pencere kendi düğmesiyle kapanınca anahtarı da kapanıyor', async () => {
+      await call('setSettings', { miniWindow: true }); await tab('Genel'); eq(await w.isChecked('[data-k=miniWindow]'), true); const m = await wait(() => u.app.windows().find((x) => x.url().endsWith('mini.html'))); await m.click('#x'); await wait(async () => !(await w.isChecked('[data-k=miniWindow]')), 2500);
+    });
+    await t(u, 'kayıtlı tarama bitince bulduğu dosya sayısı görünüyor', async () => {
+      s.route = (q, r) => { if (q.url !== '/sayfa/') return false; setTimeout(() => { r.setHeader('Content-Type', 'text/html'); r.end('<a href="a1.zip">a</a><a href="b1.zip">b</a>'); }, 500); return true; }; await w.click('[data-a=grab]'); await w.fill('.modal [name=url]', s.url + '/sayfa/'); await w.selectOption('.modal [name=every]', '24'); await w.click('.modal .go');
+      await w.waitForSelector('.proj:has-text("2 dosya bulundu")', { timeout: 4000 }); s.route = null; await call('removeProject', (await u.meta()).projects[0].id);
+    });
+    await t(u, 'site tarayıcı: tararken düğme "Durdur" kalıyor, adres boşken "Tara" kutuya götürüyor', async () => {
+      s.route = (q, r) => { if (q.url !== '/bekle/') return false; setTimeout(() => r.end(), 2500); return true; }; await w.click('[data-a=grab]'); await w.click('.modal .go'); eq(await w.evaluate(() => document.activeElement.name), 'url');
+      await w.fill('.modal [name=url]', s.url + '/bekle/'); await w.click('.modal .go'); await w.waitForSelector('.modal .go:text-is("Durdur")'); await w.selectOption('.modal [name=every]', '24'); eq(await w.innerText('.modal .go'), 'Durdur'); await w.click('.modal .go'); await w.waitForSelector('.modal .go:text-is("Kaydet ve tara")'); s.route = null;
+    });
+    await t(u, 'küçük pencerede eklenen kategori görünüyor, adı hemen yazılabiliyor', async () => {
+      await boy(760, 480); try { await tab('Kategoriler'); const n = await w.locator('[data-c]').count(); await w.click('.addc'); await wait(async () => (await w.locator('[data-c]').count()) === n + 1); await ms(100); eq(await odak(), 'name');
+        eq(await w.evaluate(() => { const a = $$('[data-c]').pop(), q = a.getBoundingClientRect(), z = $('.set section').getBoundingClientRect(); return a.contains(document.activeElement) && q.top >= z.top && q.bottom <= z.bottom; }), true); } finally { await boy(1180, 760); }
+    });
+    await t(u, 'bakılan kategori silinince liste boş kalmıyor, "Tümü" açılıyor', async () => {
+      const id = (await u.meta()).categories.at(-1).id; await u.clear(); await w.click(`[data-v="c:${id}"]`); eq(await w.locator('.row').count(), 0); await tab('Kategoriler'); await w.click(`[data-c="${id}"] [data-del]`); await w.waitForSelector(`[data-c="${id}"]`, { state: 'detached' }); await u.clear(); eq([await w.locator('.nav.on[data-v=all]').count(), await w.locator('.row').count() > 0], [1, true]);
+    });
+    await t(u, 'eksik yazılan site girişi + düğmesiyle silinmiyor', async () => {
+      await tab('Ağ'); await w.fill('[data-l=""] [data-f=host]', 'ornek.com'); await w.click('.addl'); await ms(200); eq([await w.inputValue('[data-l=""] [data-f=host]'), await odak()], ['ornek.com', 'user']); await w.fill('[data-l=""] [data-f=user]', 'ali'); await w.click('.addl'); await w.waitForSelector('[data-l]:not([data-l=""]) [data-f=host]'); await ms(100); eq(await odak(), 'host'); await call('setLogins', []);
     });
     await t(u, 'kota başka gün bitiyorsa çubukta günü de yazıyor', async () => {
       const yazi = (d) => w.evaluate((x) => { const q = S.meta.quotaUntil; S.meta.quotaUntil = x; renderStat(); const s = $('[data-a=quota]').textContent; S.meta.quotaUntil = q; renderStat(); return s; }, d.getTime()), ay = (d) => d.toLocaleString('tr', { month: 'short' });

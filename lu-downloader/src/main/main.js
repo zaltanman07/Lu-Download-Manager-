@@ -256,7 +256,7 @@ const headersOf = (b) => ({ Referer: b.referer, 'User-Agent': b.userAgent });
 /** Eklentinin istekleri. b.file: tarayıcının zaten indirmeye başladığı dosya; Lu alamayacaksa reddedilir ve tarayıcı sürdürür. */
 async function fromBrowser(url, b) {
   const s = m.settings, bad = (code) => Object.assign(new Error(), { code });
-  if (url === '/ping') return { ok: true, minKB: s.browserMinKB, skip: s.browserSkip, lang: tr() ? 'tr' : 'en', version: app.getVersion() };
+  if (url === '/ping') { metaDirty = true; return { ok: true, minKB: s.browserMinKB, skip: s.browserSkip, lang: tr() ? 'tr' : 'en', version: app.getVersion() }; } // "Bağlı" yazısı hemen görünsün
   if (url === '/batch') {
     const links = (Array.isArray(b.links) ? b.links : []).filter((u) => typeof u === 'string' && kindOf(u)).slice(0, 5000), by = b.cookies && typeof b.cookies === 'object' ? b.cookies : {};
     if (!links.length) return { ok: true, count: 0 };
