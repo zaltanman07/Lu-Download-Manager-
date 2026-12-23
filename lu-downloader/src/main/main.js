@@ -170,6 +170,14 @@ function notify(title, body, click) {
   } catch (e) { report(e); }
 }
 
+/** Art arda bitenler bildirim yağdırmasın: ilki hemen çıkar, kalanı akış durunca tek bildirimde söylenir. */
+const flow = {};
+function notifyFlow(kind, title, name, many, click) {
+  if (!m.settings.notifications || (win && win.isFocused())) return;
+  const f = (flow[kind] ||= { n: -1 }); f.n++; clearTimeout(f.t); if (!f.n) notify(title, name, click);
+  f.t = setTimeout(() => { delete flow[kind]; if (f.n > 0 && !(win && win.isFocused())) notify(title, f.n > 1 ? many(f.n) : name, f.n > 1 ? showWindow : click); }, 4000);
+}
+
 // ── Hepsi bitince ────────────────────────────────────────
 function startCountdown() {
   if (whenDone === 'none' || countdown) return;
@@ -389,8 +397,8 @@ app.whenReady().then(async () => {
   m.on('trash', (p) => shell.trashItem(p).catch(() => {}));
   m.on('tools', (p) => { send('tools', p); if (p.done) metaDirty = true; }); m.on('grab', (p) => send('grab', p));
   m.on('saveError', (e) => send('toast', { error: 'disk', message: e }));
-  m.on('done', (it) => { metaDirty = true; send('done', { id: it.id, name: it.name }); if (m.settings.notifications && !(win && win.isFocused())) notify(L('İndirme tamamlandı', 'Download complete'), it.name, () => { if (it.path) shell.showItemInFolder(it.path); }); });
-  m.on('failed', (it) => { if (m.settings.notifications && !(win && win.isFocused())) notify(L('İndirme başarısız', 'Download failed'), it.name, showWindow); });
+  m.on('done', (it) => { metaDirty = true; send('done', { id: it.id, name: it.name }); notifyFlow('done', L('İndirme tamamlandı', 'Download complete'), it.name, (n) => L(`${n} dosya daha indi`, `${n} more files downloaded`), () => { if (it.path) shell.showItemInFolder(it.path); }); });
+  m.on('failed', (it) => notifyFlow('failed', L('İndirme başarısız', 'Download failed'), it.name, (n) => L(`${n} dosya daha indirilemedi`, `${n} more files failed`), showWindow));
   m.on('idle', startCountdown);
   loadSecrets();
   phone = new Phone({ token: secret.phone, lang: () => (tr() ? 'tr' : 'en'), onLinks: fromPhone, status: () => [...m.tasks.keys()].map((id) => m.items.get(id)).filter(Boolean).slice(0, 20).map((i) => ({ name: i.name, done: i.size > 0 ? Math.min(1, i.downloaded / i.size) : null })) });

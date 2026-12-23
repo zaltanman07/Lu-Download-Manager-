@@ -322,6 +322,11 @@ const parts = {
       await birak(s.url + '/taze.zip'); await wait(() => w.evaluate(() => $('.modal [name=url]').value || document.querySelectorAll('.modal').length > 1)); eq([await u.modal(), await w.inputValue('.modal [name=url]')], [1, s.url + '/taze.zip']); await u.clear(); await call('remove', [id]);
     });
     await t(u, 'içinde bağlantı olmayan bir şey bırakınca sessiz kalmıyor', async () => { await birak(''); await w.waitForSelector('.toast:has-text("Bağlantı bulunamadı")', { timeout: 2000 }); });
+    await t(u, 'art arda biten dosyalar tek tek bildirim yağdırmıyor', async () => {
+      await u.app.evaluate(({ Notification, BrowserWindow }) => { globalThis.nt = []; Notification.isSupported = () => true; Notification.prototype.show = function () { globalThis.nt.push(`${this.title}: ${this.body}`); }; for (const x of BrowserWindow.getAllWindows()) x.isFocused = () => false; }); const nt = () => u.app.evaluate(() => globalThis.nt);
+      const veri = s.data; s.data = DATA.subarray(0, 5000); const bitti = (n) => wait(async () => (await u.items()).filter((i) => /^sel\d/.test(i.name) && i.status === 'completed').length === n, 20000); await call('addMany', Array.from({ length: 20 }, (_, i) => ({ url: `${s.url}/sel${i}.zip` })), {}); await bitti(20); await wait(async () => (await nt()).length > 1, 9000); await ms(400);
+      const l = await nt(); eq([l.length, l[1]], [2, 'İndirme tamamlandı: 19 dosya daha indi']); await u.add(s.url + '/sel20.zip'); await bitti(21); await wait(async () => (await nt()).length === 3, 2000); eq((await nt())[2], 'İndirme tamamlandı: sel20.zip'); s.data = veri; await call('remove', (await u.items()).filter((i) => /^sel/.test(i.name)).map((i) => i.id));
+    });
     await t(u, 'kota başka gün bitiyorsa çubukta günü de yazıyor', async () => {
       const yazi = (d) => w.evaluate((x) => { const q = S.meta.quotaUntil; S.meta.quotaUntil = x; renderStat(); const s = $('[data-a=quota]').textContent; S.meta.quotaUntil = q; renderStat(); return s; }, d.getTime()), ay = (d) => d.toLocaleString('tr', { month: 'short' });
       const son = new Date(Date.now() + 12 * 864e5), bu = new Date(new Date().setHours(23, 59)); assert.ok((await yazi(son)).includes(`${son.getDate()} ${ay(son)}`), await yazi(son)); assert.ok(!(await yazi(bu)).includes(ay(bu)), await yazi(bu));
