@@ -19,6 +19,12 @@ function ver(st, r, a, e, { data = DATA, son = e, bas = {}, bitir = true, uzunlu
 /** Yarıda duraklatılmış indirme */
 async function yarim(m, url, inen = 3e6) { const id = m.add({ url }), it = m.items.get(id); await until(() => it.downloaded > inen); m.pause(id); await until(() => !m.tasks.size); return { id, it, vardi: it.downloaded }; }
 
+test('durdurulan indirmenin hız sınırında ayırdığı süre arkadakini bekletmiyor', async () => {
+  const l = new Limiter(1e5), ac = new AbortController(), sira = l.take(65536).then(() => 'geçti'); const dur = Array.from({ length: 16 }, () => l.take(65536, ac.signal).catch((e) => e.code)), arkada = l.take(65536);
+  await bekle(50); ac.abort(); assert.deepEqual(await Promise.all(dur), Array(16).fill('aborted')); const t0 = Date.now(); assert.equal(await sira, 'geçti'); await arkada; assert.ok(Date.now() - t0 < 3000, `${Date.now() - t0} ms`); // 128 KB, 100 KB/sn
+  const son = l.take(65536).then(() => Date.now()), t1 = Date.now(); assert.ok((await son) - t1 > 400, 'sınır aşıldı');
+});
+
 test('önceki indirmeden kalan bağlantılar sessizce ölmüşse yenisi bir buçuk dakika beklemiyor', () => ile({}, { connections: 4 }, async (s, m) => {
   // Ağ değişince eski bağlantılar kapanmadan susar: aradaki hat onların verisini yutar.
   const hat = new Set(), srv = net.createServer((a) => { const x = { olu: false }, b = net.connect(new URL(s.url).port, '127.0.0.1'); hat.add(x); for (const k of [a, b]) k.on('error', () => {}); a.on('data', (d) => x.olu || b.write(d)); b.on('data', (d) => x.olu || a.write(d)); a.on('close', () => b.destroy()); b.on('close', () => x.olu || a.destroy()); x.kapat = () => { a.destroy(); b.destroy(); }; });

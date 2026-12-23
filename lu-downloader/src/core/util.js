@@ -32,22 +32,23 @@ const steady = () => performance.timeOrigin + performance.now();
 
 /** Hız sınırlayıcı. rate = bayt/sn, 0 = sınırsız. */
 class Limiter {
-  constructor(rate = 0) { this.rate = rate; this.next = 0; }
+  constructor(rate = 0) { this.rate = rate; this.next = 0; this.line = new Set(); } // line: sırasını bekleyenler
   setRate(rate) {
     this.rate = Math.max(0, Number(rate) || 0);
-    this.next = 0;
+    this.next = 0; this.line.clear();
   }
   async take(bytes, signal) {
     if (!this.rate) return;
-    const now = steady();
-    this.next = Math.max(this.next, now - 100) + (bytes / this.rate) * 1000;
-    // Kısa dilimlerle bekle ki sınır kaldırıldığında indirme hemen hızlansın.
-    const until = this.next;
-    while (this.rate && this.next >= until) {
-      const left = until - steady();
-      if (left <= 4) return;
-      await sleep(Math.min(left, 250), signal);
-    }
+    const ms = (bytes / this.rate) * 1000, me = { at: (this.next = Math.max(this.next, steady() - 100) + ms) };
+    this.line.add(me);
+    try {
+      // Kısa dilimlerle bekle ki sınır kaldırıldığında indirme hemen hızlansın.
+      for (let left; this.line.has(me) && (left = me.at - steady()) > 4; ) await sleep(Math.min(left, 250), signal);
+    } catch (e) {
+      // Durdurulanın ayırdığı süre geri verilir; yoksa düşük sınırda arkadan gelenler hiç inmeyecek veriyi bekler.
+      if (this.line.has(me)) { this.next -= ms; for (const x of this.line) if (x.at > me.at) x.at -= ms; }
+      throw e;
+    } finally { this.line.delete(me); }
   }
 }
 
