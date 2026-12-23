@@ -71,6 +71,10 @@ jobs:
           npx electron-builder --win nsis --publish never -c.extraMetadata.version=0.0.1 -c.directories.output=dist-eski -c.nsis.installerLanguages=tr_TR
           k=0; node test/sihirbaz.js dist-eski/Lu-Downloader-Kurulum-*.exe ekran || k=1
           node test/guncelleme.js dist-eski/Lu-Downloader-Kurulum-*.exe dist "$(node -p "require('./package.json').version")" || k=1; exit $k
+      # Bu makinenin İnternet seçeneklerini değiştirip geri alır, ağa çıkan denemelerden sonra
+      - name: Sistemin proxy ayarı
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        run: node test/proxy.js
       # En sonda: Windows'un güvenlik duvarı sorusunu gerçekten açtırıyor, soru başka denemenin penceresini örtmesin
       - name: Güvenlik duvarı telefonu engelleyince
         if: ${{ !cancelled() }}
@@ -124,4 +128,5 @@ jobs:
       - run: |
           v=$(sed -n 's/^version: //p' surum/latest.yml)
           if gh release view "v$v" >/dev/null 2>&1; then echo "v$v zaten yayında"; exit 0; fi
+          # 403 verirse: tur sürerken iş akışı dosyaları değişmiştir. GitHub, buradaki dosyaların aynısı bir dalda durmuyorsa yayını reddediyor; dosya geri konup yalnız bu iş yeniden çalıştırılır.
           gh release create "v$v" surum/* --target "$GITHUB_SHA" --title "Lu Downloader $v" --notes "Lu Downloader $v"
