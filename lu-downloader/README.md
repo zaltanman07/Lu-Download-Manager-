@@ -46,7 +46,7 @@ npm run dist:win     # Windows kurulum dosyası (dist/)
 | `npm run test:maymun` | Rastgele binlerce tıklama, yazı ve tuş; sonunda uygulama toparlanıyor mu |
 | `npm run test:eklenti` | Gerçek Chromium + eklenti + HLS video |
 | `npm run test:gorsel` | 4 pencere boyutu, 2 dil, 328 ekranda taşma/örtüşme/kontrast |
-| `test/kurulum.js`, `test/sihirbaz.js`, `test/guncelleme.js`, `test/tasinabilir.js` | Windows'ta kurulum, sihirbazın her sayfası, kaldırma, kendi kendine güncelleme, taşınabilir sürümün açılışı |
+| `test/kurulum.js`, `test/sihirbaz.js`, `test/guncelleme.js`, `test/tasinabilir.js`, `test/kullanici.ps1` | Windows'ta kurulum, sihirbazın her sayfası, kaldırma, kendi kendine güncelleme, taşınabilir sürümün açılışı, yönetici olmayan hesap |
 
 Hepsi her gönderimde GitHub'ın Windows makinesinde de çalışır. Motor denemeleri Python'da `pyftpdlib` ve `pyOpenSSL`, ondan sonrakiler Playwright ister (`npm i --no-save playwright && npx playwright install chromium`).
 

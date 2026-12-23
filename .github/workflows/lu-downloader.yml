@@ -52,6 +52,11 @@ jobs:
       - name: Kurulum, kaldırma, magnet, taşınabilir sürüm
         if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
         run: node test/kurulum.js dist/Lu-Downloader-Kurulum-*.exe dist/Lu-Downloader-Tasinabilir-*.exe ekran
+      # Bu makinenin hesabı hep yönetici; evdeki hesap çoğu kez değil
+      - name: Yönetici olmayan hesapta kurulum, arayüz, indirme
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        shell: pwsh
+        run: ./test/kullanici.ps1 (Get-Item dist/Lu-Downloader-Kurulum-*.exe).FullName (Get-Item dist/Lu-Downloader-Tasinabilir-*.exe).FullName (Get-Item 'dist/win-unpacked/Lu Downloader.exe').FullName
       # Açıkken yeniden tıklama, art arda tıklama, kapanırken tıklama, iki klasördeki kopya, öldürülenin artığı, yazılamayan yer.
       # PowerShell: Git'in bash'i yedekleme yetkisini açıyor, ondan başlayan program yasaklı klasöre de yazabiliyor
       - name: Taşınabilir sürümün açılışı
