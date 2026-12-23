@@ -1,7 +1,7 @@
 'use strict';
 // Torrent ve şifreli FTP
 const { t, need, go, until, fs, tmp, cert, mgr, settle, sha, DATA, manager } = require('./ortak'); const { baskaDisk } = require('../helpers'); const os = require('os'); const net = require('net'); const assert = require('assert'); const path = require('path'); const crypto = require('crypto'); const { spawn, spawnSync, execFile } = require('child_process');
-const { yap, es, bagla, yaz, WebTorrent, bencode } = require('./esler');
+const { yap, es, bagla, yaz, WebTorrent, bencode } = require('./esler'); const Wire = require('bittorrent-protocol');
 const agac = (m) => fs.readdirSync(m.settings.baseDir, { recursive: true }).filter((f) => !fs.statSync(path.join(m.settings.baseDir, f)).isDirectory()).map((f) => f.split(path.sep).join('/')).sort();
 const B = (n, c) => crypto.randomBytes(n);
 
@@ -40,6 +40,18 @@ async function site(c, dosyalar, kur = () => false) {
   await new Promise((r) => h.listen(0, '127.0.0.1', r)); c(() => { h.closeAllConnections(); h.close(); }); return { n, url: `http://127.0.0.1:${h.address().port}` };
 }
 const koy = async (m, tor, webler, c) => m.items.get(await m.addTorrentFile(yaz({ buf: bencode.encode({ ...bencode.decode(tor.buf), 'url-list': webler }) }, c)));
+t('T19 gelip giden eşler bellekte kalmıyor: gelen, aranan, veri akarken kopan', async (c) => {
+  const tor = yap('uzun.bin', [{ d: B(2e7) }]), s = await es(c, tor, { uploadLimit: 1.5e6 }), m = mgr(c), id = await m.addTorrentFile(yaz(tor, c)); await bagla(m, tor.hash, s.addr); await until(() => m.items.get(id).downloaded > 3e5, 15000);
+  const { torrentClient: k } = m, T = k.torrents[0], count = () => [k.throttleGroups.down.throttles.length, k.throttleGroups.up.throttles.length], hello = () => Buffer.concat([Buffer.from([19]), Buffer.from('BitTorrent protocol'), Buffer.alloc(8), Buffer.from(tor.hash, 'hex'), crypto.randomBytes(20)]);
+  await Promise.all(Array.from({ length: 40 }, () => new Promise((r) => { const x = net.connect(k.torrentPort, '127.0.0.1', () => x.write(hello())); x.on('error', r); x.once('data', () => { x.destroy(); r(); }); })));
+  let came = 0; for (let i = 0; i < 12; i++) { const h = net.createServer((x) => { came++; x.on('error', () => {}); x.write(hello()); setTimeout(() => x.destroy(), 50); }); await new Promise((r) => h.listen(0, '127.0.0.1', r)); c(() => h.close()); T.addPeer('127.0.0.1:' + h.address().port); } await until(() => came >= 12, 8000);
+  const s2 = await es(c, tor, { uploadLimit: 5e5 }); T.addPeer(s2.addr); await until(() => T.wires.some((w) => w.remotePort === Number(s2.addr.split(':')[1]) && w.downloaded > 1e5), 10000); s2.c.destroy();
+  await until(() => T.numPeers === 1 && count().every((n) => n === 1), 8000).catch(() => {}); assert.deepEqual([T.numPeers, ...count()], [1, 1, 1]);
+  m.setSettings({ limitOn: true, limitKB: 4000 }); await settle(m, id); const it = m.items.get(id); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.ok(fs.readFileSync(it.path).equals(tor.all)); });
+t('T20 istenmeden izin veren tek eşten de iniyor', async (c) => {
+  const tor = yap('izin.bin', [{ d: B(3e6) }]), n = Math.ceil(tor.all.length / 65536), bits = Buffer.alloc(Math.ceil(n / 8)); for (let i = 0; i < n; i++) bits[i >> 3] |= 128 >> (i & 7);
+  const h = net.createServer((x) => { const w = new Wire(); x.on('error', () => {}); w.on('error', () => {}); x.pipe(w).pipe(x); w.on('handshake', () => { w.handshake(tor.hash, crypto.randomBytes(20).toString('hex'), {}); w.bitfield(bits); w.unchoke(); }); w.on('request', (i, o, l, cb) => cb(null, tor.all.subarray(i * 65536 + o, i * 65536 + o + l))); });
+  await new Promise((r) => h.listen(0, '127.0.0.1', r)); c(() => h.close()); const m = mgr(c), id = await m.addTorrentFile(yaz(tor, c)); await bagla(m, tor.hash, '127.0.0.1:' + h.address().port); await until(() => m.items.get(id).status === 'completed', 8000).catch(() => {}); const it = m.items.get(id); assert.deepEqual([it.status, it.downloaded], ['completed', 3e6]); assert.ok(fs.readFileSync(it.path).equals(tor.all)); });
 t('T10 eşi olmayan torrent web kaynağından iniyor: boşluklu, Türkçe ve özel işaretli adlar, yönlendirme, arada bozulan site', async (c) => {
   const F = [['bir ş.bin', 3e5], ['alt/iki#2 %20.bin', 2e5], ['a+b&c?.bin', 1e5], ['boş.txt', 0], ['son.bin', 7e4]].map(([p, n]) => ({ path: p.split('/'), d: B(n) })), tor = yap('Çok dosya', F), D = Object.fromEntries(F.map((f) => ['/ayna/Çok dosya/' + f.path.join('/'), f.d])), T = B(3e5), tek = yap('tek dosya.bin', [{ d: T }]); let kotu = true; setTimeout(() => { kotu = false; }, 3000);
   const s = await site(c, { ...D, '/x/tek dosya.bin': T }, (y, q, r) => { if (y.startsWith('/ilk/')) { r.writeHead(302, { Location: q.url.replace('/ilk/', '/ayna/') }); r.end(); return true; } if (kotu && y.startsWith('/x/')) { r.writeHead(503); r.end(); return true; } return false; });

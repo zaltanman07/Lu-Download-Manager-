@@ -1,5 +1,5 @@
 'use strict';
-// Uzun kullanım, gerçek uygulamada: xvfb-run -a node test/uzun.js [dakika]
+// Uzun kullanım, gerçek uygulamada: xvfb-run -a node test/uzun.js [dakika]   (SEC='torrent|video' yalnızca o adımları koşar)
 // Durmadan indirir, duraklatır, siler, pencere açar; video, arşiv, torrent ve telefon sayfası da işin içindedir. Bellek, açık dosya, süreç ve
 // geçici klasör baştaki turlarla sondakiler arasında karşılaştırılır: uygulama günlerce saatin yanında açık durur, hiçbiri birikmemeli.
 const { _electron } = require('playwright'); const assert = require('assert'); const fs = require('fs'); const os = require('os'); const path = require('path'); const { execFileSync, spawnSync } = require('child_process');
@@ -65,7 +65,7 @@ const minutes = Number(process.argv[2]) || 10, port = 17992, WIN = process.platf
   const log = [], t0 = Date.now(); let k = 0, total = 0;
   console.log('başta', JSON.stringify(await measure(), (_k, v) => (typeof v === 'number' ? Math.round(v * 10) / 10 : v)));
   while (Date.now() - t0 < minutes * 60000 || k < 6) {
-    const t = Date.now(); for (const [name, f] of Object.entries(steps)) { try { await f(k); total += (await items()).filter((i) => i.status === 'completed').length; await empty(); } catch (e) { throw new Error(`${k}. turda ${name}: ${e.stack}`); } }
+    const t = Date.now(); for (const [name, f] of Object.entries(steps)) { if (process.env.SEC && !new RegExp(process.env.SEC).test(name)) continue; try { await f(k); total += (await items()).filter((i) => i.status === 'completed').length; await empty(); } catch (e) { throw new Error(`${k}. turda ${name}: ${e.stack}`); } }
     await wait(() => helpers() <= idle, 20000); const m = await measure(); log.push(m); k++;
     console.log(`${String(k).padStart(3)}. tur ${((Date.now() - t) / 1000).toFixed(0)} sn:`, Object.entries(m).map(([n, v]) => `${n} ${v < 100 && v % 1 ? v.toFixed(1) : Math.round(v)}`).join(', '));
   }
@@ -73,7 +73,7 @@ const minutes = Number(process.argv[2]) || 10, port = 17992, WIN = process.platf
   const mean = (l, n) => l.reduce((a, x) => a + x[n], 0) / l.length, a = log.slice(2, 5), b = log.slice(-3), room = { arayüz: 4, düğüm: 400, dinleyici: 60, ana: 8, dış: 12, kaynak: 6, bellek: 90, süreç: 1, dosya: 80, geçici: 1 }, grown = Object.keys(room).filter((n) => mean(b, n) - mean(a, n) > room[n]);
   console.log(`${total} indirme, ${k} tur, ${((Date.now() - t0) / 60000).toFixed(1)} dakika. Değişim:`, Object.keys(room).map((n) => `${n} ${mean(a, n).toFixed(1)} → ${mean(b, n).toFixed(1)}`).join(', ')); if (temps().length) console.log('geçici klasörde:', temps().join(', '));
   const gone = new Promise((r) => app.process().once('exit', r)); await app.evaluate(({ app: x }) => x.quit()).catch(() => {}); await gone; await sleep(1500);
-  const left = helpers() - idle, folders = fs.readdirSync(dl, { recursive: true }).filter((f) => fs.statSync(path.join(dl, f)).isFile()), wrote = path.join(data, 'hatalar.txt');
+  const left = helpers() - idle, folders = (fs.existsSync(dl) ? fs.readdirSync(dl, { recursive: true }) : []).filter((f) => fs.statSync(path.join(dl, f)).isFile()), wrote = path.join(data, 'hatalar.txt');
   const found = { biriken: grown, 'açık kalan program': left, 'silinmeyen dosya': folders.length ? [folders.length, ...folders.slice(0, 6)] : [], 'arayüz hatası': errs.slice(0, 3), 'hata kaydı': fs.existsSync(wrote) ? fs.readFileSync(wrote, 'utf8').slice(0, 900) : '' };
   assert.deepEqual(found, { biriken: [], 'açık kalan program': 0, 'silinmeyen dosya': [], 'arayüz hatası': [], 'hata kaydı': '' });
   s.close(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); console.log('uzun: hiçbir şey birikmiyor'); process.exit();

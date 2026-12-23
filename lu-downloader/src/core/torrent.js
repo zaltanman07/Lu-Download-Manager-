@@ -16,7 +16,10 @@ function getClient() {
   if (!client || client.destroyed) {
     const WebTorrent = require('webtorrent'); if (!webSeeds.on) { webSeeds.on = true; webSeeds(require('webtorrent/lib/webconn').prototype); }
     require('./certs').trustSystem(); // https izleyicilerinin reddi buraya ulaşmaz
-    client = new WebTorrent({ maxConns: 80 });
+    client = new WebTorrent({ maxConns: 80, dht: { maxTables: 50 } }); // aranan her torrentin adres tablosu 64 KB tutar, silinenlerinki de kalır; kütüphane 1000 tanesini saklıyordu
+    for (const g of Object.values(client.throttleGroups)) { // giden eşin hız sınırlayıcısı kütüphanenin listesinde kalır, eşi ve torrentini de bellekte tutardı
+      const make = g.throttle; g.throttle = (o) => { const t = make.call(g, o); t.once('pipe', (from) => from.once('close', () => g._removeThrottle(t))); return t; };
+    }
     client.setMaxListeners(100); // aynı anda süren her torrent dinler
     client.on('error', () => {}); // hata ilgili torrentte ele alınır
   }
@@ -119,6 +122,7 @@ class TorrentTask {
         });
         t.on('ready', () => { it.phase = null; ready = true; progress(); ctx.onBytes(it, 0); });
         t.on('download', (n) => ctx.onBytes(it, n));
+        t.on('wire', (w) => setImmediate(() => { if (!w.peerChoking && !t.destroyed) w.emit('unchoke'); })); // eşin bağlanır bağlanmaz verdiği izni kütüphane kaçırıyor: başka eş yoksa indirme başlamazdı
         timer = setInterval(progress, 500);
         t.on('done', resolve);
       });
