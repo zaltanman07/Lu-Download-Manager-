@@ -6,7 +6,7 @@ const { server, sha, DATA, zipOf } = require('./helpers');
 const part = process.argv[2], port = { liste: 17961, ayar: 17964, pencere: 17967, kotu: 17970, yenile: 17973, goz: 17976 }[part];
 let bad = 0, good = 0;
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lu-ayrinti-')), data = path.join(root, 'veri'), dl = path.join(root, 'inen');
-const exe = process.env.LU_EXE || require('electron'), base = [...(process.env.LU_EXE ? [] : [path.join(__dirname, '..')]), '--no-sandbox'], env = { ...process.env, LU_DATA: data, LU_DOWNLOADS: dl, LANG: 'tr_TR.UTF-8' };
+const exe = process.env.LU_EXE || require('electron'), base = [...(process.env.LU_EXE ? [] : [path.join(__dirname, '..')]), '--no-sandbox'], env = { ...process.env, LU_DATA: data, LU_DOWNLOADS: dl, LANG: part === 'goz' ? 'en_US.UTF-8' : 'tr_TR.UTF-8' }; // goz: İngilizce sistemde Türkçe arayüz
 
 async function open(args = []) {
   const app = await _electron.launch({ executablePath: exe, args: [...base, ...args], env }), w = await app.firstWindow(), errs = [];
@@ -362,6 +362,9 @@ const parts = {
         await tab('Genel'); for (const on of [true, false]) assert.ok(await renk(w.locator(`.modal .sw:has(input${on ? ':checked' : ':not(:checked)'}) i`).first(), 1, 3) > 2, `anahtar ${on ? 'açık' : 'kapalı'}`); assert.ok(await renk(w.locator('.modal .nav.on'), 0.04) > 1, 'açık sekme'); await u.clear();
         await w.click('[data-a=newq]'); await w.locator('.modal .sw').first().click(); assert.ok(await renk(w.locator('.days label').first(), 0.1, 3) > 1, 'seçili gün'); await u.clear(); await w.click('[data-a=stats]'); assert.ok(await renk(w.locator('.bars i').last(), 1, 3) > 1, 'grafik');
       } finally { await w.emulateMedia({ forcedColors: 'none' }); }
+    });
+    await t(u, 'saat kutuları Türkçe arayüzde 24 saat gösteriyor', async () => {
+      await w.click('[data-a=newq]'); await w.locator('.modal .sw').first().click(); const c = await w.context().newCDPSession(w), kutu = JSON.stringify(await c.send('DOM.getDocument', { depth: -1, pierce: true })); await c.detach(); assert.match(kutu, /datetime-edit-hour-field/); assert.doesNotMatch(kutu, /datetime-edit-ampm-field/);
     });
     await t(u, 'kota başka gün bitiyorsa çubukta günü de yazıyor', async () => {
       const yazi = (d) => w.evaluate((x) => { const q = S.meta.quotaUntil; S.meta.quotaUntil = x; renderStat(); const s = $('[data-a=quota]').textContent; S.meta.quotaUntil = q; renderStat(); return s; }, d.getTime()), ay = (d) => d.toLocaleString('tr', { month: 'short' });

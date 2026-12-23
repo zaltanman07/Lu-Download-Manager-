@@ -19,6 +19,7 @@ app.setName('Lu Downloader');
 if (process.env.PORTABLE_EXECUTABLE_DIR) app.setPath('userData', path.join(process.env.PORTABLE_EXECUTABLE_DIR, 'Lu Downloader Veri')); // taşınabilir sürüm
 if (process.env.LU_DATA) app.setPath('userData', process.env.LU_DATA); // testler için
 if (process.platform === 'win32') app.setAppUserModelId('com.lu.downloader');
+app.commandLine.appendSwitch('enable-blink-features', 'LangAttributeAwareFormControlUI'); // saat kutuları Windows'un değil uygulamanın dilini izlesin (Türkçede "02:00 AM" yazmasın)
 if (!app.requestSingleInstanceLock()) app.exit(0); // açık olan pencereye haber verildi; ikinci kopya aynı kayıtlara dokunmadan hemen kapansın
 // Beklenmeyen bir hata indirmeleri durdurmasın: günlüğe yaz, çalışmayı sürdür.
 const report = (e) => {
