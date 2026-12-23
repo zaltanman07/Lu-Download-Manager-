@@ -22,16 +22,17 @@ jobs:
           $env:LU_DATA=$d; $env:LU_DOWNLOADS=$i; $exe="$env:LOCALAPPDATA\Programs\Lu Downloader\Lu Downloader.exe"; Start-Process $exe; Start-Sleep 8
           $t=(Get-Content "$d\bridge.json" | ConvertFrom-Json).token
           function Sor($yol,$govde) { try { Invoke-RestMethod "http://127.0.0.1:17991$yol" -Method Post -Headers @{'x-lu-token'=$t} -Body ($govde|ConvertTo-Json) -TimeoutSec 60 } catch { "HATA $_" } }
-          foreach ($u in 'https://www.youtube.com/watch?v=jNQXAC9IVRw','https://www.youtube.com/watch?v=aqz-KE-bpKQ') {
+          $liste='https://www.dailymotion.com/video/x5kesuj','https://twitter.com/starwars/status/665052190608723968','https://www.tiktok.com/@patroxofficial/video/6742501081818877190','https://www.instagram.com/p/aye83DjauH/','https://www.facebook.com/radiokicksfm/videos/3676516585958356/','https://www.reddit.com/r/videos/comments/6rrwyj/that_small_heart_attack/','https://streamable.com/dnd1','https://soundcloud.com/ethmusic/lostin-powers-she-so-heavy','https://youtube-dl.bandcamp.com/track/youtube-dl-test-song','https://clips.twitch.tv/FaintLightGullWholeWheat','https://vimeo.com/76979871','https://www.ted.com/talks/candace_parker_how_to_break_down_barriers_and_not_accept_limits','https://archive.org/details/Cops1922','https://rutube.ru/video/3eac3b4561676c17df9132a9a1e62e3e/','https://ok.ru/video/20079905452'
+          foreach ($u in $liste) {
             $bas=Get-Date; for ($k=0;$k -lt 8;$k++) { $r=Sor '/inspect' @{url=$u}; if (-not $r.pending) { break } }
-            "== $u : $([math]::Round(((Get-Date)-$bas).TotalSeconds,1)) sn"; $r | ConvertTo-Json -Compress
-            if (-not $r.error) { Sor '/pick' @{url=$u;quality='720'} | ConvertTo-Json -Compress }
+            "== $([math]::Round(((Get-Date)-$bas).TotalSeconds,1)) sn $u"; "   " + ($r | ConvertTo-Json -Compress)
+            if (-not $r.error) { [void](Sor '/pick' @{url=$u;quality='720'}) }
           }
-          for ($k=0;$k -lt 45;$k++) { Start-Sleep 2; $s=Get-Content "$d\state.json" -Raw -Encoding UTF8 | ConvertFrom-Json; if ($k -eq 4) { Al-Goruntu 'inerken' }; if ($s.items.Count -and -not ($s.items | ? { $_.status -notin 'completed','error' })) { break } }
-          $s.items | % { "$($_.status) | $($_.name) | $($_.size) | $($_.error.code) $($_.error.message)" }; Get-ChildItem $i -Recurse -File | % { "$($_.FullName.Substring($i.Length)) $($_.Length)" }; Al-Goruntu 'sonunda'
+          Al-Goruntu 'inerken'; $bas=Get-Date
+          for ($k=0;$k -lt 90;$k++) { Start-Sleep 2; $s=Get-Content "$d\state.json" -Raw -Encoding UTF8 | ConvertFrom-Json; if ($k -eq 3) { Al-Goruntu 'inerken2' }; if ($s.items.Count -and -not ($s.items | ? { $_.status -notin 'completed','error' })) { break } }
+          "## bekleme $([math]::Round(((Get-Date)-$bas).TotalSeconds)) sn"
+          $s.items | % { "$($_.status) | $($_.name) | $($_.size) | $($_.url) | $($_.error.code) $($_.error.message)" }; "## dosyalar"; Get-ChildItem $i -Recurse -File | % { $p=& "$d\araclar\ffprobe.exe" -v error -show_entries 'format=duration:stream=codec_name,width,height' -of csv=p=0 $_.FullName 2>&1; "$($_.FullName.Substring($i.Length)) $($_.Length) [$($p -join ' ')]" }; Al-Goruntu 'sonunda'
           Get-ChildItem "$d\araclar" | % { "$($_.Name) $($_.Length)" }
-          $env:ELECTRON_RUN_AS_NODE='1'; $y=(Get-ChildItem "$d\araclar\yt-dlp*.exe")[0].FullName
-          cmd /c "`"$y`" -v --js-runtimes `"node:$exe`" --simulate https://www.youtube.com/watch?v=jNQXAC9IVRw 2>&1" | Select-String 'runtime|jsc|JS Challenge|ERROR|WARNING|Downloading 1 format|yt-dlp version' | % { $_.Line.Substring(0,[math]::Min(260,$_.Line.Length)) }
           Get-Content "$d\hatalar.txt" -EA 0 | Select-Object -First 20; exit 0
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
