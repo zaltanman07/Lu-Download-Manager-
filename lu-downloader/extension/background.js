@@ -200,7 +200,7 @@ chrome.tabs.onUpdated.addListener((id, c) => {
   const write = (ok) => { chain = chain.then(async () => { const l = await found(id), list = ok(l.filter((m) => m.at >= t)); await keep(id, list, l.filter((m) => !list.some((x) => x.url === m.url && x.doc === m.doc))); }).catch(() => {}); };
   if (move && from) return write((l) => l);
   // Adres sayfanın içinden değişti, geri tuşuyla eski sayfaya dönüldü ya da sayfa yenilendi: neyin geçerli olduğunu sayfanın kendisi bilir.
-  media(id).then(({ list, docs }) => write((l) => (docs.size ? [...list.filter((m) => !m.guess), ...l.filter((m) => !list.some((x) => x.url === m.url && x.doc === m.doc))].slice(-40) : l)));
+  media(id).then(({ list, docs }) => write((l) => (docs.size ? [...list.filter((m) => !m.guess && !l.some((x) => x.url === m.url && x.doc === m.doc)), ...l].slice(-40) : l))); // bu arada yeniden istenenin tazesi kalır
 });
 chrome.tabs.onRemoved.addListener((id) => { started.delete(id); since.delete(id); chain = chain.then(() => chrome.storage.session.remove([key(id), oldKey(id), subKey(id)])).catch(() => {}); });
 
