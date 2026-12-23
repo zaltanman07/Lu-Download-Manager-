@@ -211,7 +211,7 @@ function updateToken() { return m.open(secret.update); }
 function fromPhone(text, quality) {
   const q = ['best', '1080', '720', '480', 'mp3'].includes(quality) ? quality : 'best';
   const r = m.addMany(extractLinks(text).slice(0, 500).map((url) => ({ url, ...(kindOf(url) === 'media' ? { media: { quality: q } } : {}) })));
-  if (r.added && m.settings.notifications) notify(L('Telefondan bağlantı geldi', 'Links from your phone'), L(`${r.added} indirme eklendi`, `${r.added} downloads added`), showWindow);
+  if (r.added && m.settings.notifications) notify(L('Telefondan bağlantı geldi', 'Links from your phone'), L(`${r.added} indirme eklendi`, `${r.added} download${r.added > 1 ? 's' : ''} added`), showWindow);
   return { added: r.added, duplicates: r.duplicates, failed: r.failed };
 }
 async function startPhone() { phone.close(); if (m.settings.phoneOn) await phone.listen(m.settings.phonePort); metaDirty = true; }
