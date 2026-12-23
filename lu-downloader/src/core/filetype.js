@@ -65,4 +65,9 @@ async function sniff(file) {
   } finally { await h.close(); }
 }
 
-module.exports = { EXT_BY_TYPE, extension, vague, withExt, sniff };
+const COMMON = /^(videoplayback|video|audio|master|index|playlist|chunklist|manifest|stream|file|dosya|download|indir|source|original|default|main|output|movie|clip|media|final|web|mobile|hls|avc|aac|low|mid|high|medium|fhd|uhd|baseline|encoded)\d{0,4}$/i;
+const WORD = /^\d{0,4}(?:\p{Lu}{3,}|(?=\p{L}{3})\p{Lu}*\p{Ll}+(?:\p{Lu}+\p{Ll}{2,})*|\p{Lo}{2,})\d{0,4}$/u, UUID = /[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/gi;
+/** Sunucunun kendi verdiği, bir şey anlatmayan ad mı ("1797077923477_jfj6bdb7xvgyez15", "master", "x7k_720p")? İçinde okunur tek bir sözcük varsa değildir. */
+const dull = (stem) => !(stem.normalize('NFC').replace(UUID, ' ').match(/[\p{L}\p{N}]+/gu) || []).some((p) => /^s\d+e\d+$/i.test(p) || (WORD.test(p) && !COMMON.test(p) && !/^[\da-f]{8,}$/i.test(p)));
+
+module.exports = { EXT_BY_TYPE, extension, vague, dull, withExt, sniff };

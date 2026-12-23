@@ -1,7 +1,7 @@
 'use strict';
 // İnen dosyaların türüne göre klasörlere ayrılması: ad, sunucu bilgisi, içerik, site kuralı ve sonradan değiştirilen kategori.
 const test = require('node:test'), assert = require('node:assert/strict'); const fs = require('fs'); const os = require('os'); const path = require('path'); const zlib = require('zlib');
-const { server, manager, until, settle, zipOf, baskaDisk } = require('./helpers'); const { sniff, withExt } = require('../src/core/filetype');
+const { server, manager, until, settle, zipOf, baskaDisk } = require('./helpers'); const { sniff, withExt, dull } = require('../src/core/filetype');
 const kok = (m) => m.settings.baseDir, rel = (m, it) => path.relative(kok(m), it.path).split(path.sep).join('/'), dolgu = Buffer.alloc(3000, 7), bas = (...x) => Buffer.concat([...x.map((b) => (typeof b === 'string' ? Buffer.from(b, 'latin1') : b)), dolgu]);
 /** Adrese göre tür, ad ve içerik veren sunucu: { '/yol': [tür, içerik, Content-Disposition] } */
 const site = (files) => server({ route: (q, r) => { const f = files[decodeURIComponent(q.url.split('?')[0])]; if (!f) return false; const [type, body = dolgu, disp] = f, m = /bytes=(\d+)-(\d*)/.exec(q.headers.range || ''), a = m ? Number(m[1]) : 0, b = m && m[2] ? Math.min(Number(m[2]), body.length - 1) : body.length - 1; r.writeHead(m ? 206 : 200, { ...(type ? { 'Content-Type': type } : {}), 'Content-Length': b - a + 1, ...(m ? { 'Content-Range': `bytes ${a}-${b}/${body.length}` } : {}), ...(disp ? { 'Content-Disposition': disp } : {}) }); r.end(body.subarray(a, b + 1)); return true; } });
@@ -28,6 +28,13 @@ test('içerikten tanıma: her imza, boş ve kısa dosya', async () => {
   for (const [e, v] of Object.entries(k)) { const f = path.join(d, 'x'); fs.writeFileSync(f, Buffer.isBuffer(v) ? v : Buffer.concat([Buffer.from(v, 'latin1'), Buffer.alloc(300)])); assert.deepEqual([e, await sniff(f)], [e, e]); }
   for (const v of ['', 'a', 'MZ', 'PK\x03\x04', '\x1f\x8b\x08', '\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1', 'RIFF', '<html>', 'düz yazı'.repeat(500)]) { const f = path.join(d, 'y'); fs.writeFileSync(f, Buffer.from(v, 'latin1')); const e = await sniff(f); assert.ok(['', 'zip', 'gz'].includes(e), JSON.stringify(v) + ' ' + e); }
   assert.deepEqual([withExt('rapor', ''), withExt('rapor', 'pdf'), withExt('a.php', 'pdf'), withExt('a.php', 'pdf', true), withExt('a.svgz', 'svg'), withExt('a.jfif', 'jpg'), withExt('a.zip.002', 'zip')], ['rapor', 'rapor.pdf', 'a.pdf', 'a.php', 'a.svgz', 'a.jfif', 'a.zip.002']); fs.rmSync(d, { recursive: true });
+});
+
+test('sunucunun rastgele verdiği ad ile okunur ad ayırt ediliyor', () => {
+  const okunur = ['Cops-v2', 'mov_bbb', 'film', 'S01E05', 'big-buck-bunny_trailer', 'istanbul2026', 'gol', 'çöl', 'bölüm1', 'bölüm1'.normalize('NFD'), 'IMG_20260101_123456', 'ders 1', 'facade', 'NTVHaber', 'iPhone17', '[Grup] Dizi - 05 (1080p)', 'Гол', 'مباراة'];
+  const anlamsiz = ['1797077923477_jfj6bdb7xvgyez15', 'cd91e899-5b01-4d6a-8135-4605bb4f2b5c_1080p_3000k', 'cafebabe-beef-cafe-fade-4605bb4f2b5c', 'AQO9vXb1ZpTq7-hQkM_4rTxcLaEw81aTE-4ouM', 'videoplayback', 'master', 'video1', 'x7k_720p', '720p', 'd41d8cd98f00b204e9800998ecf8427e', 'deadbeefcafe', '20261223_143022', 'hd', '---', ''];
+  assert.deepEqual([okunur.filter(dull), anlamsiz.filter((x) => !dull(x))], [[], []]);
+  const t = Date.now(); for (const s of ['aA'.repeat(5e5), 'a'.repeat(1e6), 'Aa'.repeat(5e5) + '!', '1'.repeat(1e6), 'a-'.repeat(5e5)]) dull(s); assert.ok(Date.now() - t < 5000, 'uzun ad bekletiyor');
 });
 
 test('seçilen kategori, seçilen klasör ve site kuralı korunuyor; toplu ekleme ve site taraması da ayırıyor', async () => {

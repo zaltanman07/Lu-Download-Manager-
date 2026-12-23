@@ -6,13 +6,13 @@ if (process.platform !== 'win32' || !process.env.CI) { console.log('ATLANDI: her
 const setup = path.resolve(process.argv[2]), home = path.join(process.env.ProgramFiles, 'Lu Downloader'), exe = path.join(home, 'Lu Downloader.exe'), link = path.join(process.env.ProgramData, 'Microsoft/Windows/Start Menu/Programs/Lu Downloader.lnk'), own = path.join(process.env.LOCALAPPDATA, 'Programs', 'Lu Downloader');
 const name = 'lu-herkes', pass = 'Lu-' + randomBytes(4).toString('hex') + 'a1!', user = 'C:\\Users\\' + name, state = user + '\\AppData\\Roaming\\Lu Downloader\\state.json', cmd = 'C:\\Users\\Public\\lu-herkes.cmd'; // parola 14 harfi geçince Windows soru sorar
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), until = async (f, what, ms = 60000) => { for (const t = Date.now(); ;) { const v = f(); if (v) return v; if (Date.now() - t > ms) throw new Error('zaman aşımı: ' + what); await sleep(300); } };
-const ps = (s) => spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', s], { encoding: 'utf8', env: { ...process.env, LU_P: pass } }).stdout.trim(), sn = (t) => ((Date.now() - t) / 1000).toFixed(1) + ' sn';
+const ps = (s, stdio = 'pipe') => (spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', s], { encoding: 'utf8', stdio, timeout: 120000, env: { ...process.env, LU_P: pass } }).stdout || '').trim(), sn = (t) => ((Date.now() - t) / 1000).toFixed(1) + ' sn';
 const owners = () => ps(`Get-CimInstance Win32_Process -Filter "Name='Lu Downloader.exe'" | % { (Invoke-CimMethod $_ GetOwner).User }`).split(/\s+/).filter(Boolean), kept = () => ps("(Get-ItemProperty 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' | ? DisplayName -like 'Lu Downloader*').DisplayName");
 const left = () => fs.readdirSync(os.tmpdir()).filter((x) => /^ns\w+\.tmp$/.test(x)), old = left();
 const install = (...a) => { const t = Date.now(), r = spawnSync(setup, a, { windowsVerbatimArguments: true, timeout: 240000 }); assert.equal(r.status, 0, 'kurulum ' + a.join(' ') + ': ' + r.status); assert.ok(fs.existsSync(exe), 'dosyalar Program Files içinde değil'); return sn(t); };
 /** Uygulamayı öteki kullanıcının masaüstündeymiş gibi açar. */
 const open = async () => {
-  ps(`Start-Process cmd.exe -ArgumentList '/c ${cmd}' -WorkingDirectory 'C:\\' -LoadUserProfile -Credential (New-Object pscredential('${name}', (ConvertTo-SecureString $env:LU_P -AsPlainText -Force)))`);
+  ps(`Start-Process cmd.exe -ArgumentList '/c ${cmd}' -WorkingDirectory 'C:\\' -LoadUserProfile -Credential (New-Object pscredential('${name}', (ConvertTo-SecureString $env:LU_P -AsPlainText -Force)))`, 'ignore'); // açılan uygulama çıktı borusunu tutmasın, yoksa kapanana dek beklenir
   await until(() => fs.existsSync(state) && owners().filter((x) => x === name).length > 2, 'öteki kullanıcıda uygulamanın açılması'); await sleep(2000);
 };
 (async () => {

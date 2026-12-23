@@ -13,6 +13,7 @@ const QR = require('qrcode');
 const { extractLinks, exactUrl, readEf2, kindOf, patternIn, withScheme } = require('../core/links');
 const { errText } = require('../renderer/i18n');
 const { extOf } = require('../core/categories');
+const { dull } = require('../core/filetype');
 const { CODES, decode } = require('../core/subs');
 const { readJson, writeJsonAtomic, steady } = require('../core/util');
 
@@ -273,10 +274,10 @@ function withTicket(o) {
 }
 /** Çıplak yayın adresinin adı "master" ya da "index" olur; onun yerine sayfanın başlığı kullanılır. */
 const stream = (u) => { try { return /\.(m3u8|mpd)$/i.test(new URL(u).pathname); } catch { return false; } };
-const DULL = /^(video|videoplayback|master|index|playlist|stream|file|download|source|default|main|output|movie|clip|media|hd|sd|\d{1,4}p?|[\da-f-]{16,})$/i;
 function titled(url, title) {
   const m2 = /([^/]*)\.(mp4|m4v|webm|mkv|mov|flv|mp3|m4a|ogg|wav)$/i.exec(new URL(url).pathname);
-  return title && m2 && DULL.test(m2[1]) ? `${title}.${m2[2]}` : '';
+  if (!title || !m2) return ''; let stem = m2[1]; try { stem = decodeURIComponent(stem); } catch {}
+  return dull(stem) ? `${title}.${m2[2]}` : '';
 }
 async function inspectVideo(o) {
   const v = await m.inspectMedia(withTicket(o)), t = tickets.get(o.url);
