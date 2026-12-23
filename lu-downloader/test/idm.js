@@ -22,11 +22,13 @@ const srv = http.createServer((q, r) => {
 /** Turlar arasında, süre dışında: biriken "Download complete" pencerelerini kapatır, bekleyen yazmaları diske işler. Kalan pencerelerin adını döndürür. */
 const PS = `$ProgressPreference='SilentlyContinue'; Add-Type 'using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices; public class Pen { delegate bool F(IntPtr h, IntPtr l);
 [DllImport("user32.dll")] static extern bool EnumWindows(F f, IntPtr l); [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
-[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l); [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr h, int id);
+public static bool Hayir(uint[] pids) { bool v = false; EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (Array.IndexOf(pids, p) < 0 || !IsWindowVisible(h)) return true; IntPtr no = GetDlgItem(h, 7); if (no == IntPtr.Zero) return true; var s = new StringBuilder(50); GetWindowText(no, s, 50); if (s.ToString().Replace("&", "") != "No") return true; PostMessage(h, 0x111, (IntPtr)7, no); v = true; return true; }, IntPtr.Zero); return v; }
 public static string Bak(uint[] pids, bool kapat) { var r = new List<string>(); EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (Array.IndexOf(pids, p) < 0 || !IsWindowVisible(h)) return true; var s = new StringBuilder(300); GetWindowText(h, s, 300); if (s.Length == 0) return true; r.Add(s.ToString()); if (kapat && s.ToString().StartsWith("Download complete", StringComparison.OrdinalIgnoreCase)) PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); return true; }, IntPtr.Zero); return String.Join(" / ", r); } }';
-while (($l = [Console]::In.ReadLine()) -ne $null) { $p = [uint32[]]@(Get-Process IDMan -ErrorAction SilentlyContinue | % { $_.Id }); $x = [Pen]::Bak($p, ($l -eq 'kapat')); if ($l -eq 'kapat') { Start-Sleep -Milliseconds 300; $x = [Pen]::Bak($p, $true); Write-VolumeCache C -ErrorAction SilentlyContinue }; [Console]::Out.WriteLine('=' + $x) }`;
-let ps, answer;
-const windows = (cmd) => new Promise((ok) => {
+while (($l = [Console]::In.ReadLine()) -ne $null) { $p = [uint32[]]@(Get-Process IDMan -ErrorAction SilentlyContinue | % { $_.Id }); if ($l -eq 'hayir') { [Console]::Out.WriteLine('=' + $(if ([Pen]::Hayir($p)) { 'HAYIR' } else { '' })); continue }; $x = [Pen]::Bak($p, ($l -eq 'kapat')); if ($l -eq 'kapat') { [void][Pen]::Hayir($p); Start-Sleep -Milliseconds 300; $x = [Pen]::Bak($p, $true); Write-VolumeCache C -ErrorAction SilentlyContinue }; [Console]::Out.WriteLine('=' + $x) }`;
+let ps, answer, queue = Promise.resolve();
+const windows = (cmd) => (queue = queue.then(() => ask(cmd)));
+const ask = (cmd) => new Promise((ok) => {
   if (!ps) { const f = path.join(os.tmpdir(), 'pencere.ps1'); fs.writeFileSync(f, '\ufeff' + PS); ps = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', f], { stdio: ['pipe', 'pipe', 'inherit'] }); let b = ''; ps.stdout.setEncoding('utf8').on('data', (d) => { b += d; const l = b.split(/\r?\n/); b = l.pop(); for (const x of l) if (x[0] === '=' && answer) { answer(x.slice(1)); answer = null; } }); const mine = ps; ps.on('close', () => { if (ps !== mine) return; if (answer) answer('(pencere bakıcısı kapandı)'); ps = answer = null; }); }
   const t = setTimeout(() => { answer = null; if (ps) { ps.kill(); ps = null; } ok('(yanıt yok)'); }, 120000); answer = (x) => { clearTimeout(t); ok(x); }; ps.stdin.write(cmd + '\n');
 });
@@ -36,8 +38,10 @@ async function lu(url, name, conn) { const m = manager(conn ? { connections: con
 async function idm(url, name, _, again = true) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'idm-')); const f = path.join(dir, name); const t = Date.now();
   spawn(IDM, ['/d', url, '/p', dir, '/f', name, '/n'], { detached: true, stdio: 'ignore' }).unref();
-  let done = 0;
+  let done = 0, nag = false; const look = setInterval(async () => { if (!done && (await windows('hayir')) === 'HAYIR') nag = true; }, 4000); // deneme sürümünün hatırlatma penceresi indirmeyi bekletir: Hayır denir, o tur sayılmaz, bitince baştan ölçülür
   try { await until(() => { if (!fs.existsSync(f) || !fs.statSync(f).size) return false; done ||= Date.now(); try { fs.closeSync(fs.openSync(f, 'r+')); return true; } catch { return false; } }, 45000 + size / 4e4); } catch { shot('idm-takildi-' + name); console.log('IDM indirmeyi bitirmedi:', name, 'açık pencereleri:', await windows('bak'), '| kapatılınca:', await windows('kapat'), '|', 'geçici klasöründe:', spawnSync('powershell', ['-NoProfile', '-Command', 'Get-ChildItem $env:APPDATA\\IDM\\DwnlData -Recurse -File | Sort-Object LastWriteTime | Select-Object -Last 12 | % { $_.Name + " " + $_.Length + " " + $_.LastWriteTime.ToString("HH:mm:ss") }'], { encoding: 'utf8' }).stdout.replace(/\s+/g, ' '), fs.readdirSync(dir)); return again ? idm(url, 'y' + name, _, false) : { s: NaN }; }
+  finally { clearInterval(look); }
+  if (nag) { console.log('IDM hatırlatma penceresi açtı, tur yineleniyor:', name); return idm(url, 'y' + name, _, again); }
   return { s: (done - t) / 1000, k: (Date.now() - t) / 1000, h: sha(fs.readFileSync(f)) };
 }
 /** IDM komut satırından, Lu programın içinden başlatılıyor: IDM'in komutu alıp ilk isteği göndermesi (sn) ayrıca ölçülür ki fark olduğundan büyük görünmesin. */
