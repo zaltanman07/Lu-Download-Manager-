@@ -37,17 +37,22 @@ async function renew() {
   if (!v || (await chrome.storage.local.get('renewed')).renewed === v) return;
   await chrome.storage.local.set({ renewed: v }); const go = () => (taking ? setTimeout(go, 500) : chrome.runtime.reload()); setTimeout(go, 1500); // yanıtı beklenen indirme yarıda kalırsa dosya iki yere de iner
 }
-async function cookie(url) {
-  try { return (await chrome.cookies.getAll({ url })).map((c) => `${c.name}=${c.value}`).join('; '); } catch { return ''; }
+/** Gizli sekmenin çerezleri ayrı durur; hangi depo olduğu söylenmezse olağan profilin oturumu gider. */
+async function cookies(url, tab) {
+  if (!tab || !tab.incognito) return chrome.cookies.getAll({ url });
+  const s = (await chrome.cookies.getAllCookieStores()).find((x) => x.tabIds.includes(tab.id)); return s ? chrome.cookies.getAll({ url, storeId: s.id }) : [];
+}
+async function cookie(url, tab) {
+  try { return (await cookies(url, tab)).map((c) => `${c.name}=${c.value}`).join('; '); } catch { return ''; }
 }
 /** Video aracı çerezleri alan adlarıyla birlikte ister. */
-async function jar(...urls) {
+async function jar(tab, ...urls) {
   const out = new Map();
-  for (const url of urls) if (httpUrl(url)) for (const { name, value, domain, hostOnly, path, secure, expirationDate } of await chrome.cookies.getAll({ url }).catch(() => [])) out.set([domain, path, name].join('\n'), { name, value, domain, hostOnly, path, secure, expirationDate });
+  for (const url of urls) if (httpUrl(url)) for (const { name, value, domain, hostOnly, path, secure, expirationDate } of await cookies(url, tab).catch(() => [])) out.set([domain, path, name].join('\n'), { name, value, domain, hostOnly, path, secure, expirationDate });
   return [...out.values()];
 }
 const setting = async (k) => (await chrome.storage.local.get({ [k]: true }))[k];
-const sendUrl = async (url, referer, more) => app('/add', { url, referer, cookie: httpUrl(url) ? await cookie(url) : '', userAgent: navigator.userAgent, ...more }, 11000);
+const sendUrl = async (url, referer, more, tab) => app('/add', { url, referer, cookie: httpUrl(url) ? await cookie(url, tab) : '', userAgent: navigator.userAgent, ...more }, 11000);
 
 // ── İndirmeleri yakala ───────────────────────────────────
 let leave = 0; // Alt ile tıklanan indirme tarayıcıda kalır
@@ -223,7 +228,7 @@ async function target(tab, { src = '', post = '', at = tab.url, doc, frame, dur,
   const from = (docs.get(doc) || {}).origin; for (const g of [list.filter((m) => m.doc === doc), list.filter((m) => from && (docs.get(m.doc) || {}).origin === from), whole ? list : []]) { const x = await choose(g, dur, tab.id); if (x) return x; }
   return page;
 }
-const request = async (x, tab, at = tab.url) => ({ url: x.url, referer: x.page ? '' : x.referer || at, title: tab.title || '', userAgent: navigator.userAgent, jar: await jar(x.url, at) });
+const request = async (x, tab, at = tab.url) => ({ url: x.url, referer: x.page ? '' : x.referer || at, title: tab.title || '', userAgent: navigator.userAgent, jar: await jar(tab, x.url, at) });
 /** Videonun altyazıları: önce sayfadaki <track> öğeleri, sonra sayfanın indirdiği dosyalar. Dilini ve hangisinin uyduğunu uygulama belirler. Bilinen siteninkini uygulama kendisi bulur. */
 async function texts(x, tab, at = tab.url, own) {
   if (x.known) return [];
@@ -231,11 +236,11 @@ async function texts(x, tab, at = tab.url, own) {
   const { docs } = await media(tab.id), frame = x.frame || 0, doc = x.doc || ([...docs.values()].find((d) => d.frame === frame) || {}).doc, dom = own || await chrome.tabs.sendMessage(tab.id, { t: 'tracks' }, doc ? { documentId: doc } : { frameId: frame }).catch(() => null) || [];
   const list = (await subsIn(tab.id)).list.filter((s) => !docs.size || (docs.has(s.doc) && (x.old || s.at >= docs.get(s.doc).moved))), near = list.filter((s) => s.doc === doc), seen = new Set();
   const all = [...dom, ...(near.length ? near : list).reverse()].filter((s) => s.text || (httpUrl(s.url) && !seen.has(s.url) && seen.add(s.url))).slice(0, 12);
-  return Promise.all(all.map(async ({ url, text, lang, name }) => (text ? { text, lang, name } : { url, lang, name, ...(same(url) ? { cookie: await cookie(url) } : {}) })));
+  return Promise.all(all.map(async ({ url, text, lang, name }) => (text ? { text, lang, name } : { url, lang, name, ...(same(url) ? { cookie: await cookie(url, tab) } : {}) })));
 }
 async function sendMedia(x, tab, at, own) {
   const tracks = await texts(x, tab, at, own);
-  return x.stream ? app('/media', { ...(await request(x, tab, at)), tracks }) : sendUrl(x.url, x.referer || at || tab.url, { title: tab.title || '', tracks });
+  return x.stream ? app('/media', { ...(await request(x, tab, at)), tracks }) : sendUrl(x.url, x.referer || at || tab.url, { title: tab.title || '', tracks }, tab);
 }
 /** Videonun üstündeki menü: önce seçenekler sorulur, sonra seçilen kalite pencere açılmadan indirilir. */
 async function videoMenu(sender, m) {
@@ -270,14 +275,14 @@ function collect(selection) {
 }
 async function batch(tab, selection, frameId = 0) {
   let r; try { [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [frameId] }, func: collect, args: [selection] }); } catch { return { error: 'page' }; }
-  const links = r.result || [], cookies = {}; if (!links.length) return { error: 'empty' };
-  for (const u of links) { if (!httpUrl(u)) continue; const o = new URL(u).origin; if (!(o in cookies) && Object.keys(cookies).length < 60) cookies[o] = await cookie(u); }
-  return app('/batch', { links, referer: tab.url, userAgent: navigator.userAgent, cookies }, 8000);
+  const links = r.result || [], by = {}; if (!links.length) return { error: 'empty' };
+  for (const u of links) { if (!httpUrl(u)) continue; const o = new URL(u).origin; if (!(o in by) && Object.keys(by).length < 60) by[o] = await cookie(u, tab); }
+  return app('/batch', { links, referer: tab.url, userAgent: navigator.userAgent, cookies: by }, 8000);
 }
 chrome.contextMenus.onClicked.addListener(async (i, tab) => {
   let r = null; const at = i.frameId && httpUrl(i.frameUrl) ? i.frameUrl : tab.url;
   try {
-    if (i.menuItemId === 'link') r = await sendUrl(i.linkUrl, at);
+    if (i.menuItemId === 'link') r = await sendUrl(i.linkUrl, at, {}, tab);
     if (i.menuItemId === 'media') r = httpUrl(i.srcUrl) ? await sendMedia({ ...hit((await media(tab.id)).list, i.srcUrl.split('#')[0]), url: i.srcUrl, frame: i.frameId, known: i.mediaType !== 'video' }, tab, at) : i.mediaType === 'image' ? { error: 'url' } : await sendMedia(await target(tab, { at, frame: i.frameId }), tab, at);
     if (i.menuItemId === 'sel') r = await batch(tab, true, i.frameId);
     if (i.menuItemId === 'all') r = await batch(tab, false, i.frameId);
