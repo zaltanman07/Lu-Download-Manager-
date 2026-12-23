@@ -1,9 +1,9 @@
 'use strict';
 // Arayüzdeki her düğme, menü, pencere ve kısayol gerçek uygulamada denenir.
-// Çalıştır: xvfb-run -a node test/ayrinti.js liste|ayar|pencere|kotu|yenile [ekran görüntüsü klasörü]
+// Çalıştır: xvfb-run -a node test/ayrinti.js liste|ayar|pencere|kotu|yenile|goz [ekran görüntüsü klasörü]
 const { _electron } = require('playwright'); const assert = require('assert'); const fs = require('fs'); const os = require('os'); const path = require('path'); const { spawn } = require('child_process');
 const { server, sha, DATA, zipOf } = require('./helpers');
-const part = process.argv[2], port = { liste: 17961, ayar: 17964, pencere: 17967, kotu: 17970, yenile: 17973 }[part];
+const part = process.argv[2], port = { liste: 17961, ayar: 17964, pencere: 17967, kotu: 17970, yenile: 17973, goz: 17976 }[part];
 let bad = 0, good = 0;
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lu-ayrinti-')), data = path.join(root, 'veri'), dl = path.join(root, 'inen');
 const exe = process.env.LU_EXE || require('electron'), base = [...(process.env.LU_EXE ? [] : [path.join(__dirname, '..')]), '--no-sandbox'], env = { ...process.env, LU_DATA: data, LU_DOWNLOADS: dl, LANG: 'tr_TR.UTF-8' };
@@ -220,6 +220,20 @@ const parts = {
       await w.fill('[name=url]', s.url + '/inerken.zip?yeni'); await not('kaldığı yerden sürecek'); s.delay = 0; await w.click('.modal .go'); await bitti('inerken.zip'); assert.match((await named('inerken')).url, /yeni$/);
     });
     baska.close(); kisa.close(); return u;
+  },
+  /** Göze batan küçük kusurlar: hazır bir listede gerçek fare ve klavyeyle. */
+  async goz(s) {
+    const kayit = (n, o) => ({ id: 'k' + n, kind: 'http', url: `https://ornek.com/${n}`, name: `kayıt ${n}.zip`, category: 'archives', dir: root, queue: 'main', status: 'completed', size: 5e6, downloaded: 5e6, segments: [], headers: {}, mirrors: [], error: null, added: 1, finished: Date.now() - n * 6e4, order: n, ...o });
+    const f = path.join(data, 'state.json'), st = JSON.parse(fs.readFileSync(f, 'utf8')); fs.writeFileSync(f, JSON.stringify({ ...st, items: Array.from({ length: 40 }, (_, n) => kayit(n + 10)) }));
+    const u = await open(), { w, wait, named, call } = u, ms = (n) => w.waitForTimeout(n);
+    /** Düğmeye basar, arada olanı bekler, sonra bırakır: yavaş bir tık. */
+    const basili = async (q, arada) => { const b = await w.locator(q).boundingBox(); await w.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await w.mouse.down(); await arada(); await w.mouse.up(); };
+    await t(u, 'indirme sürerken alt çubuğun ve sol menünün tıkları kaybolmuyor', async () => {
+      s.delay = 60; s.chunk = 16384; await u.add(s.url + '/akan.zip', { connections: 4 }); await wait(() => w.evaluate(() => S.speed > 0)); const hiz = () => w.innerText('.stat .big');
+      await basili('.stat [data-a=done]', async () => { const a = await hiz(); await wait(async () => (await hiz()) !== a); }); await w.waitForSelector('.menu', { timeout: 1500 }); await u.esc();
+      await basili('.rail [data-a=stats]', async () => { await u.add(s.url + '/sayi.zip', { paused: true }); await wait(async () => (await w.innerText('[data-v=all] em')) === '42'); }); await w.waitForSelector('.kpi', { timeout: 1500 });
+    });
+    return u;
   },
 };
 (async () => {

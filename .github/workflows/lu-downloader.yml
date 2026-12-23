@@ -36,7 +36,7 @@ jobs:
         run: k=0; for p in arayuz eklenti; do echo "== $p"; node test/e2e.js $p ekran || k=1; done; exit $k
       - name: Arayüz ayrıntıları
         if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
-        run: k=0; for p in liste ayar pencere kotu yenile; do echo "== $p"; node test/ayrinti.js $p || k=1; done; exit $k
+        run: k=0; for p in liste ayar pencere kotu yenile goz; do echo "== $p"; node test/ayrinti.js $p || k=1; done; exit $k
       - name: Rastgele kullanım
         if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
         run: k=0; for s in 1 2 3; do node test/maymun.js $RANDOM 30 $([ $s = 2 ] && echo en || echo tr) || k=1; done; exit $k

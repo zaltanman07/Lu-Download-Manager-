@@ -33,14 +33,15 @@ function renderShell() {
   renderRail(); renderCols(); renderStat(); draw2();
 }
 function renderRail() {
-  const n = {}, c = {}, q = {};
+  const n = {}, c = {}, q = {}, num = [];
   for (const i of S.items.values()) { for (const v in VIEWS) if (VIEWS[v](i)) n[v] = (n[v] || 0) + 1; c[i.category] = (c[i.category] || 0) + 1; if (i.status !== 'completed') q[i.queue] = (q[i.queue] || 0) + 1; }
-  const b = (v, ic, t, k, off) => `<button class="nav ${S.view === v ? 'on' : ''} ${off ? 'off' : ''}" data-v="${esc(v)}" ${S.view === v ? 'aria-current="page"' : ''}>${icon(ic)}<span>${esc(T(t))}</span><em>${k || ''}</em></button>`;
+  const b = (v, ic, t, k, off) => num.push(k || '') && `<button class="nav ${S.view === v ? 'on' : ''} ${off ? 'off' : ''}" data-v="${esc(v)}" ${S.view === v ? 'aria-current="page"' : ''}>${icon(ic)}<span>${esc(T(t))}</span><em></em></button>`;
   const html = '<div>' + b('all', 'all', 'Tümü', n.all) + b('active', 'down', 'İndiriliyor', n.active) + b('waiting', 'wait', 'Bekleyen', n.waiting) + b('done', 'check', 'Tamamlanan', n.done) + b('failed', 'alert', 'Hatalı', n.failed)
     + `<h3>${T('Kategoriler')}</h3>` + S.meta.categories.map((x) => b('c:' + x.id, x.id in P ? x.id : 'folder', x.name, c[x.id])).join('')
     + `<h3>${T('Kuyruklar')}<button class="ib" style="width:22px;height:22px" data-a="newq" aria-label="${T('Yeni kuyruk')}" title="${T('Yeni kuyruk')}">${icon('plus', 14)}</button></h3>` + S.meta.queues.map((x) => b('q:' + x.id, x.schedule.on ? 'wait' : 'list', x.name, q[x.id], !x.active)).join('')
     + `</div><div><button class="nav" data-a="grab">${icon('globe')}<span>${T('Site tarayıcı')}</span></button><button class="nav" data-a="stats">${icon('chart')}<span>${T('İstatistik')}</span></button><button class="nav" data-a="settings">${icon('gear')}<span>${T('Ayarlar')}</span></button></div>`;
   const r = $('.rail'); if (r._h !== html) { const top = r.firstElementChild?.scrollTop || 0; const f = document.activeElement?.closest('.rail') && (document.activeElement.dataset.v || document.activeElement.dataset.a); r.innerHTML = html; r._h = html; r.firstElementChild.scrollTop = top; if (f) $$('.rail button').find((x) => x.dataset.v === f || x.dataset.a === f)?.focus(); }
+  $$('em', r).forEach((e, i) => set(e, 'textContent', num[i])); // sayı yerinde değişir: düğme baştan çizilirse o sıradaki tık kaybolur
 }
 function renderCols() {
   const h = (k, t, cls = '') => `<button data-s="${k}" class="${cls} ${S.sort.k === k ? 's' : ''}">${T(t)}${S.sort.k === k ? (S.sort.d > 0 ? ' ↑' : ' ↓') : ''}</button>`;
@@ -48,8 +49,9 @@ function renderCols() {
 }
 function renderStat() {
   const s = S.meta.settings, lim = S.meta.scheduledLimit || s.limitOn, kb = S.meta.scheduledLimit ? (s.limitOn ? Math.min(s.limitKB, s.speedSchedule.limitKB) : s.speedSchedule.limitKB) : s.limitKB, w = { none: 'Bir şey yapma', quit: 'Uygulamayı kapat', sleep: 'Uyku moduna geç', shutdown: 'Bilgisayarı kapat' }[S.meta.whenDone];
-  const html = `<span class="big">${fmtSpeed(S.speed)}</span><button data-a="limit" class="${lim ? 'on' : ''}">${icon('gauge', 15)}${lim ? fmtSpeed(kb * 1024) : T('Sınırsız')}</button>${S.meta.quotaUntil ? `<button data-a="quota" class="on">${T('Kota doldu, devam:')} ${new Date(S.meta.quotaUntil).toLocaleTimeString(LANG, { hour: '2-digit', minute: '2-digit' })}</button>` : ''}<span class="sp"></span><button data-a="watch" class="${s.clipboardWatch ? 'on' : ''}" aria-pressed="${s.clipboardWatch}">${icon('clip', 15)}${T('Panoyu izle')}</button><button data-a="ext" class="${S.meta.bridge.connected ? 'on' : ''}">${icon('globe', 15)}${T('Tarayıcı eklentisi')}</button><button data-a="done" class="${S.meta.whenDone !== 'none' ? 'on' : ''}">${icon('power', 15)}${T('Bitince')}: ${T(w)}</button>`;
+  const html = `<span class="big"></span><button data-a="limit" class="${lim ? 'on' : ''}">${icon('gauge', 15)}${lim ? fmtSpeed(kb * 1024) : T('Sınırsız')}</button>${S.meta.quotaUntil ? `<button data-a="quota" class="on">${T('Kota doldu, devam:')} ${new Date(S.meta.quotaUntil).toLocaleTimeString(LANG, { hour: '2-digit', minute: '2-digit' })}</button>` : ''}<span class="sp"></span><button data-a="watch" class="${s.clipboardWatch ? 'on' : ''}" aria-pressed="${s.clipboardWatch}">${icon('clip', 15)}${T('Panoyu izle')}</button><button data-a="ext" class="${S.meta.bridge.connected ? 'on' : ''}">${icon('globe', 15)}${T('Tarayıcı eklentisi')}</button><button data-a="done" class="${S.meta.whenDone !== 'none' ? 'on' : ''}">${icon('power', 15)}${T('Bitince')}: ${T(w)}</button>`;
   const e = $('.stat'); if (e._h !== html) { const f = document.activeElement?.closest('.stat') && document.activeElement.dataset.a; e.innerHTML = html; e._h = html; if (f) $(`.stat [data-a=${f}]`)?.focus(); }
+  set(e.firstElementChild, 'textContent', fmtSpeed(S.speed)); // yalnızca hız yazısı değişir, düğmeler yerinde kalır
 }
 
 function setView(v) { S.view = v; S.sel.clear(); $('.list').scrollTop = 0; renderRail(); draw2(); }
