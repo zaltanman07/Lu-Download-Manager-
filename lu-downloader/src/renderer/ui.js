@@ -49,10 +49,14 @@ function menu(x, y, items) {
   el.style.left = Math.max(6, Math.min(x, innerWidth - el.offsetWidth - 8)) + 'px'; el.style.top = Math.max(48, y + el.offsetHeight > innerHeight - 8 ? y - el.offsetHeight : y) + 'px';
   const back = document.activeElement;
   const close = () => { el.remove(); removeEventListener('mousedown', out, true); removeEventListener('blur', close); if (back && back.isConnected) back.focus(); };
-  const out = (e) => { if (!el.contains(e.target)) close(); };
+  const out = (e) => {
+    if (el.contains(e.target)) return; close();
+    // Menüyü açan düğmeye yeniden basmak yalnızca kapatır; ardından gelen tık onu yeniden açmasın.
+    if (back?.tagName === 'BUTTON' && back.contains(e.target)) addEventListener('mouseup', () => { const yut = (x) => x.stopPropagation(); addEventListener('click', yut, { capture: true, once: true }); setTimeout(() => removeEventListener('click', yut, true)); }, { capture: true, once: true });
+  };
   addEventListener('mousedown', out, true); addEventListener('blur', close);
   el.onclick = (e) => { const b = e.target.closest('button'); if (b) { close(); items[b.dataset.n].run(); } };
-  el.onkeydown = (e) => { e.stopPropagation(); const b = $$('button:not(:disabled)', el), i = b.indexOf(document.activeElement); if (e.key === 'Escape') close(); if (e.key === 'ArrowDown') b[(i + 1) % b.length].focus(); if (e.key === 'ArrowUp') b[(i - 1 + b.length) % b.length].focus(); };
+  el.onkeydown = (e) => { e.stopPropagation(); const b = $$('button:not(:disabled)', el), i = b.indexOf(document.activeElement); if (['Escape', 'Tab'].includes(e.key)) close(); const s = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (s) { e.preventDefault(); b[(i + s + b.length) % b.length].focus(); } };
   $('button:not(:disabled)', el)?.focus();
 }
 const field = (label, input, hint) => `<label class="f"><span>${T(label)}</span>${input}${hint ? `<small>${T(hint)}</small>` : ''}</label>`;

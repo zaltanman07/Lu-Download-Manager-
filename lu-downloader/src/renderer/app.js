@@ -189,8 +189,9 @@ addEventListener('dragover', (e) => { e.preventDefault(); if (dragOut) return; i
 addEventListener('dragleave', (e) => { if (!e.relatedTarget) dropOff(); });
 addEventListener('drop', async (e) => {
   e.preventDefault(); dropOff(); if (dragOut) { dragOut = false; return; } let text = [e.dataTransfer.getData('text/uri-list'), e.dataTransfer.getData('text/plain')].join('\n');
-  for (const f of e.dataTransfer.files) { if (/\.torrent$/i.test(f.name)) await call('addTorrentFile', lu.pathOf(f)); else if (/\.(txt|ef2|html?|csv|md)$/i.test(f.name) && f.size < 2e7) text += '\n' + await f.text(); }
-  if (!text.trim()) return; const l = await call('parse', text); if (l && l.length) addDialog({ links: l.map((x) => x.url) });
+  let tor = 0; for (const f of e.dataTransfer.files) { if (/\.torrent$/i.test(f.name)) { tor++; await call('addTorrentFile', lu.pathOf(f)); } else if (/\.(txt|ef2|html?|csv|md)$/i.test(f.name) && f.size < 2e7) text += '\n' + await f.text(); }
+  const links = text.trim() ? ((await call('parse', text)) || []).map((x) => x.url) : [];
+  if (links.length) { if (!renewOpen?.take({ links })) addDialog({ links }); } else if (!tor) toast(T('Bağlantı bulunamadı'));
 });
 addEventListener('resize', () => { drawRows(); drawDetail(); });
 
@@ -214,7 +215,7 @@ lu.on((t, d) => {
     S.speed = d.speed; S.active = d.active; S.history = d.history; if (d.early && addOpen) addOpen.early(d.early);
     if (d.meta) { S.meta = d.meta; if (LANG !== d.meta.locale) { LANG = d.meta.locale; return renderShell(); } live?.(); }
     if (order || d.meta) renderRail(); renderStat();
-    if (order || (d.items.length && ['speed', 'eta', 'size'].includes(S.sort.k))) draw2(); else if (d.items.length) { const m = new Map(d.items.map((i) => [i.id, i])); shown = shown.map((i) => m.get(i.id) || i); drawRows(); drawDetail(); }
+    if (order || (d.items.length && ['speed', 'eta', 'size'].includes(S.sort.k))) draw2(); else if (d.items.length || d.meta) { const m = new Map(d.items.map((i) => [i.id, i])); shown = shown.map((i) => m.get(i.id) || i); drawRows(); drawDetail(); }
   }
 });
 lu.call('snapshot').then((s) => { S.meta = s.meta; LANG = s.meta.locale; s.items.forEach((i) => S.items.set(i.id, i)); renderShell(); });
