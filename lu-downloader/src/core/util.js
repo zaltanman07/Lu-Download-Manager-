@@ -32,19 +32,23 @@ const steady = () => performance.timeOrigin + performance.now();
 
 /** Hız sınırlayıcı. rate = bayt/sn, 0 = sınırsız. */
 class Limiter {
-  constructor(rate = 0) { this.rate = rate; this.next = 0; }
+  constructor(rate = 0) { this.rate = 0; this.base = this.tail = 0; this.at = steady(); this.setRate(rate); }
+  /** Bugüne kadar geçmesine izin verilen bayt. */
+  allowed() { return this.base + ((steady() - this.at) / 1000) * this.rate; }
+  /** Sınır sık sık değişebilir (bkz. manager.js, deal): bekleyenler sırasını korur, hepsi birden salınmaz. */
   setRate(rate) {
-    this.rate = Math.max(0, Number(rate) || 0);
-    this.next = 0;
+    this.base = this.allowed(); this.at = steady();
+    this.rate = Math.max(0, Number(rate) || 0); if (!this.rate) this.tail = this.base;
   }
+  /** Bekletmeden: sınır şu an için dolduysa true. */
+  full() { return !!this.rate && this.tail > this.allowed(); }
+  spend(bytes) { return (this.tail = Math.max(this.tail, this.allowed() - this.rate / 10) + bytes); }
   async take(bytes, signal) {
     if (!this.rate) return;
-    const now = steady();
-    this.next = Math.max(this.next, now - 100) + (bytes / this.rate) * 1000;
+    const end = this.spend(bytes);
     // Kısa dilimlerle bekle ki sınır kaldırıldığında indirme hemen hızlansın.
-    const until = this.next;
-    while (this.rate && this.next >= until) {
-      const left = until - steady();
+    while (this.rate) {
+      const left = ((end - this.allowed()) / this.rate) * 1000;
       if (left <= 4) return;
       await sleep(Math.min(left, 250), signal);
     }

@@ -27,11 +27,14 @@ async function baseArgs(ctx, item, url) {
 }
 let runs = 0;
 /** yt-dlp'yi kendi geçici klasörüyle başlatır: tek dosyalık program oraya 85 MB açar ve zorla kapatılırsa silmez. */
-function launch(ctx, args, more) {
+function launch(ctx, args, more, rate) {
   const tmp = path.join(os.tmpdir(), `lu-yt-${process.pid}-${++runs}`), env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1', LU_PID: process.pid, ...more };
-  try { fs.mkdirSync(tmp); Object.assign(env, { TMP: tmp, TEMP: tmp, TMPDIR: tmp }); } catch {}
+  // Hız sınırını eklenti (parca.py) bu dosyadan okur: indirme sürerken de değişebilsin.
+  const pace = (r) => { try { fs.writeFileSync(path.join(tmp, 'hiz'), Math.floor(r) + '\n'); } catch {} };
+  try { fs.mkdirSync(tmp); Object.assign(env, { TMP: tmp, TEMP: tmp, TMPDIR: tmp, LU_HIZ: path.join(tmp, 'hiz') }); } catch {}
+  if (rate) pace(rate);
   const clean = () => fs.rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }, () => {});
-  return spawn(ctx.tools.ytdlp, args, { env, windowsHide: true, detached: process.platform !== 'win32' }).on('close', clean).on('error', clean);
+  return Object.assign(spawn(ctx.tools.ytdlp, args, { env, windowsHide: true, detached: process.platform !== 'win32' }).on('close', clean).on('error', clean), { pace });
 }
 
 function killTree(child) {
@@ -171,6 +174,9 @@ class MediaTask {
     c.stdout.destroy(); setTimeout(() => killTree(c), 1500);
   }
 
+  /** Bu videoya düşen hız sınırı (bayt/sn, 0: sınırsız). İnerken de değişir. */
+  limit(rate) { this.rate = rate; const c = this.child; if (c && c.pace && c.exitCode === null) c.pace(rate); }
+
   // ── Canlı yayın: boyu bilinmez, kaldığı yerden sürmez; durdurmak kaydı bitirmek demektir ──
   /** Kaydın yazıldığı dosya: [yol, boy]. Dosyayı FFmpeg yazar, ne kadar yazdığını söylemez. */
   taken() {
@@ -277,8 +283,7 @@ class MediaTask {
     if (m.thumbnail) args.push('--embed-thumbnail');
     if (part) args.push('--download-sections', `*${m.from || '0'}-${m.to || 'inf'}`);
     if (it.renewed && it.len && !part) { const d = Math.max(2, it.len / 100); args.push('--match-filters', `duration >? ${it.len - d} & duration <? ${it.len + d}`); }
-    const rate = Math.min(...ctx.limiters.map((l) => l.rate || Infinity));
-    if (Number.isFinite(rate)) args.push('--limit-rate', String(Math.max(1024, Math.floor(rate))));
+    if (this.rate) args.push('--limit-rate', String(Math.max(1024, Math.floor(this.rate)))); // eklenti çalışmazsa
 
     const langs = audio ? [] : ctx.subLangs(it), { subsAuto, subsMode } = ctx.settings();
     // Altyazıyı eklenti (parca.py) seçip arka planda indirir. Eklenti çalışmazsa yt-dlp kendisi iner; o zaman altyazı hatası videoyu düşürebildiğinden altyazısız yinelenir.
@@ -379,7 +384,7 @@ class MediaTask {
     };
     return new Promise((resolve, reject) => {
       if (this.stopped) { clearInterval(watch); return reject(new LuError('aborted')); }
-      const c = (this.child = launch(ctx, args, env));
+      const c = (this.child = launch(ctx, args, env, this.rate));
       c.stdout.setEncoding('utf8').on('data', (d) => { buf += d; const ls = buf.split(/\r?\n/); buf = ls.pop(); ls.forEach(line); });
       c.stderr.setEncoding('utf8').on('data', (d) => { err = (err + d).slice(-8000); });
       c.on('error', (x) => { clearInterval(watch); reject(new LuError('tools', x.message)); });

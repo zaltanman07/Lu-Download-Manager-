@@ -171,7 +171,7 @@ class Manager extends EventEmitter {
     this.settling = new Map(); // yeni biten, hâlâ diske işlenen dosyalar
     this.turns = new Map(); // öğe -> bitmiş dosyasıyla sürmekte olan iş
     this.renewing = new Set(); this.reading = new Map(); // öğe -> inmekte olan sayfa altyazıları
-    this.global = new Limiter();
+    this.global = new Limiter(); this.cap = 0; this.shares = new Map(); this.rates = new Map();
     this.itemLimiters = new Map();
     this.counters = new Map(); this.left = 0; // left: son ölçümden sonra biten indirmelerin sayılmamış baytları
     this.history = new Array(120).fill(0);
@@ -288,13 +288,33 @@ class Manager extends EventEmitter {
     let kb = s.limitOn ? s.limitKB : 0;
     this.scheduledLimit = !!(s.speedSchedule.on && a !== null && b !== null && inWindow(now, a, b));
     if (this.scheduledLimit) kb = kb ? Math.min(kb, s.speedSchedule.limitKB) : s.speedSchedule.limitKB;
-    if (kb * 1024 === this.global.rate) return;
-    this.global.setRate(kb * 1024);
-    // yt-dlp sınırı yalnızca başlangıçta alır: yeniden başlatınca kaldığı yerden sürer.
-    for (const [id, t] of this.tasks) if (t instanceof MediaTask) this.restart(id);
-    if (this.torrentClient) this.torrentLimits(this.torrentClient);
+    if (kb * 1024 !== this.cap) { this.cap = kb * 1024; this.deal(); }
   }
-  torrentLimits(c) { this.torrentClient = c; c.throttleDownload(this.global.rate || -1); c.throttleUpload(this.global.rate ? Math.max(10240, this.global.rate / 4) : -1); }
+  /**
+   * Hız sınırı bütün indirmelerin toplamıdır. Normal indirmeler ortak sayaçtan (global) geçer; yt-dlp ve torrent kendi içinde
+   * sınırlandığından onlara pay verilir. Payını doldurmayanın artanı ötekilere kalır. Saniyede iki kez yeniden bakılır.
+   */
+  deal() {
+    const FREE = 1e15, cap = this.cap, old = this.shares, all = new Map(), own = (it) => (it.limitKB ? it.limitKB * 1024 : FREE);
+    const put = (k, v, max) => { const g = all.get(k) || { n: 0, v: 0, max: 0 }; g.n++; g.v += v; g.max += max; all.set(k, g); };
+    let left = cap || FREE * 99, n = 0;
+    for (const [id, t] of this.tasks) {
+      const it = this.items.get(id), v = this.rates.get(id) || 0; if (!it) continue;
+      if (t instanceof MediaTask && (it.onair || it.media.from || it.media.to)) left = Math.max(cap / 20, left - v); // FFmpeg indirir, sınırlanamaz: harcadığı ötekilerden düşülür
+      else if (t instanceof MediaTask) put(id, v, own(it)); else if (it.kind === 'torrent') put('torrent', v, own(it)); else put('web', v, FREE);
+    }
+    if (this.early && !this.early.done) put('web', FREE, FREE);
+    const now = (this.shares = new Map());
+    for (const [k, g] of all) { n += g.n; g.need = Math.min(g.max, !cap || !old.has(k) || g.v > old.get(k) * 0.8 ? FREE : Math.max(g.v * 1.3, cap / 20)); } // payını dolduran daha fazlasını da ister
+    for (const [k, g] of [...all].sort(([, a], [, b]) => a.need / a.n - b.need / b.n)) { const s = Math.min(g.need, (left * g.n) / n); now.set(k, s); left -= s; n -= g.n; }
+    const open = [...all].filter(([k, g]) => now.get(k) < g.max), sum = open.reduce((a, [, g]) => a + g.n, 0);
+    for (const [k, g] of open) now.set(k, Math.min(g.max, now.get(k) + (left * g.n) / sum));
+    const rate = (k) => { const s = now.has(k) ? now.get(k) : cap || FREE; return s < FREE ? Math.max(1, Math.floor(s)) : 0; }, far = (a, b) => !a !== !b || Math.abs(a - b) > b * 0.03;
+    if (far(this.global.rate, rate('web'))) this.global.setRate(rate('web'));
+    for (const [id, t] of this.tasks) if (t instanceof MediaTask && now.has(id) && far(t.rate || 0, rate(id))) t.limit(rate(id));
+    const c = this.torrentClient, r = rate('torrent');
+    if (c && far(this.torrentRate || 0, r)) { this.torrentRate = r; c.throttleDownload(r || -1); c.throttleUpload(r ? Math.max(10240, Math.floor(r / 4)) : -1); }
+  }
 
   setCategories(list) {
     const out = (this.categories = cleanCategories(list, this.categories));
@@ -507,7 +527,7 @@ class Manager extends EventEmitter {
         return i.path;
       },
       onBytes: (i, n) => { this.counters.set(i.id, (this.counters.get(i.id) || 0) + n); if (n) this.countQuota(n); },
-      applyTorrentLimits: (c) => this.torrentLimits(c),
+      useTorrents: (c) => { if (this.torrentClient !== c) { this.torrentClient = c; this.torrentRate = 0; } this.deal(); },
     };
   }
 
@@ -697,7 +717,7 @@ class Manager extends EventEmitter {
     if (p.limitKB !== undefined) {
       it.limitKB = p.limitKB ? int(p.limitKB, 1, 10485760, 0) : 0;
       const l = this.itemLimiters.get(id); if (l) l.setRate(it.limitKB * 1024);
-      if (it.kind === 'media') this.restart(id);
+      this.deal();
     }
     if (p.syncHours !== undefined) { it.syncHours = int(p.syncHours, 0, 720, 0); it.syncAt = Date.now(); }
     if (p.queue && this.queues.some((q) => q.id === p.queue)) it.queue = p.queue;
@@ -900,10 +920,10 @@ class Manager extends EventEmitter {
   }
   /** Süren görevi izler; bitince dosyayı yerine koyar ya da hatayı ele alır. */
   track(it, task, job, from) {
-    this.tasks.set(it.id, task);
+    this.tasks.set(it.id, task); this.deal();
     this.changed(it);
     task.finished = job().then(() => this.complete(it, task)).then(() => null, (e) => e || new LuError('unknown')).then((e) => {
-      this.tasks.delete(it.id);
+      this.tasks.delete(it.id); this.rates.delete(it.id); this.deal();
       this.left += this.counters.get(it.id) || 0; this.counters.set(it.id, 0);
       it.speed = 0; it.phase = null;
       const here = this.items.has(it.id); // indirme sürerken listeden silinmiş olabilir
@@ -1032,10 +1052,11 @@ class Manager extends EventEmitter {
       const it = this.items.get(id); if (!it) continue;
       const n = this.counters.get(id) || 0; this.counters.set(id, 0); sum += n;
       const inst = n / dt;
-      it.speed = it.speed ? it.speed * 0.7 + inst * 0.3 : inst;
+      it.speed = it.speed ? it.speed * 0.7 + inst * 0.3 : inst; this.rates.set(id, Math.max(inst, it.speed));
       if (it.speed < 1) it.speed = 0;
       this.emit('change', id);
     }
+    if (this.cap) this.deal();
     if (sum) this.count(sum);
     this.speed = this.tasks.size ? this.speed * 0.6 + (sum / dt) * 0.4 : 0;
     this.history.push(sum / dt); this.history.shift();

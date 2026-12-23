@@ -59,7 +59,7 @@ class TorrentTask {
 
   async run() {
     const it = this.item, ctx = this.ctx, c = getClient();
-    ctx.applyTorrentLimits(c);
+    ctx.useTorrents(c);
     it.phase = 'metadata';
     let t, timer, fail, paths = [];
     // Dosyaları kendi belirlediğimiz temiz yollara yazdır.
@@ -76,7 +76,7 @@ class TorrentTask {
         this.cancel = () => reject(new LuError('aborted'));
         fail = (e) => reject(/duplicate/i.test(e.message) ? new LuError('duplicate', e.message, { fatal: true }) : e.code ? normalize(e) : new LuError('torrent', e.message, { fatal: true }));
         t = c.add(source, { path: it.dir, store });
-        t.on('error', fail); c.on('error', fail);
+        t.on('error', fail); c.on('error', fail); this.pace(t);
         t.on('metadata', () => {
           it.phase = 'checking'; it.infoHash = t.infoHash; it.resumable = true;
           it.name = path.basename(it.path); it.size = t.length;
@@ -103,6 +103,13 @@ class TorrentTask {
       if (fail) c.off('error', fail);
       if (t && !t.destroyed) { progress(); it.peers = 0; await this.close(t); }
     }
+  }
+  /** Bu torrentin kendi hız sınırı. Kütüphane yalnızca bütün torrentlere birden sınır koyabiliyor: eşlerden istenen parçalar sayılır. */
+  pace(t) {
+    const own = this.ctx.limiters[1], { _request: ask, _updateWire: look } = t;
+    t._updateWire = (wire) => (own.full() ? undefined : look.call(t, wire));
+    t._request = (wire, ...a) => { const n = wire.requests.length; if (own.full() || !ask.call(t, wire, ...a)) return false; if (own.rate) for (const r of wire.requests.slice(n)) own.spend(r.length); return true; };
+    const timer = setInterval(() => { if (own.rate) t._update(); }, 100); t.once('close', () => clearInterval(timer));
   }
   /** Bitince paylaşımı sürdürmez; dosyalar yerinde kalır. */
   close(t) { return Promise.race([new Promise((r) => t.destroy({ destroyStore: false }, r)), sleep(5000)]); }

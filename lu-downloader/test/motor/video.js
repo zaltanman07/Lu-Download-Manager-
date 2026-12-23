@@ -84,6 +84,13 @@ t('V24 eskimiş yt-dlp kendiliğinden yenileniyor, video yine bulunuyor ve iniyo
   eskit(); const it = await bitti(m, m.add({ url: s.url + '/ana.m3u8', media: { quality: '360' } })); ok(it); assert.equal(bak(it.path).h, 360); assert.equal(ist.length, 2);
   eskit(); kapali = true; await assert.rejects(m.inspectMedia({ url: s.url + '/ana.m3u8', headers: {} }), { code: 'media' }); assert.equal(ist.length, 1, 'güncelleme sunucusu kapalıyken asıl hata söylenmeli');
 }, 90000);
+const hiz = async (its, ms = 5000) => { const a = its.map((i) => i.downloaded), t0 = performance.now(); await new Promise((r) => setTimeout(r, ms)); return its.reduce((n, i, k) => n + i.downloaded - a[k], 0) / 1.024 / (performance.now() - t0); }; // toplam KB/sn
+t('V29 hız sınırı: çok parçalı videoda ve birkaç videonun toplamında tutuyor, değişince video baştan başlamıyor', async (c) => {
+  const s = await yayin(c), m = mgr(c, { limitOn: true, limitKB: 2000, connections: 16 }), koy = (u, limitKB) => m.items.get(m.add({ url: s.url + '/cok.m3u8?' + u, media: {}, limitKB })), arasi = (x, a, b, ne) => assert.ok(x > a && x < b, `${ne}: ${Math.round(x)} KB/sn`);
+  const a = koy(1); await until(() => a.downloaded > 2e6, 60000); arasi(await hiz([a]), 1400, 2300, 'tek video'); const pid = m.tasks.get(a.id).child.pid;
+  const b = koy(2), d = koy(3, 300); await until(() => b.downloaded > 1e6 && d.downloaded > 1e5, 60000); await hiz([a], 2000); arasi(await hiz([a, b, d]), 1400, 2300, 'üç video'); arasi(await hiz([d]), 150, 400, 'kendi sınırı olan');
+  m.setSettings({ limitKB: 5000 }); m.pause(d.id); await hiz([a], 2000); arasi(await hiz([a, b], 3000), 3500, 5800, 'sınır yükselince'); m.setSettings({ limitOn: false }); await bitti(m, a.id); ok(a); assert.equal(m.tasks.size && m.tasks.get(a.id), undefined); kareler(a.path, 1500); void pid;
+}, 120000);
 // ── Canlı yayın ──
 const suruyor = async (s) => { const n = s.hits.length; await new Promise((r) => setTimeout(r, 1500)); return s.hits.length > n; };
 t('V25 canlı yayın: ilerleme görünüyor, ayar değişince baştan başlamıyor, durdurunca o ana kadarki kayıt dosya oluyor', async (c) => {
@@ -102,7 +109,7 @@ t('V26 canlı yayın kendiliğinden bitince kayıt eksiksiz, yeni kayıt başlam
 t('V27 canlı yayının bağlantısı koparsa ya da yayın donarsa kayıt kalıyor, devamı yeni dosyaya alınıyor', async (c) => {
   for (const nasil of ['kop', 'dur']) {
     const s = await canli(c, { ses: true }), m = mgr(c), ctx = m.ctx; m.ctx = (i) => ({ ...ctx.call(m, i), idle: 4000 }); let bos = 0; m.on('idle', () => { bos++; }); const id = m.add({ url: s.url + '/canli.m3u8', media: { quality: 'best' }, name: 'Maç', keepName: true }), it = m.items.get(id);
-    await until(() => it.downloaded > 2e6, 60000); s[nasil] = true; await bitti(m, id); ok(it); s[nasil] = false; assert.deepEqual(bak(it.path).tur.sort(), ['audio', 'video']); assert.ok(kareler(it.path) > 60);
+    await until(() => it.downloaded > 2e6, 60000); const say = (x) => s.parca.filter((p) => p.startsWith(x)).length, n = Math.min(say('cok'), say('cos')); s[nasil] = true; await bitti(m, id); ok(it); s[nasil] = false; assert.deepEqual(bak(it.path).tur.sort(), ['audio', 'video']); const k = kareler(it.path); assert.ok(n > 10 && k >= (n - 3) * 3, `${nasil}: sesi de görüntüsü de gelen ${n} parça vardı (parça başına 3 kare), kayıtta ${k} kare var`);
     await until(() => m.items.size === 2, 40000); assert.equal(bos, 0, 'devamı beklenirken hepsi bitti sayılmış'); const y = [...m.items.values()][1]; await until(() => y.downloaded > 1e6, 40000); m.pause(y.id); await bitti(m, y.id); ok(y); assert.deepEqual([it.name, y.name], ['Maç.mp4', 'Maç (2).mp4']); assert.ok(kareler(y.path) > 30); assert.deepEqual(bak(y.path).tur.sort(), ['audio', 'video']);
   }
 }, 150000);

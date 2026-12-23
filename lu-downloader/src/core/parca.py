@@ -9,6 +9,8 @@
 #    Yanıt vermeyen bağlantı sonsuza dek beklenmez, FFmpeg'in neden durduğu da uygulamaya ulaşır.
 # 6. Uygulama çökerse yt-dlp de FFmpeg'iyle birlikte kapanır. Canlı yayında ekrana bir şey yazmadığından uygulamanın gittiğini
 #    kendisi fark etmez, arkada tek başına sonsuza dek kaydederdi.
+# 7. Hız sınırı videonun toplamına uygulanır; yt-dlp onu aynı anda inen her parçaya ayrı ayrı uyguluyor. Sınırı uygulama LU_HIZ
+#    dosyasına yazar ve indirme sürerken de değiştirir. Altyazı sınırlanmaz.
 import json
 import os
 import re
@@ -47,6 +49,55 @@ def watch(app):
 
 if os.environ.get('LU_PID', '').isdigit():
     threading.Thread(target=watch, args=(int(os.environ['LU_PID']),), daemon=True).start()
+
+try:
+    from yt_dlp.downloader.common import FileDownloader
+
+    _file = os.environ['LU_HIZ']
+    _lock = threading.Lock()
+    _mine = threading.local()
+    _pace = {'seen': 0, 'rate': 0, 'base': 0, 'at': time.monotonic(), 'tail': 0}
+
+    def _allowed():
+        return _pace['base'] + (time.monotonic() - _pace['at']) * _pace['rate']
+
+    # util.js'teki Limiter'ın aynısı: sınır değişince bekleyenler sırasını korur.
+    def _rate():
+        now = time.monotonic()
+        if now - _pace['seen'] > 0.3:
+            _pace['seen'] = now
+            try:
+                with open(_file) as f:
+                    text = f.read()
+                if text.endswith('\n') and int(text) != _pace['rate']:
+                    base = _allowed()
+                    _pace.update(base=base, at=now, rate=int(text), tail=_pace['tail'] if int(text) else base)
+            except Exception:
+                pass
+        return _pace['rate']
+
+    def slow_down(self, start_time, now, byte_counter):
+        if self.params.get('lu_free'):
+            return
+        old = getattr(_mine, 'at', (None, 0))
+        more = byte_counter - old[1] if old[0] == start_time else byte_counter
+        _mine.at = (start_time, byte_counter)
+        with _lock:
+            rate = _rate()
+            if not rate or more <= 0:
+                return
+            end = _pace['tail'] = max(_pace['tail'], _allowed() - rate / 10) + more
+        while True:
+            with _lock:
+                rate = _rate()
+                left = (end - _allowed()) / rate if rate else 0
+            if left <= 0.004:
+                return
+            time.sleep(min(left, 0.25))
+
+    FileDownloader.slow_down = slow_down
+except Exception:
+    pass
 
 
 try:
@@ -207,7 +258,7 @@ if WANT:
 
             def __init__(self, ydl):
                 self.ydl, self.gone, self.beat, self.seen = ydl, False, time.monotonic(), set()
-                self.params = {**ydl.params, 'noprogress': True, 'quiet': True, 'ratelimit': None, 'throttledratelimit': None, 'retries': 3, 'fragment_retries': 3, 'extractor_retries': 1,
+                self.params = {**ydl.params, 'noprogress': True, 'quiet': True, 'lu_free': True, 'ratelimit': None, 'throttledratelimit': None, 'retries': 3, 'fragment_retries': 3, 'extractor_retries': 1,
                                'concurrent_fragment_downloads': 6, 'skip_unavailable_fragments': True, 'continuedl': False, '_no_ytdl_file': True, 'external_downloader': None}
 
             def __getattr__(self, name):
