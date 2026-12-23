@@ -3,7 +3,7 @@ const { app, BrowserWindow, Tray, Menu, Notification, clipboard, dialog, ipcMain
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const { Manager } = require('../core/manager');
 const { normalize } = require('../core/http-task');
 const { Bridge } = require('../core/bridge');
@@ -21,7 +21,13 @@ if (process.env.PORTABLE_EXECUTABLE_DIR) app.setPath('userData', path.join(proce
 if (process.env.LU_DATA) app.setPath('userData', process.env.LU_DATA); // testler için
 if (process.platform === 'win32') app.setAppUserModelId('com.lu.downloader');
 app.commandLine.appendSwitch('enable-blink-features', 'LangAttributeAwareFormControlUI'); // saat kutuları Windows'un değil uygulamanın dilini izlesin (Türkçede "02:00 AM" yazmasın)
-if (!app.requestSingleInstanceLock()) app.exit(0); // açık olan pencereye haber verildi; ikinci kopya aynı kayıtlara dokunmadan hemen kapansın
+// Açık olan kopyaya haber verilir; ikincisi aynı kayıtlara dokunmadan hemen kapanır. Taşınabilir sürümde ikinci kopya açık olanın klasöründen çalışır (build/tasinabilir.nsi):
+// haber verilecek kopya tam o an kapandıysa dosyaları siliniyordur, uygulama baştan açılır.
+const PORTABLE = process.env.PORTABLE_EXECUTABLE_FILE, telling = PORTABLE && process.env.LU_HABER;
+const startPortable = (args) => { const env = { ...process.env }; delete env.LU_HABER; spawn(PORTABLE, ['--yeniden', ...args], { detached: true, stdio: 'ignore', env }).unref(); };
+if (!app.requestSingleInstanceLock()) app.exit(0);
+else if (telling) { startPortable(process.argv.slice(1)); app.exit(0); }
+else if (PORTABLE) try { fs.writeFileSync(path.join(path.dirname(process.execPath), 'acik'), ''); } catch {}
 // Beklenmeyen bir hata indirmeleri durdurmasın: günlüğe yaz, çalışmayı sürdür.
 const report = (e) => {
   try {
@@ -32,7 +38,7 @@ const report = (e) => {
 };
 process.on('uncaughtException', report); process.on('unhandledRejection', report);
 
-let win, mini, tray, m, bridge, phone, updater, secret = {}, blocker = null, quitting = false;
+let win, mini, tray, m, bridge, phone, updater, secret = {}, blocker = null, quitting = false, again = null; // again: kapanırken yeniden açılması istendi, verilen bağlantılar burada birikir
 let renewing = null; // yeni bağlantı bekleyen penceredeki indirme
 let whenDone = 'none', countdown = null, lastClip = '', ownClip = '', clipSkip = 0, pendingUi = [], uiReady = false, wanted = false;
 const RENDERER = path.join(__dirname, '../renderer');
@@ -118,7 +124,7 @@ function lockDown(w) {
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   w.webContents.on('will-navigate', (e) => e.preventDefault());
 }
-function showWindow() { wanted = true; if (!win) createWindow(); else { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } }
+function showWindow() { if (quitting) return; wanted = true; if (!win) createWindow(); else { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } }
 
 function toggleMini(on) {
   if (!on) { if (mini && !mini.isDestroyed()) mini.close(); mini = null; return; }
@@ -134,6 +140,7 @@ const trayIcon = () => (process.platform === 'win32' ? path.join(__dirname, dark
 /** Electron'un görev çubuğu rengi bilgisi uygulama açıkken güncellenmiyor; Windows'un kaydından okunur. */
 const readBar = () => process.platform === 'win32' && execFile('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize', '/v', 'SystemUsesLightTheme'], { windowsHide: true }, (_e, out) => { const dark = !/0x1\b/.test(out || ''); if (dark !== darkBar) { darkBar = dark; if (tray) tray.setImage(trayIcon()); } });
 function buildTray() {
+  if (quitting) return;
   if (!tray) {
     try { tray = new Tray(trayIcon()); } catch { return; }
     tray.setToolTip('Lu Downloader'); tray.on('click', showWindow); readBar();
@@ -318,15 +325,17 @@ async function fromBrowser(url, b) {
 /** Bilgisayarla birlikte başlatma. Açılışta yalnızca kayıt kaybolduysa (yeniden kurulum, taşınan klasör) yazılır; Görev Yöneticisi'nden kapatılan açılmaz. */
 function atLogin(set) {
   if (!app.isPackaged) return;
-  const o = { path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: ['--hidden'] }, on = m.settings.startWithSystem;
+  const o = { path: PORTABLE || process.execPath, args: ['--hidden'] }, on = m.settings.startWithSystem;
   try { if (set || (on && !app.getLoginItemSettings(o).openAtLogin)) app.setLoginItemSettings({ openAtLogin: on, ...o }); } catch (e) { report(e); }
 }
 
-function handleArgv(argv) {
-  const list = argv.slice(1).filter((a) => /^(https?|ftps?|magnet):/i.test(a));
-  const tor = argv.slice(1).filter((a) => /\.torrent$/i.test(a) && !/^https?:/i.test(a) && fs.existsSync(a));
-  if (list.length) ui('add', { links: list });
-  for (const f of tor) api.addTorrentFile(path.resolve(f)).catch((e) => ui('toast', { error: e.code, message: e.message }));
+const LINK = /^(https?|ftps?|magnet):/i, TORRENT = /\.torrent$/i;
+/** Programa verilen bağlantılar ve .torrent dosyaları: bir bağlantıya ya da dosyaya tıklanınca Windows böyle verir. */
+const given = (argv, cwd) => argv.slice(1).map((a) => (!LINK.test(a) && TORRENT.test(a) ? path.resolve(cwd, a) : a)).filter((a) => LINK.test(a) || (TORRENT.test(a) && fs.existsSync(a)));
+function take(list) {
+  const links = list.filter((a) => LINK.test(a));
+  if (links.length) ui('add', { links });
+  for (const f of list) if (!LINK.test(f)) api.addTorrentFile(f).catch((e) => ui('toast', { error: e.code, message: e.message }));
 }
 
 // ── Arayüzün çağırabildiği işlemler ──────────────────────
@@ -369,7 +378,7 @@ const api = {
   phoneReset: () => { secret.phone = phone.token = crypto.randomBytes(24).toString('hex'); writeJsonAtomic(secretFile(), secret); },
   setUpdateKey: (k) => { const t = String(k || '').trim(); if (t && !/^[\w.~+/=-]{20,2000}$/.test(t)) throw Object.assign(new Error(), { code: 'updateAuth' }); if (t && !m.crypt) throw Object.assign(new Error(), { code: 'nocrypt' }); secret.update = t ? m.seal(t) : ''; writeJsonAtomic(secretFile(), secret); updater.reset(); metaDirty = true; if (t) updater.check(); },
   checkUpdate: () => updater.check(),
-  installUpdate: async () => { if (updater.state.status !== 'ready') return; quitting = true; bridge.close(); phone.close(); await m.close(); updater.install(); },
+  installUpdate: async () => { if (!quitting && updater.state.status === 'ready') await shut(true); },
   updateTools: async () => { await m.tools.ensure(); await m.tools.updateYtdlp(); metaDirty = true; },
   open: async (id) => { const p = item(id).path; if (!p || !fs.existsSync(p)) throw Object.assign(new Error(), { code: 'missing' }); const busy = m.settled(id); if (busy) { const t = setTimeout(() => send('opening'), 800); await busy; clearTimeout(t); } const e = await shell.openPath(p); if (e) throw Object.assign(new Error(e), { code: 'noapp' }); },
   reveal: (id) => { const it = item(id); if (it.path && fs.existsSync(it.path)) shell.showItemInFolder(it.path); else if (fs.existsSync(it.dir)) shell.openPath(it.dir); else throw Object.assign(new Error(), { code: 'missing' }); },
@@ -402,17 +411,27 @@ ipcMain.handle('lu', async (e, method, args) => {
   finally { if (!['meta', 'snapshot', 'parse', 'probe', 'dim'].includes(method)) soon(); }
 });
 
-app.on('second-instance', (_e, argv) => { showWindow(); handleArgv(argv); });
+app.on('second-instance', (_e, argv, cwd) => { const list = given(argv, cwd); if (quitting) (again ||= []).push(...list); else { showWindow(); take(list); } });
 app.on('activate', showWindow);
 app.on('window-all-closed', () => {});
 app.on('before-quit', (e) => {
   if (quitting) return;
-  quitting = true;
-  if (!m) return;
+  if (!m) { quitting = true; return; }
   e.preventDefault();
-  bridge.close(); phone.close(); if (win) win.hide();
-  m.close().finally(() => app.exit(0));
+  for (const w of [win, mini]) if (w && !w.isDestroyed()) w.hide();
+  shut();
 });
+/** Kapanış: indirmeler durur, kayıt yazılır. Bu sırada uygulama yeniden açılmak istendiyse kapanış bitince açılır; hazır güncelleme varsa önce o kurulur. */
+const KEPT = () => path.join(app.getPath('userData'), 'acilis.json');
+async function shut(install) {
+  quitting = true; bridge.close(); phone.close(); setImmediate(() => { if (tray) tray.destroy(); tray = null; });
+  await m.close().catch(report);
+  if (again && again.length) try { writeJsonAtomic(KEPT(), again); } catch (e) { report(e); }
+  if (install || (again && updater.state.status === 'ready')) { updater.install(); setTimeout(() => app.exit(0), 5000); return; }
+  if (again && PORTABLE) startPortable([]);
+  else if (again) app.relaunch({ args: process.argv.slice(1).filter((a) => a !== '--hidden' && !LINK.test(a) && !TORRENT.test(a)) });
+  app.exit(0);
+}
 
 app.whenReady().then(async () => {
   nativeTheme.themeSource = 'dark'; // arayüz hep koyu: Windows'un çizdiği pencere kenarı ve simge menüsü de öyle olsun
@@ -433,9 +452,10 @@ app.whenReady().then(async () => {
   await bridge.listen(m.settings.bridgePort);
   try { writeExtension(); } catch {}
   await startPhone();
-  buildTray(); createWindow(); toggleMini(m.settings.miniWindow); atLogin();
+  buildTray(); if (!win) createWindow(); toggleMini(m.settings.miniWindow); atLogin();
   lastClip = await clipText();
   setInterval(tick, 500); setInterval(watchClipboard, 1000); setInterval(() => { metaDirty = true; }, 15000);
   setTimeout(() => updater.check(), 15000); setInterval(() => updater.check(), 6 * 36e5);
-  handleArgv(process.argv);
+  const kept = readJson(KEPT(), []); fs.rm(KEPT(), { force: true }, () => {});
+  take([...given(process.argv, process.cwd()), ...(Array.isArray(kept) ? kept.filter((a) => typeof a === 'string') : [])]);
 });

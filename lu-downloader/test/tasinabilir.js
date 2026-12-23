@@ -1,0 +1,57 @@
+'use strict';
+// Taşınabilir sürüm, gerçek Windows'ta: node test/tasinabilir.js TASINABILIR.exe [ekran görüntüsü klasörü]
+// Açıkken yeniden tıklama, art arda tıklama, kapanırken tıklama, iki ayrı klasördeki kopya, öldürülen kopyanın artığı.
+const { chromium } = require('playwright'); const { spawn, spawnSync } = require('child_process'); const assert = require('assert'); const fs = require('fs'); const os = require('os'); const path = require('path');
+const file = path.resolve(process.argv[2]), root = fs.mkdtempSync(path.join(os.tmpdir(), 'lu-tas-')), eq = assert.deepEqual, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let bad = 0, good = 0, port = 18100;
+const until = async (f, ms = 60000) => { const t = Date.now(); for (;;) { let v; try { v = await f(); } catch {} if (v) return v; if (Date.now() - t > ms) throw new Error('zaman aşımı: ' + f); await sleep(100); } };
+const ps = (s) => spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', '[Console]::OutputEncoding=New-Object Text.UTF8Encoding $false;' + s], { encoding: 'utf8' }).stdout.trim();
+/** Çalışan ana süreçler: [süreç no, programın klasörü] */
+const mains = () => ps(`Get-CimInstance Win32_Process -Filter "Name='Lu Downloader.exe'" | ? { $_.CommandLine -notmatch '--type=' } | % { "$($_.ProcessId)|$(Split-Path $_.ExecutablePath)" }`).split(/\r?\n/).filter(Boolean).map((l) => l.split('|'));
+const kill = (...a) => spawnSync('taskkill', ['/F', ...a]), list = (d) => fs.readdirSync(d, { recursive: true }).filter((x) => x !== 'acik').sort(), alive = (pid) => { try { process.kill(+pid, 0); return true; } catch { return false; } };
+const leftovers = () => fs.readdirSync(os.tmpdir()).filter((x) => /^LuDownloader-|^ns\w+\.tmp$/.test(x) && fs.existsSync(path.join(os.tmpdir(), x, 'resources')) || fs.existsSync(path.join(os.tmpdir(), x, 'app', 'resources')));
+
+/** Klasöre konmuş bir kopya: kendi verisi, kendi bağlantı noktaları. */
+function copy(name) {
+  const dir = path.join(root, name), own = path.join(dir, 'Lu Downloader Veri'), exe = path.join(dir, 'Lu.exe'), [cdp, node, bridge] = [port++, port++, port++]; port += 3; fs.mkdirSync(own, { recursive: true }); fs.copyFileSync(file, exe);
+  fs.writeFileSync(path.join(own, 'state.json'), JSON.stringify({ settings: { language: 'tr', bridgePort: bridge, closeToTray: true, baseDir: path.join(dir, 'inen'), clipboardWatch: false, notifications: false } }));
+  const env = { ...process.env }; delete env.LU_DATA; delete env.LU_DOWNLOADS; for (const k of Object.keys(env)) if (/^PORTABLE_/.test(k)) delete env[k];
+  const c = {
+    dir, own, exe, runs: [],
+    run(args = [], cwd = dir) { const p = spawn(exe, [...args, '--remote-debugging-port=' + cdp, '--inspect=' + node], { env, cwd, stdio: 'ignore' }), r = { p, done: false }; p.on('exit', () => { r.done = true; }); c.runs.push(r); return r; },
+    /** Açık olanın penceresi. */
+    async page(ms = 90000) { await c.browser?.close().catch(() => {}); c.browser = await until(() => chromium.connectOverCDP('http://127.0.0.1:' + cdp), ms); const w = await until(() => c.browser.contexts()[0].pages().find((p) => /index\.html/.test(p.url())), 20000); await w.waitForSelector('.rail'); return w; },
+    async visible(w) { return (await w.evaluate(() => document.visibilityState)) === 'visible'; },
+    /** Ana süreçte kod çalıştırır. */
+    async main(code) { const [t] = await until(async () => (await fetch(`http://127.0.0.1:${node}/json/list`)).json()), s = new WebSocket(t.webSocketDebuggerUrl); await new Promise((r, j) => { s.onopen = r; s.onerror = j; }); try { return await new Promise((r) => { s.onmessage = (m) => r(JSON.parse(m.data).result); s.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: code, awaitPromise: true, returnByValue: true, includeCommandLineAPI: true } })); }); } finally { s.close(); } },
+    async quit(w) { await w.evaluate(() => lu.call('setSettings', { closeToTray: false })); const m = mains().map(([p]) => p); await w.evaluate(() => { setTimeout(() => window.close(), 50); }); await c.browser.close().catch(() => {}); return m; },
+    async over(ms = 30000) { await until(() => c.runs.every((r) => r.done), ms); },
+  };
+  return c;
+}
+async function t(name, f) { try { const x = await f(); good++; console.log('✓', name, x || ''); } catch (e) { bad++; console.log('✗', name, '\n   ', String(e.stack || e).split('\n').slice(0, 9).join('\n    ')); } }
+const sn = (ms) => (ms / 1000).toFixed(1) + ' sn';
+
+(async () => {
+  const a = copy('Çanta ğ'); let w, dir, files, at;
+  await t('ilk açılış', async () => { at = Date.now(); a.run(); w = await a.page(); const ms = Date.now() - at; [[, dir]] = mains(); files = list(dir); assert.ok(files.length > 50); return `(${sn(ms)}, ${files.length} dosya)`; });
+  await t('saatin yanındayken yeniden tıklanınca pencere hemen geliyor, açık olanın dosyalarına dokunulmuyor', async () => {
+    await w.evaluate(() => { setTimeout(() => window.close(), 50); }); await until(async () => !(await a.visible(w))); at = Date.now(); const r = a.run(['https://ornek.test/verilen.zip']); await until(() => a.visible(w), 90000); const ms = Date.now() - at;
+    await w.waitForSelector('.modal:has-text("verilen.zip")', { timeout: 20000 }); await w.keyboard.press('Escape'); await until(() => r.done, 60000); eq(list(dir), files); eq(mains().length, 1); assert.ok(ms < 6000, `${sn(ms)} sürdü`); return `(${sn(ms)})`;
+  });
+  await t('göreli yoldaki .torrent başka klasörden verilince bulunuyor', async () => { const b = path.join(root, 'başka'); fs.mkdirSync(b); fs.writeFileSync(path.join(b, 'bozuk.torrent'), 'x'); a.run(['bozuk.torrent'], b); await w.waitForSelector('.toast:has-text("Torrent açılamadı")', { timeout: 60000 }); });
+  await t('açılış betiği öldürülse de uygulama sürüyor, yeniden tıklanınca o geliyor', async () => {
+    kill('/IM', 'Lu.exe'); await sleep(500); await w.evaluate(() => { setTimeout(() => window.close(), 50); }); await until(async () => !(await a.visible(w))); a.run(); await until(() => a.visible(w), 60000); await a.over(); eq(list(dir), files); eq(mains().length, 1);
+  });
+  await t('kapanınca geçici klasör siliniyor', async () => { await a.quit(w); await until(() => !mains().length); a.run(); w = await a.page(); await a.quit(w); await a.over(); await until(() => !leftovers().length, 15000); });
+  await t('art arda üç tıklama: tek uygulama açılıyor, dosyaları eksiksiz', async () => { for (let i = 0; i < 3; i++) { a.run(); await sleep(350); } w = await a.page(); await until(() => a.runs.filter((r) => !r.done).length === 1, 60000); await sleep(1500); const m = mains(); eq(m.length, 1); eq(list(m[0][1]), files); eq(await a.visible(w), true); });
+  await t('kapanırken tıklanınca pencere görünüp kaybolmuyor, kapanış bitince bağlantıyla açılıyor', async () => {
+    await a.main("{ const { app } = require('electron'), { Manager } = require(app.getAppPath() + '/src/core/manager'), asil = Manager.prototype.close; Manager.prototype.close = async function () { await new Promise((r) => setTimeout(r, 5000)); return asil.call(this); }; 0 }");
+    const [eski] = await a.quit(w); await sleep(700); a.run(['https://ornek.test/geri.zip']); await sleep(1500); await until(() => !alive(eski), 30000); w = await a.page(); await w.waitForSelector('.modal:has-text("geri.zip")', { timeout: 20000 }); await w.keyboard.press('Escape'); const m = mains(); eq(m.length, 1); eq(list(m[0][1]), files); eq(leftovers().length, 1);
+  });
+  await t('başka klasördeki kopya ayrı çalışıyor; biri kapanınca öbürünün dosyaları duruyor', async () => {
+    const b = copy('İkinci'); b.run(); const v = await b.page(); await until(() => mains().length === 2, 20000); const all = mains().map(([, d]) => d); assert.notEqual(all[0], all[1]); await a.quit(w); await until(() => mains().length === 1); await sleep(4000); eq(list(mains()[0][1]), files); await v.click('.bar [data-a=add]'); await v.waitForSelector('.modal'); await v.keyboard.press('Escape'); await b.quit(v); await b.over();
+  });
+  await t('öldürülen kopyanın artığı bir sonraki açılışta temizleniyor', async () => { a.run(); w = await a.page(); kill('/IM', 'Lu.exe'); kill('/T', '/IM', 'Lu Downloader.exe'); await until(() => !mains().length); await sleep(1000); eq(leftovers().length, 1); a.run(); w = await a.page(); eq(list(mains()[0][1]), files); await a.quit(w); await a.over(); await until(() => !leftovers().length, 15000); });
+  console.log(`taşınabilir: ${good} deneme geçti, ${bad} sorun`); kill('/T', '/IM', 'Lu.exe'); kill('/T', '/IM', 'Lu Downloader.exe'); process.exit(bad ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

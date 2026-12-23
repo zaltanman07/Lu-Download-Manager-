@@ -132,7 +132,7 @@ class Names {
 /** Dosyayı, klasörse içindekilerin hepsini diske işler: dönünce elektrik kesilse de yerindedir. */
 async function flush(p) {
   const one = async (f) => { const h = await fs.promises.open(f, 'r+'); try { await h.datasync(); } finally { await h.close(); } };
-  if (!(await fs.promises.stat(p)).isDirectory()) return one(p);
+  try { return await one(p); } catch (e) { if (!(await fs.promises.stat(p)).isDirectory()) throw e; }
   for (const f of await fs.promises.readdir(p, { recursive: true, withFileTypes: true })) if (f.isFile()) await one(path.join(f.parentPath, f.name));
 }
 /** Başka diske taşır: önce hedefin yanına kopyalanır, tamamı diske yazılınca adını alır, sonra eskisi silinir. */

@@ -48,6 +48,7 @@
       "package.json"
     ],
     "npmRebuild": false,
+    "artifactBuildStarted": "./build/tasinabilir.js",
     "directories": {
       "buildResources": "build"
     },

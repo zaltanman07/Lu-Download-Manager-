@@ -1,7 +1,7 @@
 'use strict';
 // Arayüzdeki her düğme, menü, pencere ve kısayol gerçek uygulamada denenir.
 // Çalıştır: xvfb-run -a node test/ayrinti.js liste|ayar|pencere|kotu|yenile|goz [ekran görüntüsü klasörü]
-const { _electron } = require('playwright'); const assert = require('assert'); const fs = require('fs'); const os = require('os'); const path = require('path'); const { spawn } = require('child_process');
+const { _electron, chromium } = require('playwright'); const assert = require('assert'); const fs = require('fs'); const os = require('os'); const path = require('path'); const { spawn } = require('child_process');
 const { server, sha, DATA, zipOf } = require('./helpers');
 const part = process.argv[2], port = { liste: 17961, ayar: 17964, pencere: 17967, kotu: 17970, yenile: 17973, goz: 17976 }[part];
 let bad = 0, good = 0;
@@ -213,7 +213,16 @@ const parts = {
     });
     await t(u, 'pencere içeriği çökünce geri geliyor', async () => { const id = await u.add(s.url + '/cokme.zip'); await wait(async () => (await u.named('cokme'))?.status === 'completed'); const again = u.app.context().waitForEvent('page', { timeout: 3000 }).catch(() => null); await u.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer()); await again; await wait(() => u.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.executeJavaScript('S.items.size').catch(() => 0))); void id; });
     await u.quit(); eq(fs.readdirSync(data).filter((f) => f.includes('bozuk')), []);
-    u = await open();
+    u = await open(['--remote-debugging-port=' + (port + 60)]); const eski = u.app.process();
+    await t(u, 'kapanırken yeniden açılırsa pencere görünüp kaybolmuyor; kapanış bitince verilen bağlantıyla açılıyor', async () => {
+      // Kapanış uzatılır: diske büyük dosya işlenirken de böyle sürer
+      await u.app.evaluate(({ app: a }) => { const { Manager } = process.mainModule.require(a.getAppPath() + '/src/core/manager'), asil = Manager.prototype.close; Manager.prototype.close = async function () { await new Promise((r) => setTimeout(r, 3000)); return asil.call(this); }; });
+      await u.app.evaluate(({ BrowserWindow }) => { globalThis.acilan = 0; const b = BrowserWindow.getAllWindows()[0]; b.on('show', () => { globalThis.acilan++; }); }); const bitti = new Promise((r) => eski.once('exit', r));
+      await u.app.evaluate(({ app: a }) => { setTimeout(() => a.quit(), 50); }); await wait(async () => !(await visible(u))[0]); eq((await second([s.url + '/geri.zip']))[0], 0); await second([]); eq(eski.exitCode, null, 'eski kopya beklenenden önce kapandı'); eq([await visible(u), await u.app.evaluate(() => globalThis.acilan)], [[false], 0]); await bitti;
+      const cdp = await wait(() => chromium.connectOverCDP(`http://127.0.0.1:${port + 60}`).catch(() => null), 20000);
+      try { const w = await wait(() => cdp.contexts()[0].pages().find((p) => /index\.html/.test(p.url()))); await w.waitForSelector('.modal .st:has-text("MB")'); eq(await w.locator('.modal b').first().innerText(), 'geri.zip'); eq(fs.existsSync(path.join(data, 'acilis.json')), false); } finally { const b = await cdp.newBrowserCDPSession(), p = (await b.send('SystemInfo.getProcessInfo')).processInfo.find((x) => x.type === 'browser'); process.kill(p.id); await wait(() => { try { process.kill(p.id, 0); return false; } catch { return true; } }); }
+    });
+    if (eski.exitCode === null) await u.quit(); u = await open();
     await t(u, 'kapatıp açınca liste yerinde', async () => { assert.ok((await u.items()).length >= 2); eq((await u.named('ikinci')).status, 'completed'); assert.ok(fs.readFileSync((await u.named('ikinci')).path).equals(DATA)); });
     await u.quit();
     fs.writeFileSync(path.join(data, 'window.json'), JSON.stringify({ x: 'bozuk', width: -5, maximized: 'x' })); u = await open(['--hidden']);
@@ -288,7 +297,7 @@ const parts = {
     await t(u, 'onay sorulmasa da tarayıcıdan gelen yarım dosya için soruluyor', async () => { await call('setSettings', { confirmAdd: false }); await yarim('sor.zip'); await ask('/add', { url: s.url + '/sor.zip?tarayici', file: true, name: 'sor.zip' }); await w.click('.half .btn'); await bitti('sor.zip'); await call('setSettings', { confirmAdd: true }); });
     await t(u, 'menüde yalnızca uygun indirmede açık; inerken de değiştirilebiliyor', async () => {
       await row('sor.zip').click({ button: 'right' }); assert.ok(await w.locator('.menu button:has-text("Yeni bağlantıyla sürdür")').isDisabled()); await u.esc(); s.olu = false; s.delay = 100; await call('add', { url: s.url + '/inerken.zip?eski', connections: 8 }); await wait(async () => (await named('inerken'))?.downloaded > 2e6); await row('inerken.zip').click({ button: 'right' }); await u.menu('Yeni bağlantıyla sürdür…'); await w.waitForSelector('.modal [name=url]');
-      await w.fill('[name=url]', s.url + '/inerken.zip?yeni'); await not('kaldığı yerden sürecek'); s.delay = 0; await w.click('.modal .go'); await bitti('inerken.zip'); assert.match((await named('inerken')).url, /yeni$/);
+      await w.fill('[name=url]', s.url + '/inerken.zip?yeni'); await not('kaldığı yerden sürecek'); await w.click('.modal .go'); await wait(async () => /yeni$/.test((await named('inerken')).url)); s.delay = 0; await bitti('inerken.zip'); assert.match((await named('inerken')).url, /yeni$/); // sunucu daha önce hızlanırsa dosya, düğmeye basılmadan bitebilir
     });
     await t(u, 'tek kullanımlık bağlantı: ikinci yanıt kısa bir iletiyse dosya tarayıcıda kalıyor', async () => {
       const ver = (type, body, len) => { s.route = (q, r) => { if (!q.url.includes('tek.zip')) return false; r.writeHead(200, { 'Content-Type': type, ...(len ? { 'Content-Length': body.length } : {}) }); r.write(body.slice(0, 9)); r.end(body.slice(9)); return true; }; }, sor = (size) => ask('/add', { url: s.url + '/tek.zip', file: true, name: 'tek.zip', mime: 'application/zip', size });
