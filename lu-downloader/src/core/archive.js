@@ -22,6 +22,7 @@ function walk(zip, visit) {
   });
 }
 
+const TOGETHER = 8; // bir arada yazılan dosya sayısı
 /**
  * ZIP açar; dest'i kendisi oluşturur. Klasör dışına yazan yollar ve sembolik bağlar atlanır.
  * Diske sığmayacak ya da parolalı arşiv baştan reddedilir; yarıda kalırsa geriye çöp bırakmaz.
@@ -44,19 +45,21 @@ async function unzip(file, dest, cancelled = () => false) {
     const st = await fs.promises.statfs(path.dirname(root)).catch(() => null);
     if (st && st.bavail * st.bsize < total + 5e7) throw new LuError('space');
     made = await fs.promises.mkdir(root, { recursive: true });
-    let count = 0;
-    for (const [e, at, isDir] of list) {
-      if (cancelled()) throw new LuError('aborted');
-      if (isDir) { await fs.promises.mkdir(at, { recursive: true }); continue; }
+    let count = 0, failed = null; const left = list.values(), dirs = new Map(), stop = new AbortController();
+    const folder = (d) => { if (!dirs.has(d)) dirs.set(d, fs.promises.mkdir(d, { recursive: true })); return dirs.get(d); };
+    const one = async (e, at, isDir) => {
+      if (isDir) return folder(at);
       const out = names.take(path.dirname(at), path.basename(at)); // Windows'ta aynı ada düşen iki dosya (Oku.txt ve OKU.txt) birbirini ezmesin
-      await fs.promises.mkdir(path.dirname(out), { recursive: true });
+      await folder(path.dirname(out));
       const rs = await new Promise((ok, no) => zip.openReadStream(e, (x, s) => (x ? no(x) : ok(s))));
-      await pipeline(rs, fs.createWriteStream(out, { flags: made ? 'wx' : 'w' }));
+      await pipeline(rs, fs.createWriteStream(out, { flags: made ? 'wx' : 'w' }), { signal: stop.signal });
       await markWeb(out); // işaret arşivden çıkan programa da geçsin (Windows Gezgini gibi)
       const day = e.lastModFileDate ? e.getLastModDate() : 0; if (day > 0) await fs.promises.utimes(out, day, day).catch(() => {}); // fotoğraf ve belgeler bugünün tarihini almasın
       count++;
-    }
-    return count;
+    };
+    // Binlerce küçük dosyada asıl süre dosya açıp kapamaya gider: birkaçı bir arada yazılır. Biri hata verirse ötekiler de durur, ancak ondan sonra silinir.
+    await Promise.all(Array.from({ length: TOGETHER }, async () => { for (const x of left) { if (failed) return; try { if (cancelled()) throw new LuError('aborted'); await one(...x); } catch (e) { failed ||= e; stop.abort(); } } }));
+    if (failed) throw failed; return count;
   } catch (e) { if (made) await fs.promises.rm(root, { recursive: true, force: true }).catch(() => {}); throw e; }
   finally { zip.close(); }
 }

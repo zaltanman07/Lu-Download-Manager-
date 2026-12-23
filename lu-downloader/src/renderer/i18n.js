@@ -29,7 +29,7 @@ const EN = {
 };
 const ERR = {
   differs: ['Yeni bağlantıdaki dosya başka, inen kısım korunuyor', 'The new link points to a different file, your progress is kept'],
-  fat: ['Bu disk (FAT32) 4 GB ve daha büyük dosya tutamıyor, başka bir diske indir', 'This disk (FAT32) cannot hold files of 4 GB or more, choose another disk'],
+  fat: ['Bu disk (FAT32) 4 GB ve üstü dosya tutamıyor, başka diske indir', 'This FAT32 drive cannot hold files of 4 GB or more, use another drive'],
   unplugged: ['Disk takılı değil ya da bağlantısı koptu, takıp sürdür', 'The drive is not connected, plug it in and resume'],
   homeLocked: ['Programın bulunduğu klasöre yazılamıyor; liste ve ayarlar bu bilgisayarda tutulacak', 'The program folder is not writable; the list and settings will be kept on this computer'],
   updateAuth: ['GitHub anahtarı geçersiz ya da süresi dolmuş', 'GitHub token is invalid or expired'], updateNone: ['Yayınlanmış sürüm bulunamadı', 'No published version found'], updateNet: ['Güncelleme denetlenemedi', 'Could not check for updates'], nocrypt: ['Bu bilgisayarda şifreli saklama kullanılamıyor', 'Encrypted storage is unavailable on this computer'],

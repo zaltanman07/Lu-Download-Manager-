@@ -4,7 +4,7 @@ const path = require('path');
 const FSChunkStore = require('fs-chunk-store');
 const parseTorrent = require('parse-torrent');
 const { request, readBody, httpError } = require('./http');
-const { normalize } = require('./http-task');
+const { normalize, onDisk } = require('./http-task');
 const { LuError, sanitizeName, Unique, markWeb, sleep, steady } = require('./util');
 
 const MAX_FILE = 20e6; // .torrent dosyası bundan büyük olamaz
@@ -106,7 +106,7 @@ class TorrentTask {
       ctx.useTorrents((c = getClient()));
       await new Promise((resolve, reject) => {
         this.cancel = () => reject(new LuError('aborted'));
-        fail = (e) => reject(/duplicate/i.test(e.message) ? new LuError('duplicate', e.message, { fatal: true }) : e.code ? normalize(e) : new LuError('torrent', e.message, { fatal: true }));
+        fail = (e) => reject(/duplicate/i.test(e.message) ? new LuError('duplicate', e.message, { fatal: true }) : e.code ? (/^(read|write)$/.test(e.syscall) ? onDisk(e) : normalize(e)) : new LuError('torrent', e.message, { fatal: true }));
         t = c.add(source, { path: it.dir, store }); t.web = () => ctx.httpOptions();
         t.on('error', fail); c.on('error', fail); this.pace(t);
         t.on('metadata', () => {

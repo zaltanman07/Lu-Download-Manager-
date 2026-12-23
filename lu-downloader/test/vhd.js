@@ -9,7 +9,7 @@ function part(...lines) {
 const yonetici = () => process.platform === 'win32' && spawnSync('net', ['session'], { stdio: 'ignore' }).status === 0;
 /** tur: exfat, fat32, ntfs. tak(true): yazmaya kapalı. */
 function vhd(tur, mb) {
-  const harf = [...'RSTUVWXYZ'].find((l) => !fs.existsSync(l + ':\\')), kok = harf + ':\\', dosya = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lu-vhd-')), 'disk.vhdx'), sec = `select vdisk file="${dosya}"`, var_ = () => { for (let i = 0; i < 40 && !fs.existsSync(kok); i++) nap(250); return fs.existsSync(kok); };
+  const harf = [...'RSTUVWXYZ'].find((l) => !fs.existsSync(l + ':\\')), kok = harf + ':\\', dosya = path.join(fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'lu-vhd-'))), 'disk.vhdx') /* kısa yolla (RUNNER~1) verilen diski diskpart sonradan bulamıyor */, sec = `select vdisk file="${dosya}"`, var_ = () => { for (let i = 0; i < 40 && !fs.existsSync(kok); i++) nap(250); return fs.existsSync(kok); };
   part(`create vdisk file="${dosya}" maximum=${mb} type=expandable`, sec, 'attach vdisk', 'convert mbr', 'create partition primary', `format fs=${tur} quick label=LU`, `assign letter=${harf}`); if (!var_()) throw new Error('disk takılmadı');
   const d = {
     kok, cek: () => part(sec, 'detach vdisk'),
