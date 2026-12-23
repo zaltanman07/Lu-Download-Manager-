@@ -135,7 +135,7 @@ const wait = async (f, ms = 8000) => { const t0 = Date.now(); for (;;) { const v
     await t('sayfanın içinden yeni bölüme geçince onunki, geri dönünce ilki', async () => {
       for (const k of ['s1', 's2']) video(k, 1200); const p = await play(V(), 'await oynat(v);await al("/s1/ana.m3u8","/s1/720.m3u8")', '/dizi/1'); await sleep(1200);
       await p.evaluate(async () => { await al('/s2/ana.m3u8', '/s2/720.m3u8'); await bekle(1500); history.pushState(0, '', '/dizi/2'); }); await sleep(400); eq(await ask(p), '/s2/ana.m3u8'); await p.evaluate(() => al('/s2/1080.m3u8')); await sleep(1200); eq(await ask(p), '/s2/ana.m3u8');
-      await p.evaluate(async () => { history.pushState(0, '', '/dizi/1'); await al('/s1/ana.m3u8', '/s1/720.m3u8'); }); await sleep(500); eq([await ask(p), await rows(p), await badge(p)], ['/s1/ana.m3u8', ['ana.m3u8'], '1']);
+      await p.evaluate(async () => { await al('/s2/720.m3u8?yine'); await bekle(1150); history.pushState(0, '', '/dizi/1'); await al('/s1/ana.m3u8', '/s1/720.m3u8'); }); await sleep(500); eq([await ask(p), await rows(p), await badge(p)], ['/s1/ana.m3u8', ['ana.m3u8'], '1']);
     });
     await t('sitenin kendi service worker’ı isteyince de bulunuyor', async () => {
       pages['/sw.js'] = (q, r) => { r.setHeader('Content-Type', 'text/javascript'); r.end('oninstall=()=>skipWaiting();onactivate=(e)=>e.waitUntil(clients.claim());onfetch=(e)=>e.respondWith(fetch(e.request))'); };
