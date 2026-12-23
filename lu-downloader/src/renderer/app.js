@@ -102,7 +102,9 @@ function paintSegs(cv, i, h) {
   for (const [a, b] of i.seg || []) g.fillRect(a * cv.width, 0, Math.max(d, (b - a) * cv.width), cv.height);
 }
 function drawDetail() {
-  paintDetail();
+  // Hata nedeni ya da altyazı satırı gelince panel uzar, liste kısalır: görünen seçili satır panelin arkasında kalmasın.
+  const l = $('.list'), [id] = S.sel, y = shown.findIndex((i) => i.id === id) * ROW, acik = y >= l.scrollTop && y + ROW <= l.scrollTop + l.clientHeight;
+  paintDetail(); if (acik && S.sel.size === 1) reach(id);
   $('#toasts').style.setProperty('--det', $('.det').offsetHeight + 'px'); // bildirimler ayrıntı panelini örtmesin
 }
 function paintDetail() {

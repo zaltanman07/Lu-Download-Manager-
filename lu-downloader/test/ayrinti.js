@@ -252,8 +252,12 @@ const parts = {
       await tepe(); await u.log(); const r = await enAlt(); await w.mouse.dblclick(r.x, r.y); await wait(async () => (await u.log()).some((x) => x[0] === 'open' && x[1].endsWith(r.name)), 2500);
       await ms(600); await w.locator('.det dd').nth(4).dblclick(); await ms(200); eq(await u.log(), []); await w.evaluate(() => getSelection().empty());
     });
-    await t(u, 'seçilen alt satır ayrıntı panelinin arkasında kalmıyor', async () => {
-      await tepe(); const q = await enAlt(); await w.mouse.click(q.x, q.y); await ms(150); eq(await w.evaluate((id) => { const a = $(`.row[data-id="${id}"]`)?.getBoundingClientRect(), l = $('.list').getBoundingClientRect(); return !!a && !$('.det').hidden && a.bottom <= l.bottom + 1 && a.top >= l.top - 1; }, q.id), true);
+    const acikta = (id) => w.evaluate((x) => { const a = $(`.row[data-id="${x}"]`)?.getBoundingClientRect(), l = $('.list').getBoundingClientRect(); return !!a && !$('.det').hidden && a.bottom <= l.bottom + 1 && a.top >= l.top - 1; }, id);
+    await t(u, 'seçilen alt satır ayrıntı panelinin arkasında kalmıyor', async () => { await tepe(); const q = await enAlt(); await w.mouse.click(q.x, q.y); await ms(150); eq(await acikta(q.id), true); });
+    await t(u, 'seçiliyken hata verince panel uzuyor, satırdaki neden arkasında kalmıyor; kaydırılıp gizlenen satır geri çekilmiyor', async () => {
+      const olay = (id, o) => u.app.evaluate(({ BrowserWindow }, d) => BrowserWindow.getAllWindows().find((x) => x.isResizable()).webContents.send('lu', 'tick', d), { items: [kayit(+id.slice(1), o)], removed: [], speed: 0, active: 0, history: [] }), boyu = () => w.evaluate(() => $('.det').offsetHeight), ust = () => w.evaluate(() => $('.list').scrollTop);
+      await tepe(); const q = await enAlt(); await w.mouse.click(q.x, q.y); await ms(150); const b = await boyu(); await olay(q.id, { status: 'error', error: { code: 'changed' } }); await wait(async () => (await boyu()) > b + 15); eq(await acikta(q.id), true);
+      await olay(q.id, {}); await wait(async () => (await boyu()) === b); await w.evaluate(() => { $('.list').scrollTop = 1200; }); await ms(80); await olay(q.id, { status: 'error', error: { code: 'changed' } }); await wait(async () => (await boyu()) > b + 15); eq(await ust(), 1200); await olay(q.id, {}); await wait(async () => (await boyu()) === b);
     });
     await t(u, 'silince ok tuşu listenin başına değil, silinenin yerine gidiyor', async () => {
       await tepe(); await asagi(21); eq((await secili()).cur, 20); await u.key('Delete'); await w.click('.modal .go'); await wait(async () => (await secili()).cur < 0); await u.key('ArrowDown'); eq((await secili()).cur, 20);
