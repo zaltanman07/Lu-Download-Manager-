@@ -33,3 +33,15 @@ test('duraklatmanın hemen ardından gelen yeniden indir yutulmuyor', () => ile(
   const id = m.add({ url: s.url + '/a.zip' }), it = m.items.get(id); await until(() => it.downloaded > 2e6); m.pause(id); assert.ok(m.tasks.has(id)); await m.redownload(id);
   await until(() => it.status !== 'paused', 2000); await settle(m, id); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(oku(it.path), sha(DATA)); assert.deepEqual(fs.readdirSync(it.dir), ['a.zip']);
 }));
+
+test('biten dosya diske işlenirken yeniden indiriliyor ve o işlem hata veriyor: arkada takılan iş kalmıyor', () => ile({ data: DATA.subarray(0, 300000) }, {}, async (s, m) => {
+  const asil = m.settle.bind(m); let boz; m.settle = () => new Promise((_ok, no) => { boz = () => no(Object.assign(new Error('EBUSY'), { code: 'EBUSY', syscall: 'open' })); }); // antivirüs dosyayı tutuyor
+  const id = m.add({ url: s.url + '/a.zip' }); await settle(m, id); assert.equal(m.settling.size, 1); const eski = boz; m.settle = asil;
+  await m.redownload(id); eski(); const it = await settle(m, id); await until(() => !m.settling.size, 3000); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(oku(it.path), sha(s.data));
+}));
+
+test('kapanırken beklenen işlerden biri hata verse de son kayıt yazılıyor', () => ile({ data: DATA.subarray(0, 300000) }, {}, async (s, m) => {
+  const id = m.add({ url: s.url + '/a.zip' }), it = await settle(m, id); await until(() => !m.settling.size); m.save();
+  const bozuk = Promise.reject(new Error('beklenmeyen')); bozuk.catch(() => {}); m.settling.set('x', bozuk); it.name = 'son hali.zip'; await m.close();
+  assert.equal(JSON.parse(fs.readFileSync(m.file)).items[0].name, 'son hali.zip');
+}));

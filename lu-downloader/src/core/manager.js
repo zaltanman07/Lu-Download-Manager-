@@ -1190,8 +1190,8 @@ class Manager extends EventEmitter {
   }
   /** Biten dosyayı arka planda diske işler. was: o bitmeden elektrik kesilirse dönülecek yer; kayıtta durduğu sürece dosyaya güvenilmez. */
   land(it, was) {
-    if (was) this.unsure.set(it.id, was);
-    const s = Promise.all([this.settle(it.path, it.kind === 'http' && it.size >= sparse.min), ...(it.extras || []).map((f) => this.settle(f))]).then(() => false, (e) => lost(e, it.path)).then((torn) => { if (this.settling.get(it.id) === s) { this.settling.delete(it.id); if (torn) this.torn(it); else this.sure(it); } });
+    if (was) this.unsure.set(it.id, was); const at = it.path; // bu sırada yeniden indirilirse öğenin yolu boşalır
+    const s = Promise.all([this.settle(at, it.kind === 'http' && it.size >= sparse.min), ...(it.extras || []).map((f) => this.settle(f))]).then(() => false, (e) => lost(e, at)).then((torn) => { if (this.settling.get(it.id) === s) { this.settling.delete(it.id); if (torn) this.torn(it); else this.sure(it); } });
     this.settling.set(it.id, s);
   }
   /** Biten dosya diske işlenemeden disk çekildi: sağlam sayılmaz, sürdürülünce aynı yere baştan iner. */
@@ -1237,7 +1237,7 @@ class Manager extends EventEmitter {
     this.timers.forEach(clearInterval);
     const waits = [this.dropEarly(), ...this.settling.values()];
     for (const [id, t] of this.tasks) { const it = this.items.get(id); if (it && ACTIVE.has(it.status)) it.status = 'queued'; t.stop(); waits.push(t.finished); }
-    await Promise.race([Promise.all(waits), new Promise((r) => setTimeout(r, 4000))]);
+    await Promise.race([Promise.allSettled(waits), new Promise((r) => setTimeout(r, 4000))]); // biri hata verse de kayıt yazılır
     this.save(); const log = this.log; this.log = null;
     try { if (log !== undefined) fs.closeSync(log); if (!this.notes.size) fs.rmSync(this.file + '.yer', { force: true }); } catch {} // bitmemiş taşıma varsa açılışta bakılır
     await Promise.race([shutdownTorrents(), new Promise((r) => setTimeout(r, 1500))]);

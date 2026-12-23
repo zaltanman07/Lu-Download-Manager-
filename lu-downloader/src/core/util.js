@@ -143,6 +143,7 @@ const UNSUPPORTED = ['EISDIR', 'EINVAL', 'ENOSYS', 'ENOTSUP', 'EPERM', 'EACCES']
 const lost = async (e, file) => (e.syscall === 'fdatasync' && !UNSUPPORTED.includes(e.code)) || unplugged(file);
 /** Dosyanın diski yerinde yok mu? Yalnızca klasörü silinmişse disk yerindedir. Kopuk ağ sürücüsünün geç gelen yanıtı beklenmez. */
 async function unplugged(file) {
+  if (typeof file !== 'string') return false;
   const look = async () => { for (let d = path.dirname(file), up; ; d = up) { const st = await fs.promises.stat(d).catch(() => null); if (st) return !st.isDirectory(); if ((up = path.dirname(d)) === d) return true; } };
   let late; try { return await Promise.race([look(), new Promise((ok) => { late = setTimeout(ok, 3000, true); })]); } finally { clearTimeout(late); }
 }
