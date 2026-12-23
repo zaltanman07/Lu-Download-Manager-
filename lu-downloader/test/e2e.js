@@ -1,7 +1,7 @@
 'use strict';
 // Uçtan uca: gerçek uygulama + gerçek Chromium + eklenti. Çalıştır: xvfb-run -a node test/e2e.js arayuz|eklenti [ekran görüntüsü klasörü]
 const { _electron, chromium } = require('playwright'); const assert = require('assert'); const fs = require('fs'); const os = require('os'); const path = require('path');
-const { execFileSync } = require('child_process'); const { server, sha, DATA, until, eklentiHazir } = require('./helpers');
+const { execFileSync } = require('child_process'); const { server, sha, DATA, until, eklentili, eklentiHazir } = require('./helpers');
 const part = process.argv[2], out = process.argv[3], port = { arayuz: 17946, eklenti: 17947 }[part]; if (!port) throw new Error('bölüm adı gerekli: arayuz ya da eklenti'); const step = (s) => console.log('✓', s);
 if (out) fs.mkdirSync(out, { recursive: true });
 (async () => {
@@ -39,8 +39,7 @@ if (out) fs.mkdirSync(out, { recursive: true });
   } else {
 
   const ext = path.join(data, 'tarayici-eklentisi'); assert.ok(fs.existsSync(path.join(ext, 'config.json')));
-  const b = await chromium.launchPersistentContext(path.join(root, 'krom'), { channel: 'chromium', headless: true, args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--no-proxy-server'] });
-  const swk = b.serviceWorkers()[0] || await b.waitForEvent('serviceworker'); await b.addCookies([{ name: 'oturum', value: '42', url: s.url }]);
+  const { b, worker } = await eklentili(chromium, path.join(root, 'krom'), ext), swk = await worker(); await b.addCookies([{ name: 'oturum', value: '42', url: s.url }]);
   const swLog = []; swk.on('console', (m) => swLog.push(m.text())); const p = await b.newPage(); await eklentiHazir(p, swk, s.url + '/sayfa');
   // Playwright indirmeleri kendi üstlenir; tarayıcının gerçek davranışını geri aç.
   await (await b.newCDPSession(p)).send('Browser.setDownloadBehavior', { behavior: 'default' });
