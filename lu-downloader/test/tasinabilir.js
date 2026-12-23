@@ -21,12 +21,12 @@ function copy(name) {
     run(args = [], cwd = dir) { const p = spawn(exe, [...args, '--remote-debugging-port=' + cdp, '--inspect=' + node], { env, cwd, stdio: 'ignore' }), r = { p, done: false }; p.on('exit', () => { r.done = true; }); c.runs.push(r); return r; },
     /** Açık olanın penceresi. */
     async page(ms = 90000) { await c.browser?.close().catch(() => {}); c.browser = await until(() => chromium.connectOverCDP('http://127.0.0.1:' + cdp), ms); const w = await until(() => c.browser.contexts()[0].pages().find((p) => /index\.html/.test(p.url())), 20000); await w.waitForSelector('.rail'); return w; },
-    async visible(w) { return (await w.evaluate(() => document.visibilityState)) === 'visible'; },
+    visible: () => c.main("require('electron').BrowserWindow.getAllWindows()[0].isVisible()"),
     /** Ana süreçte kod çalıştırır. */
-    async main(code) { const [t] = await until(async () => (await fetch(`http://127.0.0.1:${node}/json/list`)).json()), s = new WebSocket(t.webSocketDebuggerUrl); await new Promise((r, j) => { s.onopen = r; s.onerror = j; }); try { return await new Promise((r) => { s.onmessage = (m) => r(JSON.parse(m.data).result); s.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: code, awaitPromise: true, returnByValue: true, includeCommandLineAPI: true } })); }); } finally { s.close(); } },
+    async main(code) { const [t] = await until(async () => (await fetch(`http://127.0.0.1:${node}/json/list`)).json()), s = new WebSocket(t.webSocketDebuggerUrl); await new Promise((r, j) => { s.onopen = r; s.onerror = j; }); try { return await new Promise((r, j) => { s.onmessage = (m) => { const v = JSON.parse(m.data).result; if (v.exceptionDetails) j(new Error(JSON.stringify(v.exceptionDetails).slice(0, 400))); else r(v.result.value); }; s.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: code, awaitPromise: true, returnByValue: true, includeCommandLineAPI: true } })); }); } finally { s.close(); } },
     /** Penceredeki × düğmesi. */
-    x: () => c.main("setTimeout(() => require('electron').BrowserWindow.getAllWindows()[0].close(), 50); 0"),
-    async hide(w) { await c.x(); await until(async () => !(await c.visible(w)), 15000); },
+    x: () => c.main("{ const { BrowserWindow } = require('electron'); setTimeout(() => BrowserWindow.getAllWindows()[0].close(), 50); 0 }"), // require yalnızca kod ilk çalışırken var
+    async hide() { await c.x(); await until(async () => (await c.visible()) === false, 15000); },
     async quit(w) { await w.evaluate(() => lu.call('setSettings', { closeToTray: false })); const m = mains().map(([p]) => p); await c.x(); await c.browser.close().catch(() => {}); return m; },
     async over(ms = 30000) { await until(() => c.runs.every((r) => r.done), ms); },
   };
@@ -39,15 +39,15 @@ const sn = (ms) => (ms / 1000).toFixed(1) + ' sn';
   const a = copy('Çanta ğ'); let w, dir, files, at;
   await t('ilk açılış', async () => { at = Date.now(); a.run(); w = await a.page(); const ms = Date.now() - at; [[, dir]] = mains(); files = list(dir); assert.ok(files.length > 50); return `(${sn(ms)}, ${files.length} dosya)`; });
   await t('saatin yanındayken yeniden tıklanınca pencere hemen geliyor, açık olanın dosyalarına dokunulmuyor', async () => {
-    await a.hide(w); at = Date.now(); const r = a.run(['https://ornek.test/verilen.zip']); await until(() => a.visible(w), 90000); const ms = Date.now() - at;
+    await a.hide(); at = Date.now(); const r = a.run(['https://ornek.test/verilen.zip']); await until(() => a.visible(), 90000); const ms = Date.now() - at;
     await w.waitForSelector('.modal:has-text("verilen.zip")', { timeout: 20000 }); await w.keyboard.press('Escape'); await until(() => r.done, 60000); eq(list(dir), files); eq(mains().length, 1); assert.ok(ms < 6000, `${sn(ms)} sürdü`); return `(${sn(ms)})`;
   });
   await t('göreli yoldaki .torrent başka klasörden verilince bulunuyor', async () => { const b = path.join(root, 'başka'); fs.mkdirSync(b); fs.writeFileSync(path.join(b, 'bozuk.torrent'), 'x'); a.run(['bozuk.torrent'], b); await w.waitForSelector('.toast:has-text("Torrent açılamadı")', { timeout: 60000 }); });
   await t('açılış betiği öldürülse de uygulama sürüyor, yeniden tıklanınca o geliyor', async () => {
-    kill('/IM', 'Lu.exe'); await sleep(500); await a.hide(w); a.run(); await until(() => a.visible(w), 60000); await a.over(); eq(list(dir), files); eq(mains().length, 1);
+    kill('/IM', 'Lu.exe'); await sleep(500); await a.hide(); a.run(); await until(() => a.visible(), 60000); await a.over(); eq(list(dir), files); eq(mains().length, 1);
   });
   await t('kapanınca geçici klasör siliniyor', async () => { await a.quit(w); await until(() => !mains().length); a.run(); w = await a.page(); await a.quit(w); await a.over(); await until(() => !leftovers().length, 15000); });
-  await t('art arda üç tıklama: tek uygulama açılıyor, dosyaları eksiksiz', async () => { for (let i = 0; i < 3; i++) { a.run(); await sleep(350); } w = await a.page(); await until(() => a.runs.filter((r) => !r.done).length === 1, 60000); await sleep(1500); const m = mains(); eq(m.length, 1); eq(list(m[0][1]), files); eq(await a.visible(w), true); });
+  await t('art arda üç tıklama: tek uygulama açılıyor, dosyaları eksiksiz', async () => { for (let i = 0; i < 3; i++) { a.run(); await sleep(350); } w = await a.page(); await until(() => a.runs.filter((r) => !r.done).length === 1, 60000); await sleep(1500); const m = mains(); eq(m.length, 1); eq(list(m[0][1]), files); eq(await a.visible(), true); });
   await t('kapanırken tıklanınca pencere görünüp kaybolmuyor, kapanış bitince bağlantıyla açılıyor', async () => {
     await a.main("{ const { app } = require('electron'), { Manager } = require(app.getAppPath() + '/src/core/manager'), asil = Manager.prototype.close; Manager.prototype.close = async function () { await new Promise((r) => setTimeout(r, 5000)); return asil.call(this); }; 0 }");
     const [eski] = await a.quit(w); await sleep(700); a.run(['https://ornek.test/geri.zip']); await sleep(1500); await until(() => !alive(eski), 30000); w = await a.page(); await w.waitForSelector('.modal:has-text("geri.zip")', { timeout: 20000 }); await w.keyboard.press('Escape'); const m = mains(); eq(m.length, 1); eq(list(m[0][1]), files); eq(leftovers().length, 1);
