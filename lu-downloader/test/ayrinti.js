@@ -329,8 +329,9 @@ const parts = {
       await birak(s.url + '/taze.zip'); await wait(() => w.evaluate(() => $('.modal [name=url]').value || document.querySelectorAll('.modal').length > 1)); eq([await u.modal(), await w.inputValue('.modal [name=url]')], [1, s.url + '/taze.zip']); await u.clear(); await call('remove', [id]);
     });
     await t(u, 'içinde bağlantı olmayan bir şey bırakınca sessiz kalmıyor', async () => { await birak(''); await w.waitForSelector('.toast:has-text("Bağlantı bulunamadı")', { timeout: 2000 }); });
+    const nt = () => u.app.evaluate(() => globalThis.nt), dinle = () => u.app.evaluate(({ Notification, BrowserWindow }) => { globalThis.nt = []; Notification.isSupported = () => true; Notification.prototype.show = function () { globalThis.nt.push(`${this.title}: ${this.body}`); }; for (const x of BrowserWindow.getAllWindows()) x.isFocused = () => false; });
     await t(u, 'art arda biten dosyalar tek tek bildirim yağdırmıyor', async () => {
-      await u.app.evaluate(({ Notification, BrowserWindow }) => { globalThis.nt = []; Notification.isSupported = () => true; Notification.prototype.show = function () { globalThis.nt.push(`${this.title}: ${this.body}`); }; for (const x of BrowserWindow.getAllWindows()) x.isFocused = () => false; }); const nt = () => u.app.evaluate(() => globalThis.nt);
+      await dinle();
       const veri = s.data; s.data = DATA.subarray(0, 5000); const bitti = (n) => wait(async () => (await u.items()).filter((i) => /^sel\d/.test(i.name) && i.status === 'completed').length === n, 20000); await call('addMany', Array.from({ length: 20 }, (_, i) => ({ url: `${s.url}/sel${i}.zip` })), {}); await bitti(20); await wait(async () => (await nt()).length > 1, 9000); await ms(400);
       const l = await nt(); eq([l.length, l[1]], [2, 'İndirme tamamlandı: 19 dosya daha indi']); await u.add(s.url + '/sel20.zip'); await bitti(21); await wait(async () => (await nt()).length === 3, 2000); eq((await nt())[2], 'İndirme tamamlandı: sel20.zip'); s.data = veri; await call('remove', (await u.items()).filter((i) => /^sel/.test(i.name)).map((i) => i.id));
     });
@@ -345,6 +346,10 @@ const parts = {
       }
       eq(await w.evaluate(() => { const c = S.meta.stats.count; S.meta.stats.count = 1234567; statsDialog(); S.meta.stats.count = c; return $$('.kpi b')[1].textContent; }), '1.234.567'); await u.clear();
       await tepe(); await u.key('Control+a'); eq(await w.evaluate(() => { LANG = 'en'; try { removeDialog([...S.sel]); return $('.modal h2 span,.modal h2').textContent.trim(); } finally { LANG = 'tr'; } }), `Delete ${await w.evaluate(() => S.sel.size)} downloads?`);
+    });
+    await t(u, 'İngilizcede telefondan gelen tek bağlantı "1 downloads" yazmıyor', async () => {
+      const key = JSON.parse(fs.readFileSync(path.join(data, 'bridge.json'))).phone; await call('setSettings', { language: 'en', phoneOn: true }); await wait(() => w.evaluate(() => LANG === 'en')); await dinle();
+      try { const r = await fetch(`http://127.0.0.1:${port + 1}/gonder`, { method: 'POST', headers: { 'X-Lu-Token': key }, body: JSON.stringify({ text: s.url + '/tel.zip' }) }); eq((await r.json()).added, 1); await wait(async () => (await nt()).length); eq((await nt())[0], 'Links from your phone: 1 download added'); } finally { await call('setSettings', { language: 'tr', phoneOn: false }); await wait(() => w.evaluate(() => LANG === 'tr')); await call('remove', [(await wait(() => named('tel'))).id]); }
     });
     await t(u, 'ayrıntıda hatanın ham kodu değil ne yapılacağı yazıyor, teknik metin ipucunda', async () => {
       const durum = (error) => w.evaluate((e) => { const i = { ...shown[0], id: 'ham', status: 'error', error: e }; S.items.set('ham', i); S.sel = new Set(['ham']); paintDetail(); const d = $('.det dd'), o = [d.textContent, d.title]; S.items.delete('ham'); S.sel.clear(); drawDetail(); return o; }, error);
