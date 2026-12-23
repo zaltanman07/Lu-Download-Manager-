@@ -143,7 +143,8 @@ async function look(ctx, { url, headers, jar }) {
   const audio = Math.max(0, ...f.filter((x) => x.vcodec === 'none' && x.acodec !== 'none').map(len));
   const heights = new Map();
   for (const x of f) {
-    const height = Math.round(Number(x.height)); if (!(height > 0) || x.vcodec === 'none') continue;
+    // Dik videonun kalitesi enidir: 720×1280'e her yerde 720p denir, yt-dlp de seçerken kısa kenara bakar.
+    const w = Number(x.width), h = Number(x.height), height = Math.round(w > 0 && w < h ? w : h); if (!(height > 0) || x.vcodec === 'none') continue;
     const size = len(x) ? len(x) + (x.acodec === 'none' ? audio : 0) : 0;
     if (size >= (heights.get(height) || 0)) heights.set(height, size);
   }
@@ -165,7 +166,7 @@ function formatArgs(q = 'best', url = '') {
   if (q === 'mp3') return ['-f', 'ba/b', '-x', '--audio-format', 'mp3', '--audio-quality', '0'];
   if (q === 'm4a') return ['-f', 'ba[ext=m4a]/ba/b', '-x', '--audio-format', 'm4a'];
   // res:720 = 720p'yi aşmayan en iyisi; hepsi daha büyükse en küçüğü.
-  return ['-f', 'bv*+ba/b', '-S', `res${/^\d{3,4}$/.test(q) ? ':' + q : ''},vcodec:h264,acodec:m4a`,
+  return ['-f', 'bv*+ba/b', '-S', `res${/^\d{2,5}$/.test(q) ? ':' + q : ''},vcodec:h264,acodec:m4a`,
     // YouTube'un 4K'sı VP9'dur, onu MKV taşısın. Diğer yayınlarda ses türü bilinmese de MP4 her yerde açılır.
     '--merge-output-format', /(^|\.)(youtube(-nocookie)?\.com|youtu\.be)$/.test(hostOf(url)) ? 'mp4/mkv' : 'mp4'];
 }

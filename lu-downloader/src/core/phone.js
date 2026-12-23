@@ -57,7 +57,7 @@ poll();setInterval(poll,2500);onhashchange=()=>{say('');poll()}</script></html>`
 }
 
 // Sayfanın betiğinde: karekod aynı sekmede yeniden okutulunca sayfa baştan yüklenmez, anahtar bu yüzden her istekte adresten okunur; uykudaki ya da başka ağdaki bilgisayar hiç yanıt vermez, 10 sn sonra bırakılır.
-const shell = (script, env, timeout = 20000) => new Promise((ok) => { cp.execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout, maxBuffer: 8e6, env: { ...process.env, ...env } }, (_e, s) => ok(String(s || ''))); });
+const shell = (script, env, timeout = 90000) => new Promise((ok) => { cp.execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout, maxBuffer: 8e6, env: { ...process.env, ...env } }, (_e, s) => ok(String(s || ''))); });
 /**
  * Telefondan bağlantı almak için yerel ağ sunucusu. Varsayılan olarak kapalıdır.
  * Yalnızca bağlantı eklenebilir ve etkin indirmelerin adı görülebilir; dosyalara erişim yoktur.

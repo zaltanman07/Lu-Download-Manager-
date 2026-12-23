@@ -171,7 +171,7 @@ chrome.webRequest.onHeadersReceived.addListener((d) => {
 /** Sayfanın içinde çalışır: belgenin en büyük videosu ve kendi istek kaydındaki yayınlar. */
 function peek() {
   const moved = globalThis.LuDil?.moved || 0, all = globalThis.LuDil?.videos?.() || [...document.getElementsByTagName('video')], v = all.sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0], mine = (u) => (new URL(u).origin === self.origin ? location.href.split('#')[0] : self.origin === 'null' ? '' : self.origin + '/');
-  return { origin: self.origin, moved, on: all.some((x) => x.readyState), ...(v ? { area: v.clientWidth * v.clientHeight, src: v.currentSrc || v.src, dur: Math.min(v.duration, 1e9) } : { area: 0 }), seen: performance.getEntriesByType('resource').filter((e) => /^https?:[^?#]+\.(m3u8|mpd)([?#]|$)/i.test(e.name)).map((e) => ({ url: e.name, at: performance.timeOrigin + e.startTime, referer: mine(e.name) })).sort((a, b) => (a.at < moved) - (b.at < moved)) };
+  return { origin: self.origin, born: performance.getEntriesByType('navigation')[0]?.name || '', moved, on: all.some((x) => x.readyState), ...(v ? { area: v.clientWidth * v.clientHeight, src: v.currentSrc || v.src, dur: Math.min(v.duration, 1e9) } : { area: 0 }), seen: performance.getEntriesByType('resource').filter((e) => /^https?:[^?#]+\.(m3u8|mpd)([?#]|$)/i.test(e.name)).map((e) => ({ url: e.name, at: performance.timeOrigin + e.startTime, referer: mine(e.name) })).sort((a, b) => (a.at < moved) - (b.at < moved)) };
 }
 /**
  * Sekmede şu an geçerli olan videolar, istendikleri sırayla. Yenilenen, geri dönülen, önceden hazırlanan ya da çerçevesi değişen sayfada
@@ -191,15 +191,15 @@ async function media(tab) {
 const clear = (all) => all.filter((x, i) => !(x.guess && x.bad) && !((x.live || x.dur === LIVE) && all.slice(i + 1).some((m) => m.doc === x.doc && bare(m.url) === bare(x.url))) && !all.some((m) => within(x, m)) && (!x.old || !all.some((f) => f.stream && !f.old && f.doc === x.doc) || all.some((f) => !f.old && within(f, x))));
 /** Açılır penceredeki liste. Yalnızca görünenler okunur, kalitelerin listesi yeniden istenmez. */
 async function visible(tab) { const { list } = await media(tab), some = new Set(clear(list).slice(-24)); return clear(await Promise.all(list.map((x) => (some.has(x) ? look(x, tab) : x)))).slice(-24); }
-/** Aynı sayfanın yayınlarından videoya ait olanı. dur: videonun süresi. */
-async function choose(group, dur, tab) {
+/** Aynı sayfanın yayınlarından videoya ait olanı. dur: videonun süresi. sure: yalnızca kuşku yoksa. */
+async function choose(group, dur, tab, sure) {
   const some = group.filter((m) => m.stream).slice(-24), all = some.length > 1 || some.some((m) => m.guess) ? await Promise.all(some.map((m) => look(m, tab))) : some, len = (x) => x.dur || (all.find((y) => y.dur && within(y, x)) || {}).dur || 0;
   // Reklam ile asıl video süresinden ayrılır. Uyan yoksa süresi bilinmeyen ya da canlı olan: oynatıcı canlı yayına da bir süre yazabilir.
-  const good = clear(all), exact = dur > 0 ? good.filter((x) => len(x) && Math.abs(len(x) - dur) < 2 + dur / 100) : [], open = dur > 0 ? good.filter((x) => !len(x) || len(x) === LIVE) : [], list = exact.length ? exact : open.length ? open : good, z = list.at(-1);
+  const good = clear(all), exact = dur > 0 ? good.filter((x) => len(x) && Math.abs(len(x) - dur) < 2 + dur / 100) : [], open = dur > 0 ? good.filter((x) => !len(x) || len(x) === LIVE) : [], list = exact.length ? exact : sure ? (good.length === 1 ? open : []) : open.length ? open : good, z = list.at(-1);
   // Süresi uyan yoksa en son açılan video. Listenin ana listesi onunla birlikte istenir; adı içinde geçmese de (yönlendirme) odur. Ana listesi olmayan yayında görüntü ve ses ayrı istenir, önce istenen görüntüdür.
   const born = (x) => x.first ?? x.at, near = (x) => good.filter((m) => Math.abs(born(x) - born(m)) < 1500), best = !z || z.master ? z : (exact.length ? exact : [z]).flatMap(near).findLast((m) => m.master && (list.includes(m) || !len(m))) || near(z).find((x) => list.includes(x));
   if (best) return good.findLast((x) => x.doc === best.doc && bare(x.url) === bare(best.url)); // imzası yenilenenin sonuncusu
-  const files = group.filter((m) => !m.stream && /^video/i.test(m.type)); return files.length === 1 ? files[0] : null; // dosya bütün indirilip sayfanın içinden (blob:) oynatılıyor
+  const files = sure ? [] : group.filter((m) => !m.stream && /^video/i.test(m.type)); return files.length === 1 ? files[0] : null; // dosya bütün indirilip sayfanın içinden (blob:) oynatılıyor
 }
 // Sayfa değişince önceki sayfanınkiler listeden çıkar; hangisinin kime ait olduğu zamanından bilinir.
 chrome.tabs.onUpdated.addListener((id, c) => {
@@ -216,22 +216,36 @@ chrome.tabs.onRemoved.addListener((id) => { started.delete(id); since.delete(id)
 const KNOWN = /(^|\.)(youtube(-nocookie)?\.com|youtu\.be|vimeo\.com|dailymotion\.com|twitch\.tv|tiktok\.com|instagram\.com|facebook\.com|fb\.watch|twitter\.com|x\.com|reddit\.com|soundcloud\.com|bilibili\.com|streamable\.com|izlesene\.com|rumble\.com|odysee\.com|bandcamp\.com|mixcloud\.com|ok\.ru|vk\.com)$/i;
 const host = (u) => { try { return new URL(u).hostname; } catch { return ''; } };
 /**
+ * Gömülü oynatıcının, uygulamanın tanıdığı adresi. born: çerçevenin ilk açıldığı adres, oynatıcı sonradan kısaltmış olabilir.
+ * Dailymotion kendi sayfasındaki oynatıcıya videoyu adresle bildirmez; orada doğrusu sayfanın adresidir. Gömülü tweet ve TikTok'unki gönderininkine çevrilir.
+ */
+function embedded(at, born, page) {
+  const u = new URL(at), site = (h) => h.split('.').slice(-2).join('.');
+  if (!u.search && httpUrl(born) && bare(born) === bare(at) && new URL(born).search) return born;
+  if (!u.search && site(host(page)) === site(u.hostname) && /\/video\//.test(page)) return page;
+  const id = u.searchParams.get('id') || ''; if (/(^|\.)twitter\.com$/.test(u.hostname) && /^\/embed\//.test(u.pathname) && /^\d+$/.test(id)) return 'https://x.com/i/status/' + id;
+  const t = /(^|\.)tiktok\.com$/.test(u.hostname) && /^\/(?:embed|player)\/v\d+\/(\d+)/.exec(u.pathname); return t ? 'https://www.tiktok.com/embed/' + t[1] : at;
+}
+/**
  * Neyin indirileceğini seçer: bilinen sitede videonun sayfası > doğrudan dosya > yakalanan yayın > sayfanın kendisi.
  * at, doc: videonun bulunduğu çerçevenin adresi ve belgesi (gömülü oynatıcı olabilir), post: akış sayfasında videonun kendi gönderisi, url: seçenekleri gösterilmiş olan.
- * Belge verilmemişse sayfanın (sağ tıklanan çerçevenin) en büyük videosu alınır.
+ * Belge verilmemişse sayfanın (sağ tıklanan çerçevenin) en büyük videosu alınır. next: bilinen sitenin sayfası okunamadı, videonun yakalanan yayını isteniyor; hangisi olduğu kesin değilse hiçbiri verilmez.
  */
-async function target(tab, { src = '', post = '', at = tab.url, doc, frame, dur, on, other, url } = {}) {
-  if (KNOWN.test(host(at))) return { url: httpUrl(post) && host(post) === host(at) ? post : at, stream: true, page: true, known: true };
+async function target(tab, { src = '', post = '', at = tab.url, doc, frame, dur, on, other, url, next } = {}) {
+  const framed = at !== tab.url, mine = KNOWN.test(host(at)) && !next, own = httpUrl(post) && host(post) === host(at) ? post : framed ? '' : at;
+  const known = (u) => ({ url: u, stream: true, page: true, known: true, referer: framed && /(^|\.)vimeo\.com$/.test(host(at)) ? new URL(tab.url).origin + '/' : '' }); // Vimeo'nun gömülü videosu, onu gösteren siteden başkasına açılmayabilir; X ise yabancı siteyi görünce reddeder
+  if (mine && own && !url) return known(own);
   const { list, docs } = await media(tab.id), whole = !doc;
+  if (mine && (!url || (KNOWN.test(host(url)) && url !== src && !hit(list, url)))) return known(url || own || embedded(at, ([...docs.values()].find((d) => (doc ? d.doc === doc : d.frame === frame)) || {}).born, tab.url));
   if (whole) { const all = [...docs.values()].sort((a, b) => b.area - a.area), d = all.find((x) => frame && x.frame === frame && x.area) || all[0]; if (d && d.area) ({ doc, src, dur } = d); }
   const page = { url: tab.url, stream: true, page: true, frame, doc }; if (url) { if (hit(list, url)) return hit(list, url); if (url === page.url && url !== src) return page; }
   if (httpUrl(src)) return hit(list, src.split('#')[0]) || { url: src, stream: /\.(m3u8|mpd)$/i.test(bare(src)), size: 0, referer: at, frame, doc };
-  if (on === false && other) return page; // yakalananlar sayfada açılmış öteki videonundur
+  if (on === false && other) return next ? null : page; // yakalananlar sayfada açılmış öteki videonundur
   // Başka çerçevenin yayını çoğu kez reklamındır; yalnızca aynı sitenin çerçevesi videoyu dışarıdan yönetiyor olabilir.
-  const from = (docs.get(doc) || {}).origin; for (const g of [list.filter((m) => m.doc === doc), list.filter((m) => from && (docs.get(m.doc) || {}).origin === from), whole ? list : []]) { const x = await choose(g, dur, tab.id); if (x) return x; }
-  return page;
+  const from = (docs.get(doc) || {}).origin; for (const g of [list.filter((m) => m.doc === doc), list.filter((m) => from && (docs.get(m.doc) || {}).origin === from), whole ? list : []]) { const x = await choose(g, dur, tab.id, next); if (x) return x; }
+  return next ? null : page;
 }
-const request = async (x, tab, at = tab.url) => ({ url: x.url, referer: x.page ? '' : x.referer || at, title: tab.title || '', userAgent: navigator.userAgent, jar: await jar(tab, x.url, at) });
+const request = async (x, tab, at = tab.url) => ({ url: x.url, referer: x.page ? x.referer || '' : x.referer || at, title: tab.title || '', userAgent: navigator.userAgent, jar: await jar(tab, x.url, at) });
 /** Videonun altyazıları: önce sayfadaki <track> öğeleri, sonra sayfanın indirdiği dosyalar. Dilini ve hangisinin uyduğunu uygulama belirler. Bilinen siteninkini uygulama kendisi bulur. */
 async function texts(x, tab, at = tab.url, own) {
   if (x.known) return [];
@@ -247,8 +261,13 @@ async function sendMedia(x, tab, at, own) {
 }
 /** Videonun üstündeki menü: önce seçenekler sorulur, sonra seçilen kalite pencere açılmadan indirilir. */
 async function videoMenu(sender, m) {
-  const tab = sender.tab, at = sender.frameId && httpUrl(sender.url) ? sender.url : tab.url, x = await target(tab, { ...m, at, doc: sender.documentId, frame: sender.frameId });
-  if (m.t === 'options') { const r = x.stream ? await app('/inspect', await request(x, tab, at), 27000) : (await ping()) && { ok: true, file: true, size: x.size }; return r && { ...r, url: x.url }; } // seçilince de aynısı insin, arada başka yayın gelmiş olabilir
+  const tab = sender.tab, at = sender.frameId && httpUrl(sender.url) ? sender.url : tab.url, what = { ...m, at, doc: sender.documentId, frame: sender.frameId }, x = await target(tab, what);
+  if (m.t === 'options') {
+    const ask = async (y) => { const r = y.stream ? await app('/inspect', await request(y, tab, at), 27000) : (await ping()) && { ok: true, file: true, size: y.size }; return r && { ...r, url: y.url, next: !y.known && KNOWN.test(host(at)) }; }; // seçilince de aynısı insin, arada başka yayın gelmiş olabilir
+    if (!x) return { error: 'novideo' };
+    const r = await ask(x); if (!x.known || !r || !r.error || /^(drm|tools|proxy)/.test(r.error)) return r;
+    const y = await target(tab, { ...what, next: true }), z = y && await ask(y); return z && !z.error ? z : r; // tanınan sitenin sayfası okunamadıysa videonun yakalanan yayını
+  }
   const own = Array.isArray(m.tracks) ? m.tracks : [];
   if (!x.stream || m.quality === 'more') return sendMedia(x, tab, at, own);
   return app('/pick', { ...(await request(x, tab, at)), tracks: await texts(x, tab, at, own), quality: m.quality, ...(m.title ? { title: m.title } : {}) });

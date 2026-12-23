@@ -9,7 +9,7 @@
   const listen = () => { for (const [t, f] of ears) window.addEventListener(t, f, { capture: true, signal: end.signal }); };
   const CSS = `*{box-sizing:border-box}:host::backdrop{display:none!important}.w{position:absolute;pointer-events:auto;font:500 13px/1.3 system-ui,sans-serif;color:#f6f1f0;display:flex;flex-direction:column;align-items:flex-end;gap:6px}button{font:inherit;color:inherit;border:0;cursor:pointer;text-align:left}
 .b{background:#0d0b0bf0;border-radius:9px;padding:8px 12px 8px 9px;display:flex;gap:8px;align-items:center;font-weight:600;white-space:nowrap}.b:hover{background:#221d1d}button:focus-visible{outline:2px solid #e8212e;outline-offset:-2px}
-.m{background:#181515;border:1px solid #352d2d;border-radius:11px;padding:5px;width:min(236px,calc(100vw - 16px));max-height:300px;overflow:auto;overscroll-behavior:contain;box-shadow:0 14px 34px #000a}.m[hidden]{display:none}.m button{display:flex;justify-content:space-between;gap:12px;width:100%;background:none;border-radius:7px;padding:8px 10px}.m button:hover,.m button:focus{background:#332b2b;outline:0}.m small{color:#a09594;font-size:12px;white-space:nowrap}.m p{margin:0;padding:9px 10px;color:#c0b6b5}`;
+.m{background:#181515;border:1px solid #352d2d;border-radius:11px;padding:5px;width:min(236px,calc(100vw - 16px));max-height:420px;overflow:auto;overscroll-behavior:contain;color-scheme:dark;scrollbar-width:thin;scrollbar-color:#4d4242 transparent;box-shadow:0 14px 34px #000a}.m[hidden]{display:none}.m button{display:flex;justify-content:space-between;gap:12px;width:100%;background:none;border-radius:7px;padding:8px 10px}.m button:hover,.m button:focus{background:#332b2b;outline:0}.m small{color:#a09594;font-size:12px;white-space:nowrap}.m p{margin:0;padding:9px 10px;color:#c0b6b5}`;
   const MSG = { drm: 'Bu video DRM korumalı, indirilemez.', login: 'Site giriş istiyor. Bu sitede giriş yapıp tekrar dene.', novideo: 'Burada indirilebilir video bulunamadı.', url: 'Burada indirilebilir video bulunamadı.', timeout: 'Site yanıt vermedi, tekrar dene.', network: 'Site yanıt vermedi, tekrar dene.', dns: 'Site yanıt vermedi, tekrar dene.', http: 'Site bağlantıyı reddetti.', tools: 'Video araçları indirilemedi. İnternet bağlantını denetle.' };
   let host = null, root, box, btn, menu, current = null, last = {}, shown = false, open = false, waiting = false, wanted = null, run = 0, hide, tick, x = 0, y = 0, over = false, away = false, seen = null, view = null;
   // Ayar okunana dek düğme çıkmaz; fare o arada videonun üstüne gelmişse okununca çıkar.
@@ -110,7 +110,7 @@
   function put() {
     if (!shown || !seen || !view) return;
     const w = host.clientWidth, top = Math.max(view.top + 8, Math.min(seen.top + 10, view.bottom - (open ? 200 : 46)));
-    menu.style.maxHeight = Math.min(300, view.bottom - top - 52) + 'px'; box.style.top = top + 'px';
+    menu.style.maxHeight = Math.min(420, view.bottom - top - 52) + 'px'; box.style.top = top + 'px';
     box.style.right = Math.min(Math.max(8 + w - view.right, w - seen.right + 10), w - view.left - box.offsetWidth - 8) + 'px'; box.style.visibility = 'visible';
   }
   function close() { open = false; run++; menu.hidden = true; later(1500); }
@@ -122,7 +122,7 @@
     const v = current, my = ++run, what = { ...(v.isConnected && area(v) ? about(v) : last), other: videos().some((o) => o !== v && o.readyState && !/^https?:/.test(o.currentSrc)) };
     open = waiting = true; clearTimeout(hide); menu.hidden = false; say('Seçenekler alınıyor…'); put();
     let o, n = 0;
-    do { o = await ask({ t: 'options', ...what }); if (my !== run) return; if (o && o.setup) say('Video araçları ilk kez hazırlanıyor, bir iki dakika sürebilir…'); } while (o && o.pending && ++n < 12);
+    do { o = await ask({ t: 'options', ...what, next: !!o?.next }); if (my !== run) return; if (o && o.setup) say('Video araçları ilk kez hazırlanıyor, bir iki dakika sürebilir…'); } while (o && o.pending && ++n < 12);
     waiting = false;
     if (!o) return say(alive() ? 'Lu Downloader açık değil. Uygulamayı başlatıp tekrar dene.' : 'Eklenti yenilendi. Sayfayı yenileyip tekrar dene.');
     if (o.error || o.pending) return say(MSG[o.error || 'timeout'] || 'Video okunamadı.');

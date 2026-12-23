@@ -13,6 +13,8 @@
 #    dosyasına yazar ve indirme sürerken de değiştirir. Altyazı sınırlanmaz.
 # 8. Sitenin sertifikası Windows'un listesine göre de denetlenir. HTTPS'i tarayan antivirüsler ve şirket ağları sertifikasını yalnızca
 #    oraya koyar; yt-dlp kendi içindeki listeye bakıp bağlanmayı reddediyordu.
+# 9. Site "çok istek geldi" deyince (429, 503) bütün parçalar birlikte bekler, sonra daha azı aynı anda istenir. yt-dlp hiç beklemeden
+#    on kez daha isteyip videoyu düşürüyordu.
 import json
 import os
 import re
@@ -172,6 +174,55 @@ try:
         return result
 
     FragmentFD._append_fragment = _append_fragment
+except Exception:
+    pass
+
+try:
+    from yt_dlp.networking.exceptions import HTTPError
+
+    _fetch = FragmentFD._download_fragment
+    _report = FileDownloader.report_retry
+    _turn = threading.Condition()
+    _sent = threading.local()
+    _calm = {'now': 0, 'most': 99, 'top': 99, 'until': 0, 'step': 0, 'fine': 0}
+
+    def _download_fragment(self, *args, **kwargs):
+        with _turn:
+            while _calm['now'] >= _calm['most'] or time.monotonic() < _calm['until']:
+                _turn.wait(max(0.02, min(0.25, _calm['until'] - time.monotonic())))
+            _calm['now'] += 1
+            _sent.asked = time.monotonic()
+        try:
+            result = _fetch(self, *args, **kwargs)
+        finally:
+            with _turn:
+                _calm['now'] -= 1
+                _turn.notify_all()
+        with _turn:
+            _calm['fine'] += 1
+            if _calm['fine'] % 40 == 0:  # yavaş yavaş yeniden hızlanır
+                _calm.update(most=min(_calm['top'], _calm['most'] + 1), step=0)
+        return result
+
+    def report_retry(self, err, count, retries, *args, **kwargs):
+        _report(self, err, count, retries, *args, **kwargs)
+        if count > retries or not isinstance(err, HTTPError) or err.status not in (429, 503) or self.params.get('lu_free'):
+            return
+        now = time.monotonic()
+        with _turn:
+            if getattr(_sent, 'asked', now) >= _calm['until']:  # aynı anda reddedilenler bir kez sayılır
+                if _calm['fine'] or not _calm['step']:  # hiçbiri inmiyorsa sorun sayıda değildir, yalnız beklenir
+                    busy = max(2, min(_calm['most'], _calm['now'] + 1))
+                    _calm.update(most=busy // 2 if busy > 6 else busy - 1, top=busy - 1)
+                after = str(err.response.headers.get('Retry-After') or '')
+                wait = min(60, int(after)) if after.isdigit() else min(30, 2 ** _calm['step'])
+                _calm.update(until=now + max(1, wait), step=_calm['step'] + 1, fine=0)
+            until = _calm['until']
+        time.sleep(max(0, until - now))
+        _sent.asked = time.monotonic()
+
+    FragmentFD._download_fragment = _download_fragment
+    FileDownloader.report_retry = report_retry
 except Exception:
     pass
 

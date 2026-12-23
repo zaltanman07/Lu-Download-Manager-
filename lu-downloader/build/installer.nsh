@@ -50,6 +50,101 @@
   !pragma warning default 6030
 !macroend
 
+; "Uygulama açık mı?" electron-builder bunu PowerShell'e soruyor: bir güncellemede altı kez açılıyor, yavaş bilgisayarda dakikalar sürüyor, kimi
+; bilgisayarda da engelli. Burada açık süreçler doğrudan Windows'tan okunur.
+; $R0: kurulum klasöründen çalışan uygulamanın süreç sayısı. KAPAT 1 ise bu süreçler sonlandırılır.
+!macro luSurecler KAPAT
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  Push $6
+  StrCpy $R0 0
+  System::Call 'kernel32::GetLongPathNameW(w "$INSTDIR\${APP_EXECUTABLE_FILENAME}", w .r6, i ${NSIS_MAX_STRLEN}) i.r5'
+  ${if} $5 <> 0
+    System::Call 'kernel32::CreateToolhelp32Snapshot(i 2, i 0) p.r0'
+    System::Call '*(i 556, i 0, i 0, p 0, i 0, i 0, i 0, i 0, i 0, &w260) p.r1' ; PROCESSENTRY32W
+    System::Call 'kernel32::Process32FirstW(p r0, p r1) i.r2'
+    ${doWhile} $2 <> 0
+      System::Call '*$1(i, i, i.r3, p, i, i, i, i, i, &w260.r4)'
+      ${if} $4 == "${APP_EXECUTABLE_FILENAME}"
+        System::Call 'kernel32::OpenProcess(i 0x1000, i 0, i r3) p.r5' ; yalnızca yolunu sormak için
+        ${if} $5 == 0 ; başka bir Windows kullanıcısının süreci: yönetici, hata ayıklama yetkisini açınca görebilir
+          System::Call '*(i 1, i 0, i 0, i 2) p.r4' ; TOKEN_PRIVILEGES
+          IntOp $5 $4 + 4
+          System::Call 'advapi32::LookupPrivilegeValueW(p 0, w "SeDebugPrivilege", p r5)'
+          System::Call 'kernel32::GetCurrentProcess() p.r5'
+          System::Call 'advapi32::OpenProcessToken(p r5, i 0x20, *p .r5)'
+          System::Call 'advapi32::AdjustTokenPrivileges(p r5, i 0, p r4, i 0, p 0, p 0)'
+          System::Call 'kernel32::CloseHandle(p r5)'
+          System::Free $4
+          System::Call 'kernel32::OpenProcess(i 0x1000, i 0, i r3) p.r5'
+        ${endIf}
+        ${if} $5 <> 0
+          StrCpy $4 ""
+          System::Call 'kernel32::QueryFullProcessImageNameW(p r5, i 0, w .r4, *i ${NSIS_MAX_STRLEN})'
+          System::Call 'kernel32::CloseHandle(p r5)'
+          System::Call 'kernel32::GetLongPathNameW(w r4, w .r4, i ${NSIS_MAX_STRLEN})'
+          ${if} $4 == $6
+            IntOp $R0 $R0 + 1
+            !if ${KAPAT} == 1
+              System::Call 'kernel32::OpenProcess(i 1, i 0, i r3) p.r5'
+              System::Call 'kernel32::TerminateProcess(p r5, i 1)'
+              System::Call 'kernel32::CloseHandle(p r5)'
+            !endif
+          ${endIf}
+        ${endIf}
+      ${endIf}
+      System::Call 'kernel32::Process32NextW(p r0, p r1) i.r2'
+    ${loop}
+    System::Free $1
+    System::Call 'kernel32::CloseHandle(p r0)'
+  ${endIf}
+  Pop $6
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+!macroend
+
+!macro customCheckAppRunning
+  !insertmacro luSurecler 0
+  ${if} $R0 <> 0
+    StrCpy $R1 0
+    ${if} ${isUpdated} ; uygulama kendisi kapanıyor, kaydını bitirmesi beklenir
+      ${do}
+        Sleep 200
+        !insertmacro luSurecler 0
+        IntOp $R1 $R1 + 1
+        ${if} $R0 == 0
+        ${orIf} $R1 >= 75
+          ${exitDo}
+        ${endIf}
+      ${loop}
+    ${elseIf} ${Cmd} `MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(appRunning)" /SD IDOK IDCANCEL`
+      Quit
+    ${endIf}
+    StrCpy $R1 0
+    ${doWhile} $R0 <> 0
+      ${if} $R1 >= 10 ; yönetici olarak çalıştırılmış olabilir
+        ${if} ${Cmd} `MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDCANCEL IDCANCEL`
+          Quit
+        ${endIf}
+        StrCpy $R1 0
+      ${endIf}
+      DetailPrint "$(appClosing)"
+      !insertmacro luSurecler 1
+      Sleep 300
+      !insertmacro luSurecler 0
+      IntOp $R1 $R1 + 1
+    ${loop}
+  ${endIf}
+!macroend
+
 !macro customInstall
   Push $0
   WriteRegStr SHELL_CONTEXT "Software\Classes\LuDownloader.Torrent" "" "Torrent"

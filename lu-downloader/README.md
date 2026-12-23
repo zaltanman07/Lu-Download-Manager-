@@ -47,6 +47,7 @@ npm run dist:win     # Windows kurulum dosyası (dist/)
 | `npm run test:eklenti` | Gerçek Chromium + eklenti + HLS video |
 | `npm run test:gorsel` | 4 pencere boyutu, 2 dil, 328 ekranda taşma/örtüşme/kontrast |
 | `test/kurulum.js`, `test/sihirbaz.js`, `test/guncelleme.js`, `test/tasinabilir.js`, `test/kullanici.ps1` | Windows'ta kurulum, sihirbazın her sayfası, kaldırma, kendi kendine güncelleme, taşınabilir sürümün açılışı, yönetici olmayan hesap |
+| `test/herkes.js` | "Herkes için" kurulum: başka bir Windows kullanıcısında uygulama açıkken üzerine kurma, güncelleme, kaldırma (yalnızca GitHub makinesinde) |
 | `test/duvar.js`, `test/proxy.js` | Windows güvenlik duvarı telefonu engelleyince uygulamanın bunu görmesi ve izin verdirmesi; sistemin proxy ayarı ve PAC betiği (Windows'ta yalnızca GitHub makinesinde) |
 | `test/youtube.js` | YouTube'un imza kodunu yt-dlp'ye uygulamanın kendi Node'uyla çözdürür (site bu makinelere videoyu vermediğinden yalnızca bu adım) |
 
