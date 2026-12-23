@@ -363,6 +363,9 @@ const parts = {
         await w.click('[data-a=newq]'); await w.locator('.modal .sw').first().click(); assert.ok(await renk(w.locator('.days label').first(), 0.1, 3) > 1, 'seçili gün'); await u.clear(); await w.click('[data-a=stats]'); assert.ok(await renk(w.locator('.bars i').last(), 1, 3) > 1, 'grafik');
       } finally { await w.emulateMedia({ forcedColors: 'none' }); }
     });
+    await t(u, 'bağlanılamayan sitede "Bağlantı koptu" yazmıyor; boyutu bilinmeyen dosyada "0 B" yazmıyor', async () => {
+      await call('setSettings', { retries: 0 }); const id = await u.add('http://127.0.0.1:9/kapali.zip'); await tepe(); await wait(() => w.evaluate((x) => S.items.get(x)?.error, id)); await w.click(`.row[data-id="${id}"]`); await wait(() => w.evaluate(() => $('.det').offsetHeight)); const [durum, boyut] = await w.locator('.det dd').allInnerTexts(); eq([durum.split(' · ')[0], boyut], ['Siteye ulaşılamadı, internet bağlantını kontrol et', '—']); await call('remove', [id]); await call('setSettings', { retries: 10 });
+    });
     await t(u, 'saat kutuları Türkçe arayüzde 24 saat gösteriyor', async () => {
       await w.click('[data-a=newq]'); await w.locator('.modal .sw').first().click(); const c = await w.context().newCDPSession(w), kutu = JSON.stringify(await c.send('DOM.getDocument', { depth: -1, pierce: true })); await c.detach(); assert.match(kutu, /datetime-edit-hour-field/); assert.doesNotMatch(kutu, /datetime-edit-ampm-field/);
     });
