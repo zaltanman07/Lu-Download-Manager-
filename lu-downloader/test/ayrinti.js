@@ -219,6 +219,11 @@ const parts = {
       await row('sor.zip').click({ button: 'right' }); assert.ok(await w.locator('.menu button:has-text("Yeni bağlantıyla sürdür")').isDisabled()); await u.esc(); s.olu = false; s.delay = 100; await call('add', { url: s.url + '/inerken.zip?eski', connections: 8 }); await wait(async () => (await named('inerken'))?.downloaded > 2e6); await row('inerken.zip').click({ button: 'right' }); await u.menu('Yeni bağlantıyla sürdür…'); await w.waitForSelector('.modal [name=url]');
       await w.fill('[name=url]', s.url + '/inerken.zip?yeni'); await not('kaldığı yerden sürecek'); s.delay = 0; await w.click('.modal .go'); await bitti('inerken.zip'); assert.match((await named('inerken')).url, /yeni$/);
     });
+    await t(u, 'tek kullanımlık bağlantı: ikinci yanıt kısa bir iletiyse dosya tarayıcıda kalıyor', async () => {
+      const ver = (type, body, len) => { s.route = (q, r) => { if (!q.url.includes('tek.zip')) return false; r.writeHead(200, { 'Content-Type': type, ...(len ? { 'Content-Length': body.length } : {}) }); r.write(body.slice(0, 9)); r.end(body.slice(9)); return true; }; }, sor = (size) => ask('/add', { url: s.url + '/tek.zip', file: true, name: 'tek.zip', mime: 'application/zip', size });
+      for (const [type, len, size] of [['application/json', false, 9e6], ['application/json', false, -1], ['text/plain; charset=utf-8', false, -1], ['application/zip', true, -1]]) { ver(type, Buffer.from('{"hata":"bağlantının süresi doldu"}'), len); eq([type, size, (await sor(size)).refused], [type, size, 'changed']); }
+      eq(await u.modal(), 0); ver('text/plain', DATA.subarray(0, 4e6), true); eq((await sor(4e6)).refused, undefined); await w.waitForSelector('.modal.add .st:has-text("MB")'); s.route = null; // türü yanlış yazılmış gerçek dosya yine alınır
+    });
     baska.close(); kisa.close(); return u;
   },
 };
