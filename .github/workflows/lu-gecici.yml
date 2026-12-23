@@ -1,4 +1,4 @@
-name: Geçici kurulum denemesi
+name: Geçici kurulum denemesi 2
 on:
   push:
     paths: ['.github/workflows/lu-gecici.yml']
