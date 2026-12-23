@@ -17,4 +17,10 @@ if (-not $pencere) { Cek '19-klasor-penceresi'; $Oge::RootElement.FindAll($Alan:
 Start-Sleep -Milliseconds 800; "odak: $($Oge::FocusedElement.Current.Name) / $($Oge::FocusedElement.Current.AutomationId)"; Cek '19-klasor-penceresi'
 # Imlec pencere acilinca zaten Klasor kutusundadir; kullanici da dogrudan yapistirir.
 [Windows.Forms.SendKeys]::SendWait('^v'); Start-Sleep -Milliseconds 700; Cek '20-yapistirildi'
-[Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 2; Cek '21-yuklendi'
+# Windows ilk basista klasorun icine girer (liste bos gorunur), ikincide secer. Uygulamadaki tarif de boyle der.
+$kez = 0
+while ($kez -lt 3) {
+  try { $dugme = $pencere.FindFirst($Alan::Children, (Kosul $Oge::AutomationIdProperty '1')); if (-not $dugme) { break }; $dugme.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { break }
+  $kez++; Start-Sleep 2; Cek "21-secildi-$kez"
+}
+"Klasor Sec'e basma sayisi: $kez"
