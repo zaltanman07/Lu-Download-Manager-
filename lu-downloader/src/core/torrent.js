@@ -122,7 +122,7 @@ class TorrentTask {
         timer = setInterval(progress, 500);
         t.on('done', resolve);
       });
-      const files = t.files.map((f) => f.length), info = (t.info && t.info.files) || [];
+      const files = t.files.map((f) => f.length), info = (t.info && t.info.files) || []; this.padded = info.some((f) => /p/.test(String(f.attr || ''))); // dolgusu silinen torrent bir daha denetlenince eksik görünür
       progress(); it.downloaded = it.size;
       await this.close(t);
       for (let i = 0; i < files.length; i++) if (files[i] && (await fs.promises.stat(paths[i]).catch(() => ({}))).size !== files[i]) { it.downloaded = 0; throw new LuError('incomplete'); } // inerken silinmiş; yeniden denenince eksiği iner

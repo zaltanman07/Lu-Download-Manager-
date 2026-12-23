@@ -217,10 +217,10 @@ class MediaTask {
 
   /**
    * Yarım kalan indirmenin klasörünü sürdürülebilir hale getirir. Parçalı dosya, eklendiği kesin olan son parçaya geri sarılır.
-   * Arada bilgisayar kapandıysa yalnızca diske işlendiği bilinen bölümler (item.mark) kalır.
+   * Arada bilgisayar kapandıysa yalnızca diske işlendiği bilinen bölümler (item.mark) kalır. Canlı yayının kaydı bir daha inmez: orada hiçbir dosya atılmaz.
    */
   async repair(dir) {
-    const it = this.item, old = it.mark || {}, sure = Math.abs(old.boot - this.ctx.boot) < 10, files = old.files || {}, all = await fs.promises.readdir(dir), at = (f) => path.join(dir, f);
+    const it = this.item, live = !!it.onair, old = it.mark || {}, sure = Math.abs(old.boot - this.ctx.boot) < 10, files = old.files || {}, all = await fs.promises.readdir(dir), at = (f) => path.join(dir, f);
     const half = (f) => /^ham-.*\.tmp/.test(f), names = all.filter((f) => !half(f)); for (const f of all.filter(half)) await fs.promises.rm(at(f), { force: true, maxRetries: 5 }); // yarım altyazı baştan iner
     const size = (f) => fs.promises.stat(at(f)).then((s) => s.size, () => 0);
     const rm = async (f) => { delete files[f]; await fs.promises.rm(at(f), { force: true, maxRetries: 5 }); };
@@ -242,9 +242,9 @@ class MediaTask {
       const frag = FRAG.exec(f), n = files[f] ? files[f][1] : 0;
       if (f.endsWith(KEPT)) { if (!sure && !kept.has(f)) await rm(f); continue; }
       // Bağlantı değişmişse inmiş tek parçalar da atılır: yanlış bağlantıdan gelmiş olabilirler.
-      if (frag ? !sure || it.renewed || frag[1] <= ends.get(f.slice(0, frag.index)) : !sure && !/\.(part|ytdl|lu)$/.test(f) && n !== await size(f)) await rm(f);
+      if (frag ? !sure || it.renewed || frag[1] <= ends.get(f.slice(0, frag.index)) : !sure && !live && !/\.(part|ytdl|lu)$/.test(f) && n !== await size(f)) await rm(f);
       // Tamamı inmiş ama adı değişmemiş parçada yt-dlp "416" alıp takılıyor; bir bayt eksik bırakınca kalanı isteyip bitiriyor.
-      else if (f.endsWith('.part') && !ends.has(f)) { const to = (sure ? await size(f) : n <= await size(f) ? n : 0) - 1; await cut(f, to); if (it.renewed && to > 0) await keep(f, Math.max(0, to - 65536), to); }
+      else if (f.endsWith('.part') && !ends.has(f)) { const s = await size(f), to = (sure ? s : live ? Math.min(n || s, s) : n <= s ? n : 0) - 1; await cut(f, to); if (it.renewed && to > 0) await keep(f, Math.max(0, to - 65536), to); }
     }
     for (const f of Object.keys(files)) if (!names.includes(f)) delete files[f];
     it.mark = { boot: this.ctx.boot, files };
@@ -374,7 +374,8 @@ class MediaTask {
         it.phase = state === 'finished' ? 'merging' : null;
         if (it.phase) this.checkpoint().catch(() => {});
       } else if (l.startsWith('LUNAME|')) {
-        const [, size, sec, live, ...name] = l.split('|'); if (live === 'True') it.onair = true; else delete it.onair; expected = Number(size) || 0; if (Number(sec) > 0 && !it.renewed) it.len = Number(sec);
+        const [, size, sec, live, ...name] = l.split('|'); if (live !== 'True') delete it.onair; else if (!it.onair) { it.onair = true; this.ctx.keep(); } // canlı yayın olduğu hemen kayda geçer: kapanırsa eldeki kayıt oradan kurtarılır
+        expected = Number(size) || 0; if (Number(sec) > 0 && !it.renewed) it.len = Number(sec);
         named(name.join('|').trim());
         if (!it.nameFixed && name.join('').trim()) it.name = tidy(name.join('|').trim());
         if (expected) it.size = expected;

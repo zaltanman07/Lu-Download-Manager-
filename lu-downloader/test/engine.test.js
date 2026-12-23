@@ -78,7 +78,7 @@ t('zip kendiliğinden açılır, klasör dışına yazan arşiv reddedilir', {},
   make('../../kotu.txt'); it = await settle(m, m.add({ url: s.url + '/kotu.zip' })); assert.equal(it.status, 'completed'); assert.equal(it.extracted, false);
   // Bittiği an "Arşiv açılıyor" denir, arada "Tamamlandı" görünmez; klasör açılamazsa dosya yine tamamlanmış sayılır.
   make('c.txt'); const evre = m.items.get(m.add({ url: s.url + '/evre.zip' })); while (evre.status !== 'completed') await new Promise(setImmediate); assert.equal(evre.phase, 'extracting'); await settle(m, evre.id); assert.ok(evre.extracted);
-  const { claim } = m.names; m.names.claim = function (d, n, ...x) { if (n === 'ad') throw new Error('klasör yok'); return claim.call(this, d, n, ...x); }; try { it = await settle(m, m.add({ url: s.url + '/ad.zip' })); } finally { m.names.claim = claim; } await until(() => !m.tasks.size); assert.deepEqual([it.status, it.extracted, it.unpackTo, it.phase], ['completed', false, undefined, null]);
+  const { claimSync } = m.names; m.names.claimSync = function (d, n) { if (n === 'ad') throw new Error('klasör yok'); return claimSync.call(this, d, n); }; try { it = await settle(m, m.add({ url: s.url + '/ad.zip' })); } finally { m.names.claimSync = claimSync; } await until(() => !m.tasks.size); assert.deepEqual([it.status, it.extracted, it.unpackTo, it.phase], ['completed', false, undefined, null]);
   assert.ok(!fs.readdirSync(m.root, { recursive: true }).some((f) => f.endsWith('kotu.txt')));
 });
 t('zip adları: eski Windows kod sayfası, işaretsiz UTF-8, aynı ada düşen dosyalar', {}, { extractZip: true }, async (s, m) => {
@@ -92,8 +92,14 @@ t('zip adları: eski Windows kod sayfası, işaretsiz UTF-8, aynı ada düşen d
 test('zip açılırken kapatılırsa sonraki açılışta aynı klasöre sürer', async () => {
   const s = await server({ data: zipOf([['a.txt', 'ok'], ['b.txt', 'ok2']]) }), m = manager({ extractZip: true }); const it = await settle(m, m.add({ url: s.url + '/yarim.zip' })), dir = it.extracted;
   Object.assign(it, { extracted: null, unpackTo: dir }); fs.writeFileSync(path.join(dir, 'b.txt'), 'yar'); fs.writeFileSync(path.join(dir, 'benim.txt'), 'dokunma'); await m.close();
-  const m2 = manager({ extractZip: true }, m.root), n = m2.items.get(it.id); await until(() => n.extracted); assert.equal(n.extracted, dir); assert.equal(n.unpackTo, undefined);
-  assert.deepEqual(['a.txt', 'b.txt', 'benim.txt'].map((f) => fs.readFileSync(path.join(dir, f), 'utf8')), ['ok', 'ok2', 'dokunma']); await m2.close(); s.close();
+  const m2 = manager({ extractZip: true }, m.root), n = m2.items.get(it.id); await until(() => n.extracted && !n.phase); assert.equal(n.extracted, dir);
+  assert.deepEqual(['a.txt', 'b.txt', 'benim.txt'].map((f) => fs.readFileSync(path.join(dir, f), 'utf8')), ['ok', 'ok2', 'dokunma']); await m2.close();
+  // Çıkanlar bir dakika daha "kesinleşmedi" sayılır: o arada elektrik kesildiyse yeniden açılır, yalnızca uygulama kapandıysa dokunulmaz.
+  for (const [elektrik, gecen] of [[true, 0], [false, 0], [false, 61000]]) {
+    const st = JSON.parse(fs.readFileSync(m2.file, 'utf8')); assert.equal(st.items[0].unpackTo, dir); st.items[0].unpackedAt -= gecen; if (elektrik) st.boot -= 5000; fs.writeFileSync(m2.file, JSON.stringify(st)); fs.writeFileSync(path.join(dir, 'a.txt'), 'yar');
+    const m3 = manager({ extractZip: true }, m.root), z = m3.items.get(it.id); await until(() => z.extracted && !z.phase); assert.equal(z.extracted, dir); assert.equal(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), elektrik ? 'ok' : 'yar'); assert.equal(z.unpackTo, gecen ? undefined : dir); await m3.close();
+  }
+  s.close();
 });
 t('kuyruk zamanlaması', {}, {}, async (s, m) => {
   const id = m.setQueue({ name: 'Gece', schedule: { on: true, from: '23:00', to: '06:00', days: [1] } }); const q = () => m.queue(id).active;
@@ -237,6 +243,14 @@ t('aniden kapanma: uygulama çökerse inenler, bilgisayar kapanırsa yalnızca d
   await until(() => it.downloaded > 2e6); const a = it.downloaded; m.save(); assert.ok(await got(false) >= a); assert.equal(await got(true), 0);
   await m.tasks.get(id).checkpoint(); const b = it.downloaded; await until(() => it.downloaded > b + 1e6); m.save(); const after = await got(true); assert.ok(after >= a && after <= b, `${after}`); assert.ok(await got(false) > b);
   const c = it.downloaded; m.hurry(); assert.ok(await got(true) >= c); good(await settle(m, id));
+});
+t('önce program çöker, açılır açılmaz elektrik de giderse diske işlenmemiş bölüm inmiş sayılmıyor', { delay: 8 }, { connections: 4 }, async (s, m) => {
+  const id = m.add({ url: s.url + '/a.zip' }), it = m.items.get(id), kayit = (x) => { x.save(); return JSON.parse(fs.readFileSync(x.file, 'utf8')).items[0]; }, say = (l) => l.reduce((n, g) => n + g.p - g.s, 0);
+  await until(() => it.downloaded > 1e6); await m.tasks.get(id).checkpoint(); const kesin = m.tasks.get(id).safe.downloaded; await until(() => it.downloaded > kesin + 1e6); m.save(); const cok = it.downloaded; m.pause(id); await until(() => !m.tasks.size);
+  // m'nin kaydı duraklamadan önceki haliyle iki kez açılır: birinde hemen sürdürülür, ötekinde durur
+  const st = JSON.parse(fs.readFileSync(m.file, 'utf8')); Object.assign(st.items[0], { segments: [{ s: 0, p: kesin, e: it.size - 1 }], downloaded: kesin, live: { segments: [{ s: 0, p: cok, e: it.size - 1 }], downloaded: cok } }); fs.writeFileSync(m.file, JSON.stringify(st));
+  const x = reopen(m, false), y = reopen(m, false), i = x.items.get(id); assert.equal(i.downloaded, cok); assert.deepEqual([kayit(y).downloaded, kayit(y).live.downloaded], [kesin, cok]); x.resume(id); const k = kayit(x); assert.equal(say(k.segments), kesin); assert.ok(say(k.live.segments) >= cok);
+  await until(() => !y.loose.size); assert.equal(kayit(y).downloaded, cok); assert.equal(kayit(y).live, undefined); await y.close(); await x.close(); // arka planda diske işlendi: artık kesin
 });
 t('diske işleme seyrek yapılır, uzun sürerse daha da seyrekleşir', { delay: 8 }, { connections: 4 }, async (s, m) => {
   const id = m.add({ url: s.url + '/a.zip' }); await until(() => m.items.get(id).downloaded > 1e6); const task = m.tasks.get(id), old = task.checkpoint; let n = 0;

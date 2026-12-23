@@ -1,6 +1,6 @@
 'use strict';
 // Motor denemelerinin ortak çatısı. Her deneme bağımsızdır; biri düşse de diğerleri sürer. SEC=desen yalnızca uyanları çalıştırır.
-const h = require('../helpers'); const fs = require('fs'); const os = require('os'); const path = require('path'); const { spawnSync } = require('child_process');
+const h = require('../helpers'); const fs = require('fs'); const os = require('os'); const path = require('path'); const { spawn, spawnSync } = require('child_process');
 const WIN = process.platform === 'win32', SLOW = WIN || process.env.CI ? 2.5 : 1; // Windows koşucusu iki çekirdekli
 const only = process.env.SEC && new RegExp(process.env.SEC), cases = [], skipped = [];
 const t = (name, fn, ms = 40000) => { if (!only || only.test(name)) cases.push([name, fn, ms * SLOW]); };
@@ -39,4 +39,18 @@ function zincir(dir, aia) {
   }
   o('x509', '-in', 'ara.pem', '-outform', 'der', '-out', 'ara.cer'); return { key: g('uc.key'), uc: g('uc.pem'), tam: Buffer.concat([g('uc.pem'), g('ara.pem')]), ara: g('ara.cer') };
 }
-module.exports = { ...h, t, need, go, mgr, srv, fs, tmp, cert, imza, kok, zincir, WIN, SLOW };
+/** kapanan.js'i çalıştırır: is'i yaparken n. dosya işleminde ölür; 'devam' sonucu döndürür. yer: öldüğü işlem, işlemler: YAZ=1 ise hepsinin adı. */
+const kapat = (is, kok, url, n, env = {}) => new Promise((bitti) => {
+  const c = spawn(process.execPath, [path.join(__dirname, 'kapanan.js'), is, kok, url, String(n)], { env: { ...process.env, ...env } }); let o = '', e = ''; c.stdout.on('data', (x) => (o += x)); c.stderr.on('data', (x) => (e += x)); const to = setTimeout(() => { e = 'HATA süre doldu ' + e; c.kill('SIGKILL'); }, 60000 * SLOW);
+  c.on('close', () => { clearTimeout(to); const kirli = path.join(kok, 'kirli.json'); if (!fs.existsSync(kirli)) fs.writeFileSync(kirli, '[]'); let x; try { x = JSON.parse(o); } catch {} bitti({ yer: e, hata: /HATA/.test(e) || (!n && x === undefined) ? e.slice(0, 900) || 'yanıt yok' : null, say: Number(x) || 0, sonuc: x, islemler: e.trim().split('\n') }); });
+});
+/**
+ * İşi verilen işlemlerde keser, her kesintiden sonra yeniden açar. kes: kesintilerin türü; p program kapanıyor, e elektrik gidiyor, ikincisi açılıp toparlanırken gelir.
+ * yer: kesintilerin kaçıncı işlemde geldiği; [0] ise hiç kesilmez. ilk: işin kendisi, yer: kesildiği işlemler, sonuc: en sonunda ne kaldığı.
+ */
+async function kesinti(is, kok, url, yer, kes, env = {}) {
+  const acilis = (n) => ({ ...(kes[n] === 'e' ? { ELEKTRIK: '1' } : {}), ACILIS: String([...kes.slice(0, n + 1)].filter((x) => x === 'e').length) }), nerede = [], ilk = await kapat(is, kok, url, yer[0], env); let x = ilk; if (!yer[0] && ilk.hata) throw new Error(ilk.hata);
+  for (let n = 0; n < 2 && (!n || !x.sonuc); n++) { nerede.push(x.islemler.at(-1)); x = await kapat('devam', kok, url, n ? 0 : yer[1] || 0, { ...env, ...acilis(n) }); if (x.hata) throw new Error(`${nerede.join(' + ')}: yeniden açılmadı: ${x.hata}`); }
+  return { ilk, yer: nerede.join(' + '), sonuc: x.sonuc };
+}
+module.exports = { ...h, t, need, go, mgr, srv, fs, tmp, kapat, kesinti, cert, imza, kok, zincir, WIN, SLOW };

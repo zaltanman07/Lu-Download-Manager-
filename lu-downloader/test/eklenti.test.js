@@ -67,4 +67,7 @@ async function karma(k) {
 }
 module.exports = { tarayici, zar, S, bolumler, karma };
 
-if (process.env.NODE_TEST_CONTEXT) test('bölümden bölüme geçilen sayfada olaylar hangi sırayla gelirse gelsin rozet, pencere ve düğme aynı videoyu gösteriyor', async () => { for (let k = 1; k <= 200; k++) await bolumler(k); });
+if (process.env.NODE_TEST_CONTEXT) {
+  test('bölümden bölüme geçilen sayfada olaylar hangi sırayla gelirse gelsin rozet, pencere ve düğme aynı videoyu gösteriyor', async () => { for (let k = 1; k <= 200; k++) await bolumler(k); });
+  test('reklamlı, canlı, ana listesiz yayınlar arasında gezerken, sayfa yenilenip geri dönülürken ve eklenti uyuyup uyanırken de', async () => { for (let k = 1; k <= 150; k++) await karma(k); });
+}

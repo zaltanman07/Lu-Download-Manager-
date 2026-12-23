@@ -81,7 +81,7 @@ class FtpTask {
       await this.ctx.onMeta(it, { name: sanitizeName(path.posix.basename(remote)), type: '' });
     }
     it.downloaded = start;
-    this.safe = { segments: [], downloaded: start };
+    this.safe = { segments: [], downloaded: Math.min(start, this.safe ? this.safe.downloaded : start) };
     if (size > 0 && start === size && !it.renewed) return;
     // Biraz geriden başlanır; gelen, diskte duranla aynı değilse dosya başkadır ya da sunucu istenen yerden başlamıyordur.
     const known = start ? await tail(it.partPath, start) : Buffer.alloc(0);
@@ -112,7 +112,7 @@ class FtpTask {
     } finally {
       clearTimeout(late);
       this.fh = null;
-      if (pos !== size) await fh.datasync().catch(() => {});
+      if (pos !== size) await fh.datasync().then(() => { this.safe = { segments: [], downloaded: pos }; }, () => {});
       await fh.close();
     }
     if (pos < size) throw new LuError('incomplete'); // fazlası: dosya sunucuda bu arada büyümüş

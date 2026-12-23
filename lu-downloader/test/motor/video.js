@@ -1,6 +1,6 @@
 'use strict';
 // Video indirme: şifreli HLS, DASH, düz dosya; duraklatma, ani kapanma, ölen bağlantı
-const { t, go, until, fs, tmp, WIN } = require('./ortak'); const os = require('os'); const assert = require('assert'); const path = require('path'); const { spawnSync } = require('child_process');
+const { t, go, until, fs, tmp, kesinti, WIN } = require('./ortak'); const os = require('os'); const assert = require('assert'); const path = require('path'); const { spawnSync } = require('child_process');
 const { hazirla, yayin, canli, mgr, bitti, bak, dosya, ok, kareler, Y, HAVUZ } = require('./yayin');
 
 t('V1 şifreli HLS, ayrı ses, altyazı', async (c) => { const s = await yayin(c), m = mgr(c); const o = await m.inspectMedia({ url: s.url + '/ana.m3u8', headers: {} }); assert.deepEqual(o.heights.map((h) => h.height), [720, 360]); assert.ok(o.heights[0].size > 0, 'boyut tahmini yok'); assert.deepEqual(o.subtitles, ['tr']);
@@ -128,4 +128,27 @@ t('V28 uygulama canlı yayın kaydederken çökerse kayıt kaybolmuyor, arkada t
   const once = s.hits.length, m = mgr(c, {}, root), id = [...m.items.keys()][0], yol = m.items.get(id).partPath, ham = fs.readdirSync(yol).find((f) => f.startsWith('v-')), var_ = say(s, 'cok') * 3; fs.copyFileSync(path.join(yol, ham), path.join(root, ham)); const n = kareler(path.join(root, ham)), it = await bitti(m, id); ok(it); assert.equal(s.hits.length, once, 'yayına yeniden bağlanmış');
   assert.ok(n > 50 && n >= var_ - 45, `istenen ${var_} kareden ${n} tanesi diske ulaşmış`); assert.ok(Math.abs(kareler(it.path) - n) < 2, `diskteki ${n} kareden ${kareler(it.path)} tanesi kurtarıldı`); assert.deepEqual(bak(it.path).tur.sort(), ['audio', 'video']); assert.deepEqual(dosya(m), ['Video/' + it.name]);
 }, 120000);
+/** Gerçek yt-dlp ile bir işi keser (bkz. kesinti), yeniden açıp bitmesini bekler. bak(sonuç): klasör silinmeden bakılacaklar. */
+async function kesip(is, url, yer, kes = 'p', bak = () => {}) {
+  const kok = tmp('lu-kap-'), arac = path.join(kok, 'veri/araclar'); fs.mkdirSync(arac, { recursive: true }); for (const f of fs.readdirSync(HAVUZ)) try { fs.linkSync(path.join(HAVUZ, f), path.join(arac, f)); } catch { fs.copyFileSync(path.join(HAVUZ, f), path.join(arac, f)); }
+  try {
+    const x = await kesinti(is, kok, url, yer, kes, { YAZ: '1' });
+    return { islemler: x.ilk.islemler, yer: `${kes}: ${x.yer}`, files: x.sonuc.files.map(([f, h]) => path.basename(f) + ' ' + h).sort(), items: x.sonuc.items.map((i) => [i.name, i.status, i.extras.map((f) => path.basename(f))]), ek: bak(x.sonuc) };
+  } finally { fs.rmSync(kok, { recursive: true, force: true, maxRetries: 10 }); }
+}
+/** Dosyanın yerine konduğu işlemden bu kadar uzakta verilen türden kesintiler; ikinci kesinti toparlanırken rastgele bir işlemde gelir. */
+const cevre = (l, uzak) => { const yer = l.findIndex((x) => /rename .*\.mp4$/.test(x)) + 1; assert.ok(yer > 5, l.join()); return uzak.flatMap(([x, ...kes]) => kes.map((k) => (k.length > 1 ? [[yer + x, 1 + Math.floor(Math.random() * 12)], k] : [[yer + x], k]))); };
+const uc = (isler, f) => Promise.all([0, 1, 2].map(async () => { while (isler.length) await f(...isler.shift()); }));
+t('V31 video yerine konurken program kapanıyor ya da elektrik kesiliyor: kopyası, artığı kalmıyor', async (c) => {
+  const s = await yayin(c), tam = await kesip('video', s.url, [0]); assert.deepEqual(tam.items, [['Film.mp4', 'completed', ['Film.srt']]]); assert.equal(tam.files.length, 2);
+  await uc(cevre(tam.islemler, [[0, 'p', 'e'], [1, 'p', 'e', 'pe'], [2, 'p', 'ep'], [4, 'p', 'e', 'pp'], [7, 'p', 'e', 'ee']]), async (yer, kes) => { const x = await kesip('video', s.url, yer, kes); assert.deepEqual([x.items, x.files], [tam.items, tam.files], x.yer); });
+}, 120000);
+t('V32 canlı yayının kaydı biterken program kapanıyor ya da elektrik kesiliyor: bir daha inmeyecek kayıt kurtuluyor', async (c) => {
+  const kayit = async (yer, kes) => {
+    const s = await canli(c, { ses: true }); const bitir = setInterval(() => { if (s.parca.length > 60) s.dur = s.bitti = true; }, 50);
+    try { const x = await kesip('canli', s.url, yer, kes, (r) => [r.files.length, kareler(r.items[0].path)]); return { ...x, parca: new Set(s.parca).size, yeniden: s.hits.filter((u) => u === '/canli.m3u8').length }; } finally { clearInterval(bitir); }
+  };
+  const tam = await kayit([0]); assert.deepEqual(tam.items, [['Maç.mp4', 'completed', []]]); assert.ok(tam.ek[1] > 80, `${tam.ek[1]} kare`);
+  await uc(cevre(tam.islemler, [[-4, 'p', 'e'], [0, 'e'], [1, 'p', 'e', 'pe', 'ep'], [2, 'pe', 'ee'], [3, 'e', 'pp'], [6, 'p', 'e']]), async (yer, kes) => { const x = await kayit(yer, kes); assert.deepEqual([x.items, x.ek[0], x.yeniden], [tam.items, 1, tam.yeniden], x.yer); assert.ok(x.ek[1] > 80, `${x.yer}: ${x.ek[1]} kare kaldı`); });
+}, 150000);
 hazirla({ uzun: true }).then(() => go(4));

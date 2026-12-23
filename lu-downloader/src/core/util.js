@@ -129,14 +129,19 @@ class Names {
   }
 }
 
+/** Dosyayı, klasörse içindekilerin hepsini diske işler: dönünce elektrik kesilse de yerindedir. */
+async function flush(p) {
+  const one = async (f) => { const h = await fs.promises.open(f, 'r+'); try { await h.datasync(); } finally { await h.close(); } };
+  if (!(await fs.promises.stat(p)).isDirectory()) return one(p);
+  for (const f of await fs.promises.readdir(p, { recursive: true, withFileTypes: true })) if (f.isFile()) await one(path.join(f.parentPath, f.name));
+}
 /** Başka diske taşır: önce hedefin yanına kopyalanır, tamamı diske yazılınca adını alır, sonra eskisi silinir. */
 async function carry(from, to, onCopy) {
-  const tmp = to + '.lupart', flush = async (f) => { const h = await fs.promises.open(f, 'r+'); try { await h.datasync(); } finally { await h.close(); } };
+  const tmp = to + '.lupart';
   if (onCopy) onCopy(tmp);
   try {
     await fs.promises.cp(from, tmp, { recursive: true, preserveTimestamps: true });
-    if ((await fs.promises.stat(tmp)).isDirectory()) { for (const f of await fs.promises.readdir(tmp, { recursive: true, withFileTypes: true })) if (f.isFile()) await flush(path.join(f.parentPath, f.name)); } else await flush(tmp);
-    await fs.promises.rename(tmp, to);
+    await flush(tmp); await fs.promises.rename(tmp, to);
   } catch (e) { await fs.promises.rm(tmp, { recursive: true, force: true }).catch(() => {}); throw e; }
   await fs.promises.rm(from, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
 }
@@ -207,4 +212,4 @@ const sparse = {
   clear(file) { return this.run(file, false); },
 };
 
-module.exports = { sparse, LuError, sleep, Limiter, steady, trimEnd, sanitizeName, fitName, splitExt, Names, Unique, markWeb, moveFile, exists, partSize, writeJsonAtomic, writeJsonSafe, readJson };
+module.exports = { sparse, LuError, sleep, Limiter, steady, trimEnd, sanitizeName, fitName, splitExt, Names, Unique, markWeb, flush, moveFile, exists, partSize, writeJsonAtomic, writeJsonSafe, readJson };

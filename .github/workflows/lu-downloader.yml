@@ -80,9 +80,20 @@ jobs:
       - run: npm ci --omit=dev
       - run: pip install -q pyftpdlib pyOpenSSL
       - run: k=0; for x in dosya dayanma sunucu torrent sertifika video altyazi; do echo "== $x"; node test/motor/$x.js || k=1; done; exit $k
+  # Program her dosya işleminde öldürülür, elektriği kesilir; yeniden açılınca kayıp, bozuk, sahipsiz dosya var mı?
+  kapanma:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    concurrency: { group: lu-kapanma, cancel-in-progress: true }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
+      - run: npm ci --omit=dev
+      - run: node test/motor/kapanma.js
   # package.json'daki sürüm henüz yayınlanmadıysa yayınlar; uygulama güncellemeyi buradan alır
   yayin:
-    needs: [windows, motor]
+    needs: [windows, motor, kapanma]
     if: ${{ needs.windows.outputs.yeni == 'true' }}
     runs-on: ubuntu-latest
     permissions: { contents: write }

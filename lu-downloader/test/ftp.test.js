@@ -68,3 +68,16 @@ test('listede adres değil dosya adı görünüyor (adreste parola olabilir), IP
     const it = m.items.get(m.add({ url: 'ftp://ali:gizli@[::1]:2121/dizin/Y%C4%B1ll%C4%B1k%20Rapor.pdf' })); assert.deepEqual([it.name, it.category], ['Yıllık Rapor.pdf', 'documents']); await until(() => sunucu); assert.equal(sunucu, '::1');
   } finally { Client.prototype.access = access; await m.close(); fs.rmSync(m.root, { recursive: true, force: true }); }
 });
+
+test('program çöktükten sonra sunucuya ulaşılamazken elektrik giderse: ne ilerleme siliniyor ne de diske işlenmemiş bölüme güveniliyor', () => ile({ hiz: 3e6 }, async (s, m) => {
+  const id = m.add({ url: s.url + '/a.zip' }), it = m.items.get(id), kayit = (y) => { y.save(); return JSON.parse(fs.readFileSync(y.file, 'utf8')).items[0]; };
+  await until(() => it.downloaded > 1e6); await m.tasks.get(id).checkpoint(); const kesin = m.tasks.get(id).safe.downloaded; await until(() => it.downloaded > kesin + 5e5);
+  const k = kayit(m), ham = fs.readFileSync(m.file), vardi = k.live.downloaded; assert.equal(k.downloaded, kesin); assert.ok(vardi > kesin); await m.close(); fs.writeFileSync(m.file, ham);
+  s.once = (c, d, de, soket) => (soket.destroy(), true); const x = manager({ retries: 2 }, m.root); await until(() => x.tasks.size); await new Promise((r) => setTimeout(r, 300)); const l = kayit(x); assert.deepEqual([l.downloaded, l.live.downloaded], [kesin, vardi]); await x.close();
+  const st = JSON.parse(ham); Object.assign(st, { boot: st.boot - 5000 }); st.items[0].downloaded = kesin; fs.writeFileSync(m.file, JSON.stringify(st)); const h = fs.openSync(k.partPath, 'r+'); fs.writeSync(h, Buffer.alloc(vardi - kesin), 0, vardi - kesin, kesin); fs.closeSync(h);
+  s.once = null; s.giden = 0; const y = manager({ retries: 2 }, m.root); dogru(await son(y, y.items.get(id)), D); assert.ok(s.giden < S - kesin + 3e5, `kesin ${kesin}, gönderilen ${s.giden}`); await y.close();
+}));
+test('elektrik, biten dosya diske işlenmeden giderse kesin olan yerden sürüyor, baştan inmiyor', () => ile({}, async (s, m) => {
+  const it = await settle(m, m.add({ url: s.url + '/a.zip' })); dogru(it, D); await until(() => !m.unsure.size); await m.close(); const st = JSON.parse(fs.readFileSync(m.file, 'utf8')), i = st.items[0], kesin = 4e6; st.boot -= 5000; i.unsure = { from: i.path + '.lupart', segments: [], downloaded: kesin, over: false }; fs.writeFileSync(m.file, JSON.stringify(st));
+  const h = fs.openSync(i.path, 'r+'); fs.writeSync(h, Buffer.alloc(S - kesin), 0, S - kesin, kesin); fs.closeSync(h); s.giden = 0; const y = manager({ retries: 2 }, m.root), z = y.items.get(i.id); assert.notEqual(z.status, 'completed'); dogru(await son(y, z), D); assert.equal(z.path, i.path); assert.ok(s.giden < S - kesin + 3e5, String(s.giden)); await y.close();
+}));
