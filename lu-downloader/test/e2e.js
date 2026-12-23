@@ -43,9 +43,10 @@ if (out) fs.mkdirSync(out, { recursive: true });
   const elle = process.platform !== 'win32' ? undefined : async (b) => {
     await w.click('.rail [data-a=settings]'); await w.click('[data-p="Tarayıcı"]'); await w.click('.ext'); await w.waitForSelector('.toast:has-text("kopyalandı")'); await pic('16-eklenti-kurma');
     const p = b.pages()[0], shot = (n) => p.screenshot({ path: path.join(out || root, n + '.png') }).catch(() => {}); await p.goto('chrome://extensions'); await p.waitForTimeout(1500); await shot('17-uzantilar');
-    await p.locator('#devMode, #developer-mode, [role=switch][aria-label*="eveloper"]').first().click({ timeout: 8000 }); await p.waitForTimeout(500); await shot('18-gelistirici'); await p.locator('#loadUnpacked, button:has-text("Load unpacked")').first().click({ timeout: 8000 }); await p.waitForTimeout(2500);
-    execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -A System.Windows.Forms,System.Drawing; function s($n) { $s=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $b=New-Object Drawing.Bitmap $s.Width,$s.Height; [Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$b.Size); $b.Save('${path.resolve(out || root)}\' + $n + '.png') }; [Windows.Forms.SendKeys]::SendWait('^v'); Start-Sleep -m 700; s '19-klasor-penceresi'; [Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 2; s '20-yuklendi'`]);
-    await w.waitForSelector('h4:text-is("Tarayıcı eklentisi: Bağlı")', { timeout: 15000 }); await pic('21-bagli'); await w.keyboard.press('Escape'); step('eklenti elle kuruldu, uygulama "Bağlı" diyor');
+    const bas = async (...l) => { for (const x of l) if (await x.count()) return x.first().click({ timeout: 8000 }); throw new Error('düğme yok:\n' + (await p.locator('body').ariaSnapshot())); };
+    await bas(p.locator('#devMode'), p.getByLabel(/developer mode/i), p.getByRole('switch')); await p.waitForTimeout(500); await shot('18-gelistirici'); await bas(p.locator('#loadUnpacked'), p.getByRole('button', { name: /load unpacked/i }));
+    console.log(execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'klasor.ps1'), path.resolve(out || root)], { timeout: 60000 }).toString());
+    await w.waitForSelector('h4:text-is("Tarayıcı eklentisi: Bağlı")', { timeout: 15000 }); await pic('22-bagli'); await w.keyboard.press('Escape'); step('eklenti elle kuruldu, uygulama "Bağlı" diyor');
   };
   const { b, worker } = await eklentili(chromium, path.join(root, 'krom'), ext, { elle }), swk = await worker(); await b.addCookies([{ name: 'oturum', value: '42', url: s.url }]);
   const swLog = []; swk.on('console', (m) => swLog.push(m.text())); const p = await b.newPage(); await eklentiHazir(p, swk, s.url + '/sayfa');

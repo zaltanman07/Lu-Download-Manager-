@@ -18,7 +18,7 @@ if (near === logo || dark === mark) throw new Error('logo değişmiş, buradaki 
     sizes.forEach((n, i) => { const o = 6 + 16 * i; h[o] = h[o + 1] = n % 256; h.writeUInt16LE(1, o + 4); h.writeUInt16LE(32, o + 6); h.writeUInt32LE(img[i].length, o + 8); h.writeUInt32LE(off, o + 12); off += img[i].length; }); return Buffer.concat([h, ...img]);
   };
   save('build/icon.png', await shot(logo, 512)); save('src/main/tray.png', await shot(mark, 32)); save('src/main/icon.png', await shot(logo, 256));
-  for (const n of [16, 32, 48, 128]) save(`extension/icon${n}.png`, await shot(n < 32 ? mark : logo, n));
+  for (const n of [16, 32, 48, 128]) save(`extension/icon${n}.png`, await shot(n < 64 ? near : logo, n)); // araç çubuğu açık renk de olabilir, zemin hep siyah
   save('build/icon.ico', await ico([16, 20, 24, 32, 40, 48, 64, 128, 256], (n) => (n < 64 ? near : logo)));
   const small = [16, 20, 24, 28, 32, 40, 48]; save('src/main/tray.ico', await ico(small, () => mark)); save('src/main/tray-koyu.ico', await ico(small, () => dark));
   const [w, h] = [164, 314], side = rows(await rgba(await shot(mark, w, h, `body{width:${w}px;height:${h}px;background:#0d0b0b;display:grid;place-items:center}svg{width:76px;height:76px}`), w, h), w, h, 3), bm = Buffer.alloc(14);

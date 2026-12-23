@@ -53,8 +53,9 @@ const parts = {
       await w.locator('#q').click({ button: 'right' }); await u.menu('Yapıştır'); await wait(async () => (await w.inputValue('#q')) === s.url + '/sag.zip'); await w.fill('#q', ''); await pano(eski);
     });
     await t(u, 'satırdaki × düğmesine çift tık yalnızca o satırı siliyor, art arda tıklar sürüyor', async () => {
-      for (const n of ['x1', 'x2', 'x3', 'x4']) await u.add(`${s.url}/${n}.zip`, { paused: true, name: n + '.zip' }); const var_ = async () => (await items()).filter((i) => /^x\d/.test(i.name)).map((i) => i.name).sort(); await wait(async () => (await var_()).length === 4);
-      const xler = () => w.evaluate(() => $$('.row').map((r) => [r.dataset.id, $('b', r).textContent, $('[data-r=remove]', r).getBoundingClientRect()]).filter((x) => /^x\d/.test(x[1])).map(([, n, b]) => ({ n, x: b.x + b.width / 2, y: b.y + b.height / 2 })));
+      for (const n of ['x1', 'x2', 'x3', 'x4']) { await u.add(`${s.url}/${n}.zip`, { paused: true, name: n + '.zip' }); if (n === 'x2') await w.waitForSelector('.row:has-text("x2.zip")'); } // iki satır önce çizilince sayfadaki sıraları ekrandakinden farklı olur
+      const var_ = async () => (await items()).filter((i) => /^x\d/.test(i.name)).map((i) => i.name).sort(); await wait(async () => (await var_()).length === 4);
+      const xler = () => w.evaluate(() => $$('.row').map((r) => [r.dataset.id, $('b', r).textContent, $('[data-r=remove]', r).getBoundingClientRect()]).filter((x) => /^x\d/.test(x[1])).map(([, n, b]) => ({ n, x: b.x + b.width / 2, y: b.y + b.height / 2 })).sort((a, b) => a.y - b.y));
       const [p] = await xler(); await w.mouse.move(p.x, p.y); await w.mouse.dblclick(p.x, p.y, { delay: 20 }); await wait(async () => (await var_()).length < 4); await w.waitForTimeout(250); eq((await var_()).length, 3); eq((await var_()).includes(p.n), false);
       await w.waitForTimeout(600); for (let i = 1; i < 4; i++) { await w.mouse.down({ clickCount: i }); await w.mouse.up({ clickCount: i }); await w.waitForTimeout(120); } await wait(async () => (await var_()).length < 2, 3000); await w.waitForTimeout(250); eq((await var_()).length, 1); for (const i of (await items()).filter((x) => /^x\d/.test(x.name))) await call('remove', [i.id], true); await wait(async () => !(await var_()).length);
     });
