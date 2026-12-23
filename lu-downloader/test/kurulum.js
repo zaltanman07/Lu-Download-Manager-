@@ -60,6 +60,10 @@ const LU = `"${exe}" -- "%1"`, hash = 'c'.repeat(40), magnet = `magnet:?xt=urn:b
     fs.mkdirSync(tools, { recursive: true }); fs.writeFileSync(path.join(tools, 'isaret.txt'), 'x'); install(); await until(() => !running()); eq([fs.readdirSync(tools), fs.existsSync(path.join(kept, 'installer.exe'))], [['isaret.txt'], true]); eq(state().run?.replace(/"/g, ''), `${exe} --hidden`); u = await launch(); const s = await u.call('snapshot'); eq([s.meta.version, s.meta.settings.startWithSystem, s.items.map((i) => i.name)], [want, true, ['kalan.zip']]);
     await u.quit(); ps(`Remove-ItemProperty '${RUN}\\Run' 'com.lu.downloader'`); u = await launch(['--hidden']); await until(() => state().run, 15000); await u.quit(); // silinen kayıt açılışta onarılır
   });
+  await t('kapatılınca saatin yanına iniyor, kısayola yeniden tıklanınca geri geliyor', async () => {
+    const u = await launch(), open = () => ps('(Get-Process "Lu Downloader" -EA 0 | ? { $_.MainWindowHandle -ne 0 } | Measure-Object).Count'); await u.call('setSettings', { closeToTray: true }); await until(() => open() === '1');
+    await u.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close()); await until(() => open() === '0', 15000); await sleep(1000); eq(running(), true); spawn(exe, [], { env, stdio: 'ignore' }); await until(() => open() === '1', 15000); eq(await u.w.evaluate(() => document.visibilityState), 'visible'); await u.quit();
+  });
   await t('--hidden ile açılınca pencere görünmüyor', async () => { const p = spawn(exe, ['--hidden'], { env, stdio: 'ignore' }); await until(running); await sleep(5000); eq(ps('(Get-Process "Lu Downloader" -EA 0 | ? { $_.MainWindowHandle -ne 0 } | Measure-Object).Count'), '0'); p.kill(); spawnSync('taskkill', ['/F', '/T', '/IM', 'Lu Downloader.exe']); await until(() => !running()); });
   await t('Windows kapanırken inenler kayda geçiyor', async () => {
     const s = await server({ delay: 400 }), u = await launch(), pick = (l) => l.find((x) => x.name === 'oturum.zip'); await u.call('add', { url: s.url + '/oturum.zip' });

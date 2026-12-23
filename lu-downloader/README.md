@@ -2,6 +2,12 @@
 
 Siyah-kırmızı, sade ve hızlı indirme yöneticisi. Windows öncelikli; Linux ve macOS'ta da çalışır.
 
+## Kurulum
+
+[Son sürüm](https://github.com/zaltanman07/Lu-Download-Manager-/releases/latest) sayfasından `Lu-Downloader-Kurulum-….exe` dosyasını indirip çalıştır. Kurmadan denemek için `Lu-Downloader-Tasinabilir-….exe` yeter; ayarlarını yanındaki klasörde tutar.
+
+Kurulum dosyası imzasız olduğundan Windows "bilgisayarınızı korudu" diyebilir: **Ek bilgi > Yine de çalıştır**. Kaldırınca indirdiğin dosyalar, indirme listesi ve ayarlar kalır.
+
 ## Özellikler
 
 - **Hızlı indirme:** Dosya başına 32'ye kadar bağlantı. Biten bağlantı kalan en büyük parçayı böler, boşta beklemez. Ayna sunucular birlikte kullanılabilir.
@@ -40,7 +46,8 @@ npm run dist:win     # Windows kurulum dosyası (dist/)
 | `npm run test:maymun` | Rastgele binlerce tıklama, yazı ve tuş; sonunda uygulama toparlanıyor mu |
 | `npm run test:eklenti` | Gerçek Chromium + eklenti + HLS video |
 | `npm run test:gorsel` | 4 pencere boyutu, 2 dil, 328 ekranda taşma/örtüşme/kontrast |
+| `test/kurulum.js`, `test/sihirbaz.js`, `test/guncelleme.js` | Windows'ta kurulum, sihirbazın her sayfası, kaldırma, kendi kendine güncelleme |
 
-Motor denemeleri Python'da `pyftpdlib` ve `pyOpenSSL`, ondan sonrakiler Playwright ister (`npm i --no-save playwright && npx playwright install chromium`).
+Hepsi her gönderimde GitHub'ın Windows makinesinde de çalışır. Motor denemeleri Python'da `pyftpdlib` ve `pyOpenSSL`, ondan sonrakiler Playwright ister (`npm i --no-save playwright && npx playwright install chromium`).
 
 `src/core` motor (Electron'dan bağımsız), `src/main` ana süreç, `src/renderer` arayüz, `extension` tarayıcı eklentisi.

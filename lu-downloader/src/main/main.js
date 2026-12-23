@@ -185,6 +185,8 @@ function notifyFlow(kind, title, name, many, click) {
 }
 
 // ── Hepsi bitince ────────────────────────────────────────
+// rundll32 ile çağrılınca hazırda bekletme açıksa uyutmak yerine bilgisayarı kapatıp diske yazar; bu yol her zaman uyutur
+const SLEEP = "Add-Type -AssemblyName System.Windows.Forms; if (-not [Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)) { rundll32.exe powrprof.dll,SetSuspendState 0,1,0 }";
 function startCountdown() {
   if (whenDone === 'none' || countdown) return;
   const act = whenDone; let left = 60;
@@ -196,7 +198,7 @@ function startCountdown() {
     const run = (f, a) => execFile(f, a, () => {});
     if (act === 'quit') return app.quit();
     m.save();
-    if (process.platform === 'win32') act === 'shutdown' ? run('shutdown', ['/s', '/t', '5']) : run('rundll32.exe', ['powrprof.dll,SetSuspendState', '0,1,0']);
+    if (process.platform === 'win32') act === 'shutdown' ? run('shutdown', ['/s', '/t', '5']) : run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', SLEEP]);
     else if (process.platform === 'darwin') run('osascript', ['-e', `tell application "System Events" to ${act === 'shutdown' ? 'shut down' : 'sleep'}`]);
     else run('systemctl', [act === 'shutdown' ? 'poweroff' : 'suspend']);
   }, 1000);
