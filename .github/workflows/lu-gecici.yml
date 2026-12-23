@@ -1,4 +1,4 @@
-name: Geçici deneme 14
+name: Geçici deneme 15
 on:
   push:
     paths: ['.github/workflows/lu-gecici.yml']
@@ -19,7 +19,7 @@ jobs:
         with: { node-version: 22 }
       - run: |
           $ErrorActionPreference = 'Continue'
-          $node = (Get-Command node).Source; $img = 'mcr.microsoft.com/windows/nanoserver:ltsc2025'; docker pull -q $img
+          $node = (Get-Command node).Source; $img = 'mcr.microsoft.com/windows/nanoserver:ltsc2025'; Get-Service docker | Format-Table Status, StartType | Out-String; Start-Service docker; foreach ($i in 1..40) { docker info *> $null; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep 2 }; "docker $i. denemede açıldı"; docker pull -q $img
           $ip = (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway }).IPv4Address.IPAddress; $nat = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -match 'nat' }).IPAddress; "ana adres $ip, nat adresi $nat"
           function Kurallar { reg query HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules | Select-String -SimpleMatch 'node.exe' | ForEach-Object { '    ' + "$_".Trim() } }
           function Sil { Get-NetFirewallApplicationFilter -Program $node -ErrorAction SilentlyContinue | Get-NetFirewallRule | Remove-NetFirewallRule }
