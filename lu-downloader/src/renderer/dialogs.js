@@ -99,7 +99,9 @@ function addDialog({ links = [], headers = {}, name = '', kind } = {}) {
     wire(); const f = $('[name=filter]', res), tbl = $('.tbl', res);
     const shown = () => { const w = fold(f.value).split(/[\s,]+/).filter(Boolean); return rows.map((r, i) => [r, i]).filter(([r]) => !w.length || w.some((x) => fold(r.name + ' ' + r.url).includes(x))); };
     const count = () => { const n = rows.filter((r) => r.on).length; note.textContent = `${n} / ${rows.length} ${T('seçili')}${title ? ' · ' + title : ''}`; note.title = title; setGo(n > 0, 'Seçilenleri indir'); };
-    const row = ([r, i]) => `<label title="${esc(r.url)}"><input type="checkbox" data-i="${i}" ${r.on ? 'checked' : ''}><span>${esc(r.name || shortUrl(r.url))}</span><span class="sub">${esc(r.type || (r.kind === 'media' ? T('Video') : r.kind))}</span><span class="sub${r.bad ? ' bad' : ''}" title="${esc(r.bad || '')}" data-s="${i}">${esc(r.size || '')}</span></label>`;
+    /** Türü yazmıyorsa dosyanın gideceği kategori. */
+    const sort = (r) => { if (r.type) return r.type; if (r.kind === 'media' || r.kind === 'torrent') return T(r.kind === 'media' ? 'Video' : 'Torrent'); const e = /\.(\w{1,8})$/.exec(r.name || shortUrl(r.url)), c = e && S.meta.categories.find((x) => x.exts.includes(e[1].toLowerCase())); return c ? T(c.name) : ''; };
+    const row = ([r, i]) => `<label title="${esc(r.url)}"><input type="checkbox" data-i="${i}" ${r.on ? 'checked' : ''}><span>${esc(r.name || shortUrl(r.url))}</span><span class="sub">${esc(sort(r))}</span><span class="sub${r.bad ? ' bad' : ''}" title="${esc(r.bad || '')}" data-s="${i}">${esc(r.size || '')}</span></label>`;
     // Binlerce satır her tuşta baştan çizilirse pencere takılır: liste yüzer satırlık bölümlere ayrılır, yalnızca görünen yerin yakınındakiler doldurulur.
     let seen = [];
     const fill = () => { const y = tbl.scrollTop, end = y + tbl.clientHeight; for (const d of $$('[data-p]', tbl).filter((x) => x.offsetTop < end + 600 && x.offsetTop + x.offsetHeight > y - 600)) { const p = d.dataset.p * 100; d.innerHTML = seen.slice(p, p + 100).map(row).join(''); d.style.height = ''; d.removeAttribute('data-p'); } };
@@ -111,7 +113,7 @@ function addDialog({ links = [], headers = {}, name = '', kind } = {}) {
     draw();
     // Ad ve boyutları arka planda, altışar altışar öğren.
     const my = seq, todo = rows.map((r, i) => [r, i]).filter(([r]) => r.kind === 'http').slice(0, 300); let k = 0;
-    const work = async () => { while (k < todo.length && my === seq && el.isConnected) { const [r, i] = todo[k++]; const p = await lu.call('probe', r.url, from(r.url), r.kind).catch(() => null); if (!p || my !== seq) continue; if (p.error) { r.size = '!'; r.bad = errText({ code: p.error, message: p.message }); } else { r.name = p.name; r.size = p.size >= 0 ? fmtSize(p.size) : '—'; } const c = $(`[data-s="${i}"]`, tbl); if (c) { c.textContent = r.size; c.classList.toggle('bad', !!r.bad); c.title = r.bad || ''; if (r.name) c.parentElement.children[1].textContent = r.name; } } };
+    const work = async () => { while (k < todo.length && my === seq && el.isConnected) { const [r, i] = todo[k++]; const p = await lu.call('probe', r.url, from(r.url), r.kind).catch(() => null); if (!p || my !== seq) continue; if (p.error) { r.size = T('Hatalı'); r.bad = errText({ code: p.error, message: p.message }); } else { r.name = p.name; r.size = p.size >= 0 ? fmtSize(p.size) : '—'; } const c = $(`[data-s="${i}"]`, tbl); if (c) { c.textContent = r.size; c.classList.toggle('bad', !!r.bad); c.title = r.bad || ''; if (r.name) { c.parentElement.children[1].textContent = r.name; c.parentElement.children[2].textContent = sort(r); } } } };
     for (let n = 0; n < 6; n++) work();
   }
 
