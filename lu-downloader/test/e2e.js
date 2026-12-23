@@ -44,7 +44,7 @@ if (out) fs.mkdirSync(out, { recursive: true });
     await w.click('.rail [data-a=settings]'); await w.click('[data-p="Tarayıcı"]'); await w.click('.ext'); await w.waitForSelector('.toast:has-text("kopyalandı")'); await pic('16-eklenti-kurma');
     const p = b.pages()[0], shot = (n) => p.screenshot({ path: path.join(out || root, n + '.png') }).catch(() => {}); await p.goto('chrome://extensions'); await p.waitForTimeout(1500); await shot('17-uzantilar');
     const bas = async (...l) => { for (const x of l) if (await x.count()) return x.first().click({ timeout: 8000 }); throw new Error('düğme yok:\n' + (await p.locator('body').ariaSnapshot())); };
-    await bas(p.locator('#devMode'), p.getByLabel(/developer mode/i), p.getByRole('switch')); await p.waitForTimeout(500); await shot('18-gelistirici'); await bas(p.locator('#loadUnpacked'), p.getByRole('button', { name: /load unpacked/i }));
+    await bas(p.locator('#devMode'), p.getByLabel(/developer mode/i), p.getByRole('switch')); await p.waitForTimeout(500); await shot('18-gelistirici'); await bas(p.locator('#loadUnpacked'), p.getByRole('button', { name: /load unpacked/i }), p.getByText('Load unpacked', { exact: true }));
     console.log(execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'klasor.ps1'), path.resolve(out || root)], { timeout: 60000 }).toString());
     await w.waitForSelector('h4:text-is("Tarayıcı eklentisi: Bağlı")', { timeout: 15000 }); await pic('22-bagli'); await w.keyboard.press('Escape'); step('eklenti elle kuruldu, uygulama "Bağlı" diyor');
   };
