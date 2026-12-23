@@ -31,7 +31,8 @@ function mgr(clean, s, dir) {
   for (const f of fs.readdirSync(HAVUZ)) if (!fs.existsSync(path.join(own, f))) { try { fs.linkSync(path.join(HAVUZ, f), path.join(own, f)); } catch { fs.copyFileSync(path.join(HAVUZ, f), path.join(own, f)); } }
   const m = manager(s, root); m.tools.base = 'http://127.0.0.1:9/'; clean(async () => { await m.close(); if (!dir) fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 }); }); return m;
 }
-const bitti = (m, id, ms = 60000) => until(() => ['completed', 'error'].includes(m.items.get(id).status), ms).then(() => m.items.get(id));
+/** İndirme bitti, görevi kapandı, dosyası diske işlendi: canlı yayının ham kaydı ve videonun çerezi ancak o zaman silinir. */
+const bitti = (m, id, ms = 60000) => until(() => ['completed', 'error'].includes(m.items.get(id).status) && !m.tasks.has(id) && !m.unsure.has(id), ms).then(() => m.items.get(id));
 const bak = (f) => { const j = JSON.parse(execFileSync(tools.ffprobe, ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,height:format=duration', '-of', 'json', f])); return { tur: j.streams.map((s) => s.codec_type), kod: j.streams.map((s) => s.codec_name), h: (j.streams.find((s) => s.height) || {}).height, sure: Number(j.format.duration) }; };
 const dosya = (m) => fs.readdirSync(m.settings.baseDir, { recursive: true }).filter((f) => !fs.statSync(path.join(m.settings.baseDir, f)).isDirectory() || f.endsWith('.lupart')).map((f) => f.split(path.sep).join('/'));
 const ok = (it) => assert.equal(it.status, 'completed', JSON.stringify(it.error));

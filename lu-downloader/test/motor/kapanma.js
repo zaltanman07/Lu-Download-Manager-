@@ -38,13 +38,13 @@ function bak(x, tam, eski = []) {
  * yer olduğundan her çalıştırmada rastgele yerler seçilir (ADIM verilirse o sıklıkta hepsi).
  */
 const dene = (is, { seyrek = 1, kes = 'p', yavas, disk, eski } = {}) => async (c) => {
-  const s = await srv(c, { route: yanit }), sik = Number(process.env.ADIM), cift = kes.length > 1, adim = (sik || (WIN ? 4 : 1)) * seyrek, kusurlar = [], rasgele = (n) => 1 + Math.floor(Math.random() * n);
+  const s = await srv(c, { route: yanit }), sik = Number(process.env.ADIM), cift = kes.length > 1, adim = (sik || (WIN ? 2 : 1)) * seyrek, kusurlar = [], rasgele = (n) => 1 + Math.floor(Math.random() * n);
   const bir = async (yer = [0]) => {
     const kok = tmp('lu-kap-'), oteki = disk && fs.mkdtempSync(path.join(disk, 'lu-kap-')), env = { ...(yavas ? { YAVASDISK: String(yavas) } : {}), ...(oteki ? { DISK: oteki } : {}) };
     try { const { ilk, ...x } = await kesinti(is, kok, s.url, yer, kes, env); return { say: ilk.say, yer: x.yer, x: x.sonuc }; } finally { for (const k of [kok, oteki]) if (k) fs.rmSync(k, { recursive: true, force: true, maxRetries: 5 }); }
   };
   const { say, x: tam } = await bir(); tam.srt = new Set(tam.items.flatMap((i) => i.extras.map((e) => tam.files.find(([p]) => p === e)[1]))); assert.ok(say > 10); assert.deepEqual(bak(tam, tam, eski), []);
-  const isler = []; if (cift && !sik) for (let n = WIN ? 12 : 30; n--;) isler.push([rasgele(say), rasgele(14)]); else for (let n = 1; n <= say; n += adim) for (const k of cift ? [1, 2, 3, 5, 8, 12, 17] : [0]) isler.push([n, k]);
+  const isler = []; if (cift && !sik) for (let n = 30; n--;) isler.push([rasgele(say), rasgele(14)]); else for (let n = 1; n <= say; n += adim) for (const k of cift ? [1, 2, 3, 5, 8, 12, 17] : [0]) isler.push([n, k]);
   const kez = isler.length; await Promise.all(Array.from({ length: WIN ? 3 : 4 }, async () => { while (isler.length) { const { x, yer } = await bir(isler.shift()), k = bak(x, tam, eski); if (k.length) kusurlar.push(`${yer}: ${[...new Set(k)].slice(0, 4).join(', ')}`); } }));
   assert.deepEqual(kusurlar, []); console.log(`         ${say} dosya işlemi, ${kez} deneme`);
 };
