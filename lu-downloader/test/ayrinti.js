@@ -179,6 +179,14 @@ const parts = {
       const f = (await u.named('Deneme')).id; await call('pause', [f]); await wait(async () => (await u.named('Deneme')).status === 'paused'); await w.waitForTimeout(700); await w.evaluate((id) => { Object.assign(S.items.get(id), { subs: [{ lang: 'tr', auto: true }, { lang: 'en', bad: true }, { lang: '' }] }); S.sel = new Set([id]); paintDetail(); }, f); assert.match(await w.innerText('.det, #detail, [data-id] dl'), /Altyazı\s+Türkçe \(otomatik\), İngilizce \(alınamadı\), Dili belirsiz/);
       await call('remove', has((await u.items()).map((i) => i.id))); await call('setSettings', { subs: true, subLang: 'tr', subLang2: 'en', subsMode: 'file', maxConcurrent: 3 }); s.delay = 0; void mesgul;
     });
+    await t(u, 'telefon sekmesi: ağ değişince adres ve karekod kendiliğinden yenileniyor, seçilen adres korunuyor', async () => {
+      const ag = (...l) => u.app.evaluate((_e, x) => { const os = process.mainModule.require('os'); globalThis.asilAg ||= os.networkInterfaces; os.networkInterfaces = x.length ? () => Object.fromEntries(x.map((address, i) => ['ag' + i, [{ family: 'IPv4', address, internal: false }]])) : globalThis.asilAg; }, l), kare = () => w.getAttribute('.qr img', 'src');
+      try {
+        await ag('192.168.7.20'); await tab('Telefon'); await w.click('.sw:has([data-k=phoneOn])'); await w.waitForSelector(`.qr b:text-is("192.168.7.20:${port + 1}")`); const ilk = await kare(); await w.waitForTimeout(4500); eq(await kare(), ilk);
+        await ag('192.168.7.20', '10.0.0.5'); await w.waitForSelector('.qr .ip', { timeout: 7000 }); await w.selectOption('.qr .ip', { label: `10.0.0.5:${port + 1}` }); const iki = await kare(); assert.notEqual(iki, ilk);
+        await ag('172.20.1.9', '10.0.0.5'); await w.waitForFunction(() => /172\.20/.test(document.querySelector('.qr .ip').textContent), null, { timeout: 7000 }); eq([await w.locator('.qr .ip option:checked').innerText(), await kare()], [`10.0.0.5:${port + 1}`, iki]);
+      } finally { await ag(); await call('setSettings', { phoneOn: false }); }
+    });
     await t(u, 'eklenti bağlantı noktası dolu olunca uyarıyor', async () => { const net = require('net'), x = net.createServer().listen(port + 90, '127.0.0.1'); await tab('Tarayıcı'); await w.fill('[data-k=bridgePort]', String(port + 90)); await w.press('[data-k=bridgePort]', 'Tab'); await wait(async () => (await meta()).bridge.error); await w.waitForSelector('.f:has([data-k=bridgePort]) small:has-text("Bağlantı noktası kullanımda")'); x.close(); await call('setSettings', { bridgePort: port }); await wait(async () => !(await meta()).bridge.error); });
     return u;
   },
