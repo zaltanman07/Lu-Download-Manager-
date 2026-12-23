@@ -168,11 +168,12 @@ class HttpTask {
     const it = this.item, json = head.type === 'application/json';
     if (!(isPage(head.type) || json) || head.attachment) return;
     const wanted = [it.name, new URL(it.url).pathname].map(extOf).find((e) => FILE_EXTS.has(e));
-    if (!wanted || (json && TEXT_EXTS.has(wanted))) return;
+    const video = it.orVideo && !json && !wanted; // telefondan gönderilen sayfa: istenen, içindeki videodur
+    if (!video && (!wanted || (json && TEXT_EXTS.has(wanted)))) return;
     // Türü yanlış bildirilen gerçek dosyayı elememek için içeriğin başına bak.
     if (!head.encoded && !(json ? /^\s*[{[]/ : PAGE_START).test((await peek(res)).toString('latin1').replace(/^\u00ef\u00bb\u00bf/, ''))) return;
     res.destroy();
-    throw new LuError('webpage', null, { fatal: true });
+    throw new LuError(video ? 'page' : 'webpage', null, { fatal: true });
   }
 
   /** "Baştan sona" isteğine dosyanın bütünüyle (200) yanıt veren sunucu, bir bölümü istenince yalnızca onu veriyor mu? */

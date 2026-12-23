@@ -385,6 +385,7 @@ class Manager extends EventEmitter {
       connections: o.connections ? int(o.connections, 1, 32, 16) : 0, limitKB: o.limitKB ? int(o.limitKB, 1, 10485760, 0) : 0,
       checksum: normalizeSum(o.checksum), media: o.media || null, order,
       ...(kind === 'media' && o.again ? { again: true } : {}), // kopan canlı yayının devamı
+      ...(kind === 'http' && o.orVideo ? { orVideo: String(o.orVideo) } : {}), // dosya değil web sayfası çıkarsa içindeki video bu kalitede iner
       ...(kind === 'media' && rows(o.jar).length ? { jar: rows(o.jar).slice(0, 300) } : {}),
       ...(['media', 'http'].includes(kind) && cleanTracks(o.tracks).length ? { tracks: cleanTracks(o.tracks) } : {}),
       ...(kind === 'torrent' && HASH.test(magnetHash(url)) ? { infoHash: magnetHash(url) } : {}),
@@ -943,6 +944,12 @@ class Manager extends EventEmitter {
     });
   }
 
+  /** Bağlantı dosya değil web sayfası çıktı: içindeki video indirilmek üzere sıraya girer. */
+  toVideo(it) {
+    Object.assign(it, { kind: 'media', media: { quality: it.orVideo }, name: it.url, status: 'queued' }); delete it.orVideo;
+    if (!it.categoryFixed) it.category = this.typeOf({ ...it, name: '' });
+    if (!it.dirFixed) it.dir = this.dirFor(it.category, it.url);
+  }
   /** Giderek uzayan aralıklarla yeniden denenmek üzere sıraya koyar. */
   later(it) {
     const wait = Math.min(120, 15 * ++it.autoRetry) * 1000;
@@ -959,6 +966,7 @@ class Manager extends EventEmitter {
     it.rerun = false;
     if (again) { it.status = 'queued'; return; } // ayarı değişti, yenisiyle baştan al
     if (err.code === 'aborted') { if (ACTIVE.has(it.status)) it.status = 'paused'; return; } // durum zaten duraklatıldı ya da sıraya alındı
+    if (err.code === 'page') return this.toVideo(it);
     it.error = { code: err.code, message: err.message, status: err.status };
     // Aynı siteden başka indirme sürerken gelen ret çoğunlukla "aynı anda tek indirme" sınırıdır: öteki bitince bir daha denenir, yine olmazsa hata sayılır.
     const no = it.kind === 'ftp' ? err.code === 'auth' || (err.code === 'ftp' && !err.fatal) : err.code === 'webpage' || (err.code === 'http' && REFUSED.includes(err.status));

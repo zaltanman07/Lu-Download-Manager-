@@ -431,6 +431,13 @@ const parts = {
       const key = JSON.parse(fs.readFileSync(path.join(data, 'bridge.json'))).phone; await call('setSettings', { language: 'en', phoneOn: true }); await wait(() => w.evaluate(() => LANG === 'en')); await dinle();
       try { const r = await fetch(`http://127.0.0.1:${port + 1}/gonder`, { method: 'POST', headers: { 'X-Lu-Token': key }, body: JSON.stringify({ text: s.url + '/tel.zip' }) }); eq((await r.json()).added, 1); await wait(async () => (await nt()).length); eq((await nt())[0], 'Links from your phone: 1 download added'); } finally { await call('setSettings', { language: 'tr', phoneOn: false }); await wait(() => w.evaluate(() => LANG === 'tr')); await call('remove', [(await wait(() => named('tel'))).id]); }
     });
+    await t(u, 'telefondan gönderilen video sayfası .html olarak inmiyor, aynı sayfa ikinci kez eklenmiyor', async () => {
+      const key = JSON.parse(fs.readFileSync(path.join(data, 'bridge.json'))).phone, gonder = async () => (await fetch(`http://127.0.0.1:${port + 1}/gonder`, { method: 'POST', headers: { 'X-Lu-Token': key }, body: JSON.stringify({ text: s.url + '/izle/bolum-1', quality: '720' }) })).json(), eski = s.route;
+      s.route = (q, r) => { if (!/^\/izle/.test(q.url)) return eski ? eski(q, r) : false; r.writeHead(200, { 'Content-Type': 'text/html' }); r.end('<!doctype html><title>Bölüm 1</title>'); return true; }; await call('setSettings', { phoneOn: true });
+      try {
+        await wait(async () => (await u.meta()).phone.on); eq((await gonder()).added, 1); const i = await wait(async () => (await u.items()).find((x) => x.url === s.url + '/izle/bolum-1' && x.kind === 'media')); eq([i.media.quality, i.category], ['720', 'video']); await call('pause', i.id); const r = await gonder(); eq([r.added, r.duplicates], [0, 1]); await call('remove', [i.id]);
+      } finally { s.route = eski; await call('setSettings', { phoneOn: false }); }
+    });
     await t(u, 'ayrıntıda hatanın ham kodu değil ne yapılacağı yazıyor, teknik metin ipucunda', async () => {
       const durum = (error) => w.evaluate((e) => { const i = { ...shown[0], id: 'ham', status: 'error', error: e }; S.items.set('ham', i); S.sel = new Set(['ham']); paintDetail(); const d = $('.det dd'), o = [d.textContent, d.title]; S.items.delete('ham'); S.sel.clear(); drawDetail(); return o; }, error);
       const [yazi, ipucu] = await durum({ code: 'dns', message: 'getaddrinfo ENOTFOUND ornek.com' }); eq(yazi, 'Site bulunamadı, internet bağlantını ve adresi kontrol et'); assert.match(ipucu, /ENOTFOUND/); eq((await durum({ code: 'media', message: 'Video kaldırılmış' }))[0], 'Video indirilemedi: Video kaldırılmış');

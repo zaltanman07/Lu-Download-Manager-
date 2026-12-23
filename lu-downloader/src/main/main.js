@@ -210,7 +210,8 @@ function updateToken() { return m.open(secret.update); }
 /** Telefondan gelen metindeki bağlantıları doğrudan listeye ekler. */
 function fromPhone(text, quality) {
   const q = ['best', '1080', '720', '480', 'mp3'].includes(quality) ? quality : 'best';
-  const r = m.addMany(extractLinks(text).slice(0, 500).map((url) => ({ url, ...(kindOf(url) === 'media' ? { media: { quality: q } } : {}) })));
+  const known = new Set([...m.items.values()].filter((i) => i.kind === 'media').map((i) => i.url)); // daha önce gönderilmiş sayfa ikinci kez eklenmesin
+  const r = m.addMany(extractLinks(text).slice(0, 500).map((url) => (kindOf(url) === 'media' || known.has(url) ? { url, kind: 'media', media: { quality: q } } : { url, orVideo: q })));
   if (r.added && m.settings.notifications) notify(L('Telefondan bağlantı geldi', 'Links from your phone'), L(`${r.added} indirme eklendi`, `${r.added} download${r.added > 1 ? 's' : ''} added`), showWindow);
   return { added: r.added, duplicates: r.duplicates, failed: r.failed };
 }
