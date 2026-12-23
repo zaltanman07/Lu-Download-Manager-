@@ -13,6 +13,7 @@ jobs:
       matrix:
         include:
           - { is: herkes-x64, os: windows-latest, node: x64 }
+          - { is: herkes-arm, os: windows-11-arm, node: arm64 }
     name: ${{ matrix.is }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
