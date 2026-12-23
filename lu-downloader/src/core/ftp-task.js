@@ -49,12 +49,13 @@ class FtpTask {
   async once() {
     const it = this.item; this.from = 0;
     const u = new URL(it.url);
-    const saved = this.ctx.httpOptions(it).authFor(u.host), remote = plain(u.pathname), user = plain(u.username), pass = plain(u.password);
+    const saved = this.ctx.httpOptions(it).authFor(u.host), user = plain(u.username), pass = plain(u.password);
+    let remote = plain(u.pathname);
     if (/[\r\n\0]/.test(remote + user + pass)) throw new LuError('url', null, { fatal: true }); // adrese gizlenmiş ikinci bir komut
     const c = (this.client = new ftp.Client(30000));
     const ftps = u.protocol === 'ftps:';
     await c.access({
-      host: u.hostname, port: Number(u.port) || (ftps ? 990 : 21),
+      host: u.hostname.replace(/^\[|\]$/g, ''), port: Number(u.port) || (ftps ? 990 : 21),
       user: user || (saved && saved.user) || 'anonymous',
       password: pass || (saved && saved.pass) || 'guest',
       secure: ftps && u.port !== '21' ? 'implicit' : ftps || this.tls,
@@ -63,6 +64,11 @@ class FtpTask {
     });
     const ask = (p) => c.size(p).catch((e) => { if (c.closed) throw e; return -1; }); // -1: sunucu boyutu söylemiyor
     let size = await ask(remote);
+    if (size < 0) {
+      // Adresteki yol, girince açılan klasöre göre yazılmış olabilir; tarayıcılar ve curl böyle okur.
+      const home = await c.pwd().catch(() => '/'), n = home === '/' ? -1 : await ask(home + remote);
+      if (n >= 0) { remote = home + remote; size = n; }
+    }
     const had = it.partPath && it.downloaded;
     if (size < 0 && had) size = it.size; // o an yanıt alınamadı diye yarım dosya atılmaz
     if (had && it.renewed && it.size !== size) throw new LuError('differs', null, { fatal: true }); // yeni bağlantı başka bir dosyayı gösteriyor, inen kısım kalsın

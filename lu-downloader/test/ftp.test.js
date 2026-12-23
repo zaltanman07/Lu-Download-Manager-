@@ -51,8 +51,16 @@ test('sunucuda büyümeyi sürdüren dosya sonsuza dek yeniden indirilmiyor', ()
   const it = m.items.get(m.add({ url: s.url + '/a.zip' })); await son(m, it, 6000); dogru(it, D.subarray(0, it.size)); assert.ok(it.size >= 2e6);
 }));
 
+test('adres, girince açılan klasöre göre yazılmışsa dosya bulunuyor', () => ile({ ev: '/home/ali', dosyalar: { '/home/ali/a.zip': D } }, async (s, m) => dogru(await settle(m, m.add({ url: s.url + '/a.zip' })), D)));
+
 test('disk yazmayı bölünce dosya bozulmuyor', () => ile({ hiz: 0 }, async (s, m) => {
   const { open } = fs.promises; let n = 0; fs.promises.open = async (...a) => { const f = await open(...a), { write } = f; if (/lupart$/.test(a[0])) f.write = (b, o, l, p) => write.call(f, b, o, ++n % 7 === 0 && l > 10 ? l >> 1 : l, p); return f; };
   try { dogru(await settle(m, m.add({ url: s.url + '/a.zip' })), D); assert.ok(n > 7); } finally { fs.promises.open = open; }
 }));
 
+test('listede adres değil dosya adı görünüyor (adreste parola olabilir), IPv6 adresine bağlanılıyor', async () => {
+  const m = manager(), { Client } = require('basic-ftp'), { access } = Client.prototype; let sunucu; Client.prototype.access = async (o) => { sunucu = o.host; throw new Error('dur'); };
+  try {
+    const it = m.items.get(m.add({ url: 'ftp://ali:gizli@[::1]:2121/dizin/Y%C4%B1ll%C4%B1k%20Rapor.pdf' })); assert.deepEqual([it.name, it.category], ['Yıllık Rapor.pdf', 'documents']); await until(() => sunucu); assert.equal(sunucu, '::1');
+  } finally { Client.prototype.access = access; await m.close(); fs.rmSync(m.root, { recursive: true, force: true }); }
+});

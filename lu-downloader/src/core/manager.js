@@ -346,7 +346,7 @@ class Manager extends EventEmitter {
   make(o, url, kind, order) {
     const headers = cleanHeaders(o.headers);
     let name = o.name ? sanitizeName(o.name) : '';
-    if (!name && kind === 'http') { try { name = sanitizeName(decodeURIComponent(new URL(url).pathname.split('/').pop()) || new URL(url).hostname); } catch { name = 'indirme'; } }
+    if (!name && ['http', 'ftp'].includes(kind)) { try { name = sanitizeName(decodeURIComponent(new URL(url).pathname.split('/').pop()) || new URL(url).hostname); } catch { name = 'indirme'; } }
     if (!name && kind === 'torrent') name = magnetName(url);
     const auto = this.typeOf({ kind, name, url, media: obj(o.media) });
     const category = this.categories.some((c) => c.id === o.category) ? o.category : this.categories.some((c) => c.id === auto) ? auto : 'other';
