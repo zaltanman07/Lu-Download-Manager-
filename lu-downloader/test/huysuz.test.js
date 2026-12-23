@@ -19,6 +19,31 @@ function ver(st, r, a, e, { data = DATA, son = e, bas = {}, bitir = true, uzunlu
 /** Yarıda duraklatılmış indirme */
 async function yarim(m, url, inen = 3e6) { const id = m.add({ url }), it = m.items.get(id); await until(() => it.downloaded > inen); m.pause(id); await until(() => !m.tasks.size); return { id, it, vardi: it.downloaded }; }
 
+test('sunucuda değişen dosya, sunucu If-Range\'i yok saysa da eskisine karışmıyor', () => Promise.all([
+  [{ ETag: '"v1"' }, { ETag: '"v2"' }], [{ ETag: 'W/"v1"' }, { ETag: 'W/"v2"' }], [{ 'Last-Modified': 'Mon, 01 Jun 2026 10:00:00 GMT' }, { 'Last-Modified': 'Tue, 02 Jun 2026 10:00:00 GMT' }], [{}, {}],
+].map(([eski, yeni]) => ile({}, { connections: 4 }, async (s, m) => {
+  let bas = eski, data = DATA; s.route = (q, r) => ver(s, r, ...aralik(q), { bas, data, hiz: 6 });
+  const { id, it } = await yarim(m, s.url + '/a.zip'); bas = yeni; data = crypto.randomBytes(S); m.resume(id); await settle(m, id);
+  assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(oku(it), sha(data), 'iki sürüm karıştı: ' + JSON.stringify(yeni));
+}))));
+
+test('aynı dosyayı başka etiketle veren sunucularda inen kısım korunuyor', () => ile({}, { connections: 4 }, async (s, m) => {
+  let n = 0; s.route = (q, r) => ver(s, r, ...aralik(q), { bas: { ETag: `"${++n}"` }, hiz: 6 });
+  const { id, it, vardi } = await yarim(m, s.url + '/a.zip'); s.giden = 0; m.resume(id); await settle(m, id);
+  assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(oku(it), sha(DATA)); assert.ok(s.giden < S - vardi + 2.5e6, `inen ${vardi}, yeniden gönderilen ${s.giden}`);
+}));
+
+test('dosya indirme sürerken değişirse, etiketi yok sayan sunucuda da karışmıyor', () => ile({}, { connections: 4, retries: 1 }, async (s, m) => {
+  let etiket = '"v1"', data = DATA; s.route = (q, r) => { const [a, e] = aralik(q); return ver(s, r, a, e, { son: Math.min(e, a + 4e5), bas: { ETag: etiket }, data, hiz: 6 }); };
+  const id = m.add({ url: s.url + '/a.zip' }), it = m.items.get(id); await until(() => it.downloaded > 3e6); etiket = '"v2"'; data = crypto.randomBytes(S); await settle(m, id);
+  assert.equal(it.status, 'error', 'iki sürüm karıştı'); assert.equal(it.error.code, 'changed'); m.resume(id); await settle(m, id); assert.equal(oku(it), sha(data));
+}));
+
+test('sonraki aralıkları gzip ile saran sunucuda dosya bozulmuyor', () => ile({}, { connections: 4, retries: 1 }, async (s, m) => {
+  s.route = (q, r) => { const [a, e] = aralik(q); if (s.hits === 1) return ver(s, r, a, e, { hiz: 3 }); const g = zlib.gzipSync(DATA.subarray(a, e + 1)); r.writeHead(206, { 'Content-Range': `bytes ${a}-${e}/${S}`, 'Content-Encoding': 'gzip', 'Content-Length': g.length }); r.end(g); return true; };
+  const it = await settle(m, m.add({ url: s.url + '/a.zip' })); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(oku(it), sha(DATA));
+}));
+
 test('durdurulan indirmenin hız sınırında ayırdığı süre arkadakini bekletmiyor', async () => {
   const l = new Limiter(1e5), ac = new AbortController(), sira = l.take(65536).then(() => 'geçti'); const dur = Array.from({ length: 16 }, () => l.take(65536, ac.signal).catch((e) => e.code)), arkada = l.take(65536);
   await bekle(50); ac.abort(); assert.deepEqual(await Promise.all(dur), Array(16).fill('aborted')); const t0 = Date.now(); assert.equal(await sira, 'geçti'); await arkada; assert.ok(Date.now() - t0 < 3000, `${Date.now() - t0} ms`); // 128 KB, 100 KB/sn

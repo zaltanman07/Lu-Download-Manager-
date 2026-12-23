@@ -52,6 +52,7 @@ class HttpTask {
     this.capAt = 0; this.capWait = 3000; this.capFails = 0; this.capStep = 0;
     this.tail = false; this.before = null; // dağıtılacak iş kalmadı; o sırada gelen retten önceki sınır
     this.safe = null; // diske indiği kesin olan ilerleme
+    this.doubt = false; this.sure = false; // sunucudaki dosyanın aynı olduğu kuşkulu / içeriğine bakıldı, etiketi tutmasa da aynı
     this.via = null; // yönlendirme sonrası adres ve orada geçerli çerez
     this.ttfb = 0; // ms: sunucunun yanıta başlama süresi
     this.pace = 0; // bayt/sn: işini bitiren bağlantıların olağan hızı
@@ -73,7 +74,7 @@ class HttpTask {
     try {
       if (it.segments && it.segments.length && it.size > 0 && it.partPath && it.resumable) {
         if ((await partSize(it.partPath)) !== it.size) this.reset();
-        else this.safe = { segments: copy(it.segments), downloaded: it.downloaded };
+        else { this.safe = { segments: copy(it.segments), downloaded: it.downloaded }; this.doubt = !it.etag && !it.lastModified; }
       } else this.reset();
 
       await this.first();
@@ -149,6 +150,16 @@ class HttpTask {
     return it.etag && head.etag ? it.etag === head.etag : true;
   }
 
+  /** Yanıtın etiketi ya da tarihi bildiğimizle tutuyor mu? null: karşılaştıracak bir şey yok. */
+  like(head) {
+    const it = this.item, tags = it.etag && head.etag;
+    if (tags && it.etag === head.etag) return true;
+    return it.lastModified && head.lastModified ? it.lastModified === head.lastModified : tags ? false : null;
+  }
+
+  /** Dosya sunucuda değişmiş: eski parçalarla karıştırma, baştan başla. */
+  async afresh() { if (this.fh) { await this.fh.close(); this.fh = null; } this.reset(); }
+
   /** Dosya beklenirken giriş ya da hata sayfası gelmişse kaydetme. */
   async refusePage(res, head) {
     const it = this.item, json = head.type === 'application/json';
@@ -172,10 +183,12 @@ class HttpTask {
       const before = it.downloaded;
       try {
         const o = this.opts({ timeout: 90000 }); // dosyayı o an hazırlayan sunucular geç yanıt verir
-        if (it.renewed) {
+        if (it.renewed || this.doubt) {
+          const { differ } = seg ? await compare(it, it.url, o) : {};
           // Bağlantısı değiştirilmiş: başka bir dosyaysa inen kısım silinmez, üstüne de yazılmaz.
-          if (seg && (await compare(it, it.url, o)).differ) throw new LuError('differs', null, { fatal: true });
-          delete it.renewed;
+          if (differ && it.renewed) throw new LuError('differs', null, { fatal: true });
+          delete it.renewed; this.doubt = false; this.sure = true;
+          if (differ) { await this.afresh(); continue; }
         }
         o.headers = { ...o.headers, Range: `bytes=${seg ? seg.p : 0}-${seg ? seg.e : ''}` };
         if (seg && this.validator) o.headers['If-Range'] = this.validator;
@@ -196,14 +209,8 @@ class HttpTask {
             skip = seg.p; this.flat = true;
           }
           else if (isPage(head.type) && !isPage(it.type)) { res.destroy(); throw new LuError('webpage', null, { fatal: true }); }
-          else {
-            // Dosya sunucuda değişmiş: eski parçalarla karıştırma, baştan başla.
-            res.destroy();
-            if (this.fh) { await this.fh.close(); this.fh = null; }
-            this.reset();
-            continue;
-          }
-        }
+          else { res.destroy(); await this.afresh(); continue; }
+        } else if (seg && !this.sure && !this.like(head)) { this.doubt = true; res.destroy(); continue; } // If-Range'i yok sayan sunucu değişmiş dosyayı da 206 ile verir: içeriğe bak
         if (!seg) {
           await this.refusePage(res, head);
           if (this.fh) { await this.fh.close(); this.fh = null; } // yarım kalan önceki deneme
@@ -504,7 +511,7 @@ class HttpTask {
     o.headers = { ...o.headers, Range: `bytes=${seg.p}-${seg.e}` };
     w.end = seg.e; w.got = 0; w.skip = 0;
     const { Cookie, Authorization, ...clean } = o.headers;
-    const fits = (h) => h.partial && h.rangeStart === from && (h.size === it.size || h.size === -1) && !(this.loose && it.etag && h.etag && h.etag !== it.etag);
+    const fits = (h) => h.partial && !h.encoded && h.rangeStart === from && (h.size === it.size || h.size === -1);
     for (let m; (m = this.pickMirror());) {
       // Ayna sunucu: çerez/kimlik gönderilmez, boyut birebir tutmalı.
       const got = await request(m, { ...o, headers: clean, auth: null }).catch(() => null);
@@ -526,6 +533,10 @@ class HttpTask {
     if (res.statusCode >= 400) { res.destroy(); throw httpError(res); }
     const head = parseHead(res, url, it.url);
     if (fits(head)) {
+      if (!this.sure && it.downloaded && this.like(head) === false) {
+        res.destroy(); if ((await compare(it, it.url, this.opts({ signal: w.signal }))).differ) throw new LuError('changed', null, { fatal: true });
+        this.sure = true; return this.connect(w, attempt);
+      }
       it.finalUrl = url; w.res = res;
       if (got.fresh) this.via = url !== it.url ? { url, cookie } : null;
       return;
