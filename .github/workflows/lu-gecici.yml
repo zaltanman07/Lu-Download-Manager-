@@ -1,0 +1,38 @@
+name: Geçici deneme
+on:
+  push:
+    paths: ['.github/workflows/lu-gecici.yml']
+permissions:
+  contents: read
+jobs:
+  video:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    concurrency: { group: lu-gecici, cancel-in-progress: true }
+    steps:
+      - shell: powershell
+        run: |
+          $ProgressPreference='SilentlyContinue'; $ErrorActionPreference='Continue'; [Console]::OutputEncoding=New-Object Text.UTF8Encoding $false
+          Add-Type -A System.Windows.Forms,System.Drawing; [void](New-Item -ItemType Directory -Force ekran)
+          function Al-Goruntu($n) { $s=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $b=New-Object Drawing.Bitmap $s.Width,$s.Height; [Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$b.Size); $b.Save("$PWD\ekran\$n.png") }
+          Invoke-WebRequest -UseBasicParsing 'https://github.com/zaltanman07/Lu-Download-Manager-/releases/download/v1.3.1/Lu-Downloader-Kurulum-1.3.1.exe' -OutFile "$env:RUNNER_TEMP\kur.exe"
+          Start-Process "$env:RUNNER_TEMP\kur.exe" -ArgumentList '/S' -Wait
+          $d="$env:RUNNER_TEMP\veri"; $i="$env:RUNNER_TEMP\inen"; [void](New-Item -ItemType Directory $d,$i)
+          [IO.File]::WriteAllText("$d\state.json", '{"settings":{"language":"tr","confirmAdd":false,"bridgePort":17991,"phonePort":17992,"autoUpdate":false,"clipboardWatch":false}}')
+          $env:LU_DATA=$d; $env:LU_DOWNLOADS=$i; $exe="$env:LOCALAPPDATA\Programs\Lu Downloader\Lu Downloader.exe"; Start-Process $exe; Start-Sleep 8
+          $t=(Get-Content "$d\bridge.json" | ConvertFrom-Json).token
+          function Sor($yol,$govde) { try { Invoke-RestMethod "http://127.0.0.1:17991$yol" -Method Post -Headers @{'x-lu-token'=$t} -Body ($govde|ConvertTo-Json) -TimeoutSec 60 } catch { "HATA $_" } }
+          foreach ($u in 'https://www.youtube.com/watch?v=jNQXAC9IVRw','https://www.youtube.com/watch?v=aqz-KE-bpKQ') {
+            $bas=Get-Date; for ($k=0;$k -lt 8;$k++) { $r=Sor '/inspect' @{url=$u}; if (-not $r.pending) { break } }
+            "== $u : $([math]::Round(((Get-Date)-$bas).TotalSeconds,1)) sn"; $r | ConvertTo-Json -Compress
+            if (-not $r.error) { Sor '/pick' @{url=$u;quality='720'} | ConvertTo-Json -Compress }
+          }
+          for ($k=0;$k -lt 45;$k++) { Start-Sleep 2; $s=Get-Content "$d\state.json" -Raw -Encoding UTF8 | ConvertFrom-Json; if ($k -eq 4) { Al-Goruntu 'inerken' }; if ($s.items.Count -and -not ($s.items | ? { $_.status -notin 'completed','error' })) { break } }
+          $s.items | % { "$($_.status) | $($_.name) | $($_.size) | $($_.error.code) $($_.error.message)" }; Get-ChildItem $i -Recurse -File | % { "$($_.FullName.Substring($i.Length)) $($_.Length)" }; Al-Goruntu 'sonunda'
+          Get-ChildItem "$d\araclar" | % { "$($_.Name) $($_.Length)" }
+          $env:ELECTRON_RUN_AS_NODE='1'; $y=(Get-ChildItem "$d\araclar\yt-dlp*.exe")[0].FullName
+          cmd /c "`"$y`" -v --js-runtimes `"node:$exe`" --simulate https://www.youtube.com/watch?v=jNQXAC9IVRw 2>&1" | Select-String 'runtime|jsc|JS Challenge|ERROR|WARNING|Downloading 1 format|yt-dlp version' | % { $_.Line.Substring(0,[math]::Min(260,$_.Line.Length)) }
+          Get-Content "$d\hatalar.txt" -EA 0 | Select-Object -First 20; exit 0
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: gecici, path: ekran, if-no-files-found: ignore, retention-days: 1 }
