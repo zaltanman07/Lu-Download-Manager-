@@ -236,7 +236,7 @@ const parts = {
     /** Listede bütünüyle görünen en alttaki satır. */
     const enAlt = () => w.evaluate(() => { const l = $('.list').getBoundingClientRect(); return $$('.row').map((r) => [r.dataset.id, r.getBoundingClientRect()]).filter(([, q]) => q.bottom <= l.bottom + 1).sort((a, b) => b[1].top - a[1].top).map(([id, q]) => ({ id, name: S.items.get(id).name, x: q.x + 90, y: q.y + 20 }))[0]; });
     const secili = () => w.evaluate(() => ({ cur: shown.findIndex((i) => i.id === S.cur), n: S.sel.size }));
-    const tepe = () => w.evaluate(() => { S.sel.clear(); S.cur = null; $('.list').scrollTop = 0; draw2(); $('.list').focus(); }), asagi = async (n) => { for (let i = 0; i < n; i++) await u.key('ArrowDown'); };
+    const tepe = () => w.evaluate(() => { S.q = $('#q').value = ''; S.sel.clear(); S.cur = null; $('.list').scrollTop = 0; draw2(); $('.list').focus(); }), asagi = async (n) => { for (let i = 0; i < n; i++) await u.key('ArrowDown'); };
     await t(u, 'en alttaki satırda çift tık açıyor; paneldeki yazıya çift tık açmıyor', async () => {
       await tepe(); await u.log(); const r = await enAlt(); await w.mouse.dblclick(r.x, r.y); await wait(async () => (await u.log()).some((x) => x[0] === 'open' && x[1].endsWith(r.name)), 2500);
       await ms(600); await w.locator('.det dd').nth(4).dblclick(); await ms(200); eq(await u.log(), []); await w.evaluate(() => getSelection().empty());
@@ -296,6 +296,20 @@ const parts = {
       await ekle(s.url + '/kor1.zip'); await sec(); await w.fill('[name=links]', `${s.url}/kor1.zip\n${s.url}/kor2.zip\n${s.url}/kor3.zip`); await w.waitForSelector('.tbl label:nth-child(3)'); eq(await alan(), dogru);
       await w.locator('.tbl input').nth(1).uncheck(); await w.fill('[name=links]', `${s.url}/kor1.zip\n${s.url}/kor2.zip\n${s.url}/kor3.zip\n${s.url}/kor4.zip`); await w.waitForSelector('.tbl label:nth-child(4)'); eq([await alan(), await w.locator('.tbl input').evaluateAll((l) => l.map((x) => x.checked))], [dogru, [true, false, true, true]]); await u.esc(); await call('removeQueue', q);
     });
+    const ara = async (x) => { await w.fill('#q', x); await ms(60); return w.evaluate(() => shown.map((i) => i.name)); };
+    await t(u, 'arama büyük küçük harfi ve İ, I, ı, i farkını gözetmiyor', async () => {
+      const ad = ['WINDOWS.ISO', 'Iğdır GEZİSİ.pdf']; for (const [n, name] of ad.entries()) await u.add(`${s.url}/harf${n}`, { name, keepName: true, paused: true }); await wait(() => named('Iğdır'));
+      for (const [x, y] of [['iso', ad[0]], ['windows', ad[0]], ['iğdır', ad[1]], ['IĞDIR', ad[1]], ['gezisi', ad[1]]]) eq([x, await ara(x)], [x, [y]]); await ara('');
+    });
+    await t(u, 'aramada görünmeyen satırlar seçili kalmıyor, Sil onları silmiyor', async () => { await tepe(); await u.key('Control+a'); eq(await ara('kayıt 12'), ['kayıt 12.zip']); eq((await secili()).n, 1); await ara(''); });
+    await t(u, 'arama sonucu listenin başından görünüyor; sonuç yoksa nedenini yazıyor', async () => { await tepe(); await w.evaluate(() => { $('.list').scrollTop = 900; }); await ara('kayıt'); eq(await w.evaluate(() => $('.list').scrollTop), 0); eq(await ara('yok böyle bir şey'), []); eq(await w.innerText('.empty h2'), 'Bu görünümde aramana uyan indirme yok'); await ara(''); });
+    await t(u, 'komut arama: ok tuşuyla inilen satır kutuda görünüyor, yazı kutusu kaybolmuyor, sonuç yoksa yazıyor', async () => {
+      await boy(760, 480); try { await u.key('Control+k'); await asagi(11); await ms(60); eq(await w.evaluate(() => { const k = $('.pal .body').getBoundingClientRect(), ic = (e) => { const r = e.getBoundingClientRect(); return r.top >= k.top && r.bottom <= k.bottom + 1; }; return [ic($('.pal .on')), ic($('.pal input'))]; }), [true, true]); await w.keyboard.type('zzzz'); eq(await w.innerText('.pal .l'), 'Sonuç yok'); } finally { await boy(1180, 760); }
+    });
+    await t(u, 'komut aramadan seçilen indirme listede görünüyor, açık arama onu saklamıyor', async () => {
+      await tepe(); await ara('windows'); await u.key('Control+k'); await w.keyboard.type('kayıt 15'); await u.key('Enter'); await ms(150); eq(await w.evaluate(() => { const r = $('.row.sel')?.getBoundingClientRect(), l = $('.list').getBoundingClientRect(); return [$('.row.sel b')?.textContent, !!r && r.top >= l.top - 1 && r.bottom <= l.bottom + 1, $('#q').value]; }), ['kayıt 15.zip', true, '']);
+    });
+    await t(u, 'kesilen yazının tamamı ipucunda', async () => { await w.click('[data-a=newq]'); const ad = 'Gece inecek çok uzun adlı kuyruk listesi'; await w.fill('.modal [name=name]', ad); await w.click('.modal .go'); const n = w.locator(`.nav:has-text("${ad}") span`); await n.hover(); eq(await n.getAttribute('title'), ad); await w.hover('.nav[data-v=all] span'); eq(await w.getAttribute('.nav[data-v=all] span', 'title'), null); await call('removeQueue', (await u.meta()).queues.at(-1).id); });
     await t(u, 'kota başka gün bitiyorsa çubukta günü de yazıyor', async () => {
       const yazi = (d) => w.evaluate((x) => { const q = S.meta.quotaUntil; S.meta.quotaUntil = x; renderStat(); const s = $('[data-a=quota]').textContent; S.meta.quotaUntil = q; renderStat(); return s; }, d.getTime()), ay = (d) => d.toLocaleString('tr', { month: 'short' });
       const son = new Date(Date.now() + 12 * 864e5), bu = new Date(new Date().setHours(23, 59)); assert.ok((await yazi(son)).includes(`${son.getDate()} ${ay(son)}`), await yazi(son)); assert.ok(!(await yazi(bu)).includes(ay(bu)), await yazi(bu));

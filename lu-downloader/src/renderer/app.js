@@ -28,7 +28,7 @@ function renderShell() {
   $('#app').innerHTML = `<div class="top">${LOGO}<span>Lu Downloader</span></div><nav class="rail"></nav>
   <main><div class="bar"><button class="btn red" data-a="add">${icon('plus', 17)}${T('Yeni indirme')}</button><button class="btn" data-a="clip" title="Ctrl+Shift+V">${icon('clip', 17)}${T('Panodan indir')}</button><label class="search">${icon('search', 17)}<input type="search" id="q" placeholder="${T('Ara')}" aria-label="${T('Ara')}" value="${esc(S.q)}"></label><button class="ib" data-a="resumeAll" title="${T('Tümünü sürdür')}" aria-label="${T('Tümünü sürdür')}">${icon('play')}</button><button class="ib" data-a="pauseAll" title="${T('Tümünü duraklat')}" aria-label="${T('Tümünü duraklat')}">${icon('pause')}</button><button class="ib" data-a="more" title="${T('Diğer')}" aria-label="${T('Diğer')}">${icon('more')}</button></div>
   <div class="cols"></div><div class="list" tabindex="0" role="listbox" aria-multiselectable="true" aria-label="Lu Downloader"><div class="pad"></div></div></main><section class="det" hidden></section><div class="stat"></div>`;
-  $('#q').oninput = (e) => { S.q = e.target.value; draw2(); };
+  $('#q').oninput = (e) => { S.q = e.target.value; $('.list').scrollTop = 0; draw2(); };
   $('.list').onscroll = drawRows;
   renderRail(); renderCols(); renderStat(); draw2();
 }
@@ -58,14 +58,14 @@ function renderStat() {
 function setView(v) { S.view = v; S.sel.clear(); S.cur = null; S.at = 0; $('.list').scrollTop = 0; renderRail(); draw2(); }
 /** Süz, sırala, yalnızca görünen satırları çiz: binlerce indirmede de akıcı kalır. */
 function draw2() {
-  const f = test(S.view), w = S.q.toLocaleLowerCase(LANG).split(/\s+/).filter(Boolean), { k, d } = S.sort, at = shown.findIndex((i) => i.id === S.cur);
-  shown = [...S.items.values()].filter((i) => f(i) && w.every((x) => (i.name + ' ' + i.url).toLocaleLowerCase(LANG).includes(x)));
+  const f = test(S.view), w = fold(S.q).split(/\s+/).filter(Boolean), { k, d } = S.sort, at = shown.findIndex((i) => i.id === S.cur);
+  shown = [...S.items.values()].filter((i) => f(i) && w.every((x) => fold(i.name + ' ' + i.url).includes(x)));
   const key = { name: (i) => i.name, size: (i) => i.size, speed: (i) => i.speed || 0, eta: (i) => { const e = eta(i); return Number.isFinite(e) ? e : 1e15; }, order: (i) => i.order }[k];
   shown.sort((a, b) => { const x = key(a), y = key(b); return d * (typeof x === 'string' ? x.localeCompare(y, LANG, { numeric: true }) : x - y); });
-  for (const id of S.sel) if (!S.items.has(id)) S.sel.delete(id);
+  if (S.sel.size) { const ids = new Set(shown.map((i) => i.id)); for (const id of S.sel) if (!ids.has(id)) S.sel.delete(id); } // görünmeyen satır seçili kalmasın: Sil onu da silerdi
   if (at >= 0 && !shown.some((i) => i.id === S.cur)) S.at = at; // silinen satırın yeri: ok tuşları oradan sürer
   const pad = $('.pad'), empty = !shown.length;
-  if (empty) { for (const r of rows.values()) r.remove(); rows.clear(); pad.style.height = '100%'; const none = !S.items.size; const h = none ? 'n' : 'e'; if (pad.dataset.e !== h) { pad.dataset.e = h; pad.innerHTML = `<div class="empty">${LOGO.replaceAll('"22"', '"52"')}<h2>${T(none ? 'Henüz indirme yok' : 'Bu görünümde indirme yok')}</h2>${none ? `<p>${T('Bir bağlantı yapıştır, sürükleyip bırak ya da panodakileri topluca al.')}</p><div><button class="btn red" data-a="add">${T('Yeni indirme')}</button><button class="btn" data-a="clip">${T('Panodan indir')}</button></div>` : ''}</div>`; } }
+  if (empty) { for (const r of rows.values()) r.remove(); rows.clear(); pad.style.height = '100%'; const none = !S.items.size, h = none ? 'Henüz indirme yok' : w.length ? 'Bu görünümde aramana uyan indirme yok' : 'Bu görünümde indirme yok'; if (pad.dataset.e !== h) { pad.dataset.e = h; pad.innerHTML = `<div class="empty">${LOGO.replaceAll('"22"', '"52"')}<h2>${T(h)}</h2>${none ? `<p>${T('Bir bağlantı yapıştır, sürükleyip bırak ya da panodakileri topluca al.')}</p><div><button class="btn red" data-a="add">${T('Yeni indirme')}</button><button class="btn" data-a="clip">${T('Panodan indir')}</button></div>` : ''}</div>`; } }
   else { if (pad.dataset.e) { delete pad.dataset.e; pad.innerHTML = ''; } pad.style.height = shown.length * ROW + 'px'; }
   $('.cols').style.visibility = empty ? 'hidden' : '';
   drawRows(); drawDetail();
@@ -160,6 +160,8 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('.list')) { S.sel.clear(); drawRows(); drawDetail(); }
 });
 document.addEventListener('dblclick', () => { const i = S.items.get(pressed); if (!i) return; getSelection().empty(); i.status === 'completed' ? call('open', i.id) : propsDialog(i); });
+// Yer darlığından kesilen yazının tamamı üzerine gelince görünür.
+document.addEventListener('mouseover', ({ target: x }) => { if (x.title && x.title !== x._t) return; if (x.scrollWidth > x.clientWidth && getComputedStyle(x).textOverflow === 'ellipsis') x.title = x._t = x.textContent; else if (x._t) { x._t = ''; x.removeAttribute('title'); } });
 document.addEventListener('contextmenu', (e) => {
   const r = e.target.closest('.row'); if (r) { if (!S.sel.has(r.dataset.id)) select(r.dataset.id); return itemMenu(e.clientX, e.clientY); }
   // Klavyedeki menü tuşu
