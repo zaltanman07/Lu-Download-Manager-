@@ -57,10 +57,6 @@ jobs:
         if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
         shell: pwsh
         run: ./test/kullanici.ps1 (Get-Item dist/Lu-Downloader-Kurulum-*.exe).FullName (Get-Item dist/Lu-Downloader-Tasinabilir-*.exe).FullName (Get-Item 'dist/win-unpacked/Lu Downloader.exe').FullName
-      - name: Güvenlik duvarı telefonu engelleyince
-        if: ${{ !cancelled() }}
-        shell: pwsh
-        run: node test/duvar.js
       # Açıkken yeniden tıklama, art arda tıklama, kapanırken tıklama, iki klasördeki kopya, öldürülenin artığı, yazılamayan yer.
       # PowerShell: Git'in bash'i yedekleme yetkisini açıyor, ondan başlayan program yasaklı klasöre de yazabiliyor
       - name: Taşınabilir sürümün açılışı
@@ -75,6 +71,11 @@ jobs:
           npx electron-builder --win nsis --publish never -c.extraMetadata.version=0.0.1 -c.directories.output=dist-eski -c.nsis.installerLanguages=tr_TR
           k=0; node test/sihirbaz.js dist-eski/Lu-Downloader-Kurulum-*.exe ekran || k=1
           node test/guncelleme.js dist-eski/Lu-Downloader-Kurulum-*.exe dist "$(node -p "require('./package.json').version")" || k=1; exit $k
+      # En sonda: Windows'un güvenlik duvarı sorusunu gerçekten açtırıyor, soru başka denemenin penceresini örtmesin
+      - name: Güvenlik duvarı telefonu engelleyince
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: node test/duvar.js
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: ekran-goruntuleri, path: lu-downloader/ekran, if-no-files-found: ignore, retention-days: 3 }
