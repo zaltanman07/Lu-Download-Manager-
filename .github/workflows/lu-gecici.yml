@@ -10,49 +10,23 @@ defaults:
     shell: bash
 jobs:
   is:
-    strategy: { fail-fast: false, matrix: { t: [chrome, msedge, gecikme] } }
+    strategy: { fail-fast: false, matrix: { t: [chrome, msedge, liste] } }
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     concurrency: { group: 'lu-gecici-${{ matrix.t }}', cancel-in-progress: true }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
       - run: npm ci && node node_modules/electron/install.js && npm i --no-save --no-package-lock playwright@1.63.0 && mkdir -p ekran
-      - if: ${{ matrix.t == 'msedge' }}
-        run: |
-          (SEC='formla|Lu alamazsa' LU_TARAYICI=msedge DEBUG=pw:protocol timeout 60 node test/eklenti.js yakala > a.log 2> pw.log; echo "cikis $?" >> a.log) &
-          sleep 32
-          powershell -NoProfile -Command "Add-Type -A System.Windows.Forms,System.Drawing; \$s=[Windows.Forms.Screen]::PrimaryScreen.Bounds; \$b=New-Object Drawing.Bitmap \$s.Width,\$s.Height; [Drawing.Graphics]::FromImage(\$b).CopyFromScreen(0,0,0,0,\$b.Size); \$b.Save(\"\$PWD\\ekran\\edge-takildi.png\")"
-          sleep 32; cat a.log; echo "== protokolun sonu"; grep -v '"Network\.\|Target.targetInfoChanged\|serviceWorker' pw.log | tail -n 25 | cut -c1-420
-      - if: ${{ !cancelled() && matrix.t != 'gecikme' }}
+      - if: ${{ matrix.t != 'liste' }}
         env: { LU_TARAYICI: '${{ matrix.t }}' }
         run: node test/e2e.js eklenti ekran
-      - if: ${{ !cancelled() && matrix.t != 'gecikme' }}
+      - if: ${{ !cancelled() && matrix.t != 'liste' }}
         env: { LU_TARAYICI: '${{ matrix.t }}' }
-        run: k=0; for i in 1 2; do timeout 200 node test/eklenti.js yayin || k=1; done; exit $k
-      - if: ${{ matrix.t == 'gecikme' }}
-        run: |
-          cat > gecikme.js <<'J'
-          // × düğmesine basılınca satır kaç ms'de kayboluyor?
-          const { _electron } = require('playwright'), fs = require('fs'), os = require('os'), path = require('path');
-          (async () => {
-            const r = fs.mkdtempSync(path.join(os.tmpdir(), 'lu-gec-')); fs.mkdirSync(path.join(r, 'v')); fs.writeFileSync(path.join(r, 'v/state.json'), JSON.stringify({ settings: { bridgePort: 18941, phonePort: 18942, language: 'tr' } }));
-            const app = await _electron.launch({ ...(process.env.LU_EXE ? { executablePath: process.env.LU_EXE, args: ['--no-sandbox'] } : { executablePath: require(path.resolve('node_modules/electron')), args: [path.resolve('.'), '--no-sandbox'] }), env: { ...process.env, LU_DATA: path.join(r, 'v'), LU_DOWNLOADS: path.join(r, 'i') } });
-            const w = await app.firstWindow(); await w.waitForSelector('.rail'); await w.waitForTimeout(1500);
-            for (let i = 0; i < 60; i++) await w.evaluate((i) => lu.call('add', { url: `http://127.0.0.1:9/g${i}.zip`, paused: true, name: `g${i}.zip` }), i); await w.waitForSelector('.row'); await w.waitForTimeout(1000);
-            const list = [];
-            for (let i = 0; i < 40; i++) {
-              const b = await w.evaluate(() => { const x = document.querySelector('.row'), r = x.querySelector('[data-r=remove]').getBoundingClientRect(); window.olc = new Promise((ok) => { const id = x.dataset.id; let t0; addEventListener('click', () => { t0 = performance.now(); const f = () => (S.items.has(id) ? requestAnimationFrame(f) : ok(performance.now() - t0)); f(); }, { capture: true, once: true }); }); return [r.x + r.width / 2, r.y + r.height / 2]; });
-              await w.mouse.move(b[0] - 5, b[1]); await w.mouse.move(...b); await w.mouse.click(...b); list.push(await w.evaluate(() => window.olc)); await w.waitForTimeout(700);
-            }
-            list.sort((a, b) => a - b); console.log(`silinen satır ekrandan: ortanca ${list[20].toFixed(0)} ms, en hızlı ${list[0].toFixed(0)}, en yavaş ${list.at(-1).toFixed(0)}, 100 ms üstü ${list.filter((x) => x > 100).length}/40`);
-            await app.evaluate(({ app }) => app.quit()).catch(() => {}); process.exit(0);
-          })().catch((e) => { console.error(String(e).slice(0, 700)); process.exit(1); });
-          J
-          for i in 1 2; do node gecikme.js; done
-          k=0; for i in 1 2 3; do SEC='kutularında sağ tık|çift tık y' node test/ayrinti.js liste || k=1; done
-          for s in 6768 777 778; do node test/maymun.js $s 30 tr || k=1; done; exit $k
+        run: k=0; for p in yayin yakala video dugme menu telefon; do timeout 240 node test/eklenti.js $p || k=1; done; exit $k
+      - if: ${{ matrix.t == 'liste' }}
+        run: k=0; for i in 1 2 3; do SEC='çift tık y' node test/ayrinti.js liste || k=1; done; node test/ayrinti.js liste || k=1; exit $k
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: 'gecici-${{ matrix.t }}', path: lu-downloader/ekran, if-no-files-found: ignore, retention-days: 1 }
