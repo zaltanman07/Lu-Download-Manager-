@@ -80,15 +80,24 @@ function cookieText(jar) {
     return [(sub ? '.' : '') + d, sub ? 'TRUE' : 'FALSE', clean(c.path) || '/', c.secure ? 'TRUE' : 'FALSE', Math.floor(Number(c.expirationDate) || Date.now() / 1000 + 86400), clean(c.name), clean(c.value)].join('\t') + '\n';
   }).join('');
 }
+let shut = ''; // çerezleri okunamayan tarayıcı: Windows'ta açık duranlar ve çerezini başka programa okutmayanlar (Chrome, Edge)
 /**
  * run'ı gerekirse oturum çerezleriyle çalıştırır. Büyük sitelerde çerez ancak site giriş isteyince
  * kullanılır; diğerlerinde yayın çoğu kez oturuma bağlı olduğu için baştan verilir.
+ * Tarayıcının çerezleri okunamıyorsa video onlarsız denenir; bunu kullanıcı ancak site giriş isterse öğrenir.
  */
 async function withSession(ctx, item, url, run) {
   const jar = item.jar || [], browser = ctx.settings().cookiesBrowser;
   const denied = (e) => e.code === 'login' || (e.code === 'http' && [401, 403].includes(e.status));
-  if (!jar.length) return run(browser ? ['--cookies-from-browser', browser] : []);
-  if (MEDIA_HOSTS.test(new URL(url).hostname)) { try { return await run([]); } catch (e) { if (!denied(e)) throw e; } }
+  if (!jar.length && !browser) return run([]);
+  const late = MEDIA_HOSTS.test(new URL(url).hostname) || (!jar.length && shut === browser);
+  if (late) { try { return await run([]); } catch (e) { if (!denied(e)) throw e; } }
+  if (!jar.length) {
+    try { const r = await run(['--cookies-from-browser', browser]); shut = ''; return r; } catch (e) {
+      if (e.code !== 'cookies') throw e; shut = browser; if (late) throw e;
+      try { return await run([]); } catch (x) { throw denied(x) ? e : x; }
+    }
+  }
   const file = path.join(ctx.tools.dir, COOKIE_FILE + crypto.randomUUID() + '.txt');
   try { await fs.promises.writeFile(file, cookieText(jar), { mode: 0o600 }); return await run(['--cookies', file]); }
   finally { await fs.promises.rm(file, { force: true, maxRetries: 3 }).catch(() => {}); }
