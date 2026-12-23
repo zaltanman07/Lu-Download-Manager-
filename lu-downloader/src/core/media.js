@@ -360,7 +360,7 @@ class MediaTask {
     let grew = steady(); this.tail = '';
     const watch = setInterval(() => {
       if (!it.onair || this.over || it.phase) return; const n = this.taken()[1], now = steady();
-      if (n > last) { ctx.onBytes(it, n - last); it.downloaded = last = n; grew = now; } else if (now - grew > (ctx.idle || 180000) && !this.stuck) { this.stuck = true; killTree(this.child); } // yayın durmuş ama bittiği söylenmemiş
+      if (n > last) { ctx.onBytes(it, n - last); it.downloaded = last = n; grew = now; } else if (now - grew > ((last && ctx.idle) || 180000) && !this.stuck) { this.stuck = true; killTree(this.child); } // yayın durmuş ama bittiği söylenmemiş
     }, 500);
     const line = (l) => {
       if (l.startsWith('LU|')) {
@@ -396,7 +396,7 @@ class MediaTask {
         if (this.stopped) reject(new LuError('aborted'));
         else if (code === 0 && file) resolve(file);
         else if (code === 0 && it.renewed) reject(new LuError('differs', null, { fatal: true })); // süresi başka: --match-filters atlamış
-        else reject(explain(err));
+        else reject(this.stuck ? new LuError('timeout') : explain(err)); // hiç başlamadan takılan kayıt yeniden denenir
       });
     });
   }

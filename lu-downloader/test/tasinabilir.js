@@ -68,9 +68,9 @@ const sn = (ms) => (ms / 1000).toFixed(1) + ' sn';
   });
   await t('öldürülen kopyanın artığı bir sonraki açılışta temizleniyor', async () => { a.run(); w = await a.page(); kill('/IM', 'Lu.exe'); kill('/T', '/IM', 'Lu Downloader.exe'); await until(() => !mains().length); await sleep(1000); eq(leftovers().length, 1); a.run(); w = await a.page(); eq(list(mains()[0][1]), files); await a.quit(w); await a.over(); await until(() => !leftovers().length, 15000); });
   /** Klasörüne yazamayan kopya. */
-  const elsewhere = async (c) => {
+  const elsewhere = async (c, had = false) => {
     const usual = path.join(process.env.APPDATA, 'Lu Downloader'), state = path.join(usual, 'state.json'); eq(fs.existsSync(state), false); assert.throws(() => fs.writeFileSync(path.join(c.dir, 'x'), ''), 'klasöre yazılabiliyor');
-    try { const r = c.run(), at = Date.now(); r.p.on('exit', (code) => console.log(`    betik ${sn(Date.now() - at)} sonra ${code} koduyla bitti`)); const v = await c.page(); await v.waitForSelector('.toast:has-text("klasöre yazılamıyor"), .toast:has-text("folder is not writable")'); eq(await c.main("require('electron').app.getPath('userData')"), usual); await c.quit(v); await c.over(); eq([fs.existsSync(state), fs.existsSync(c.own)], [true, false]); }
+    try { const r = c.run(), at = Date.now(); r.p.on('exit', (code) => console.log(`    betik ${sn(Date.now() - at)} sonra ${code} koduyla bitti`)); const v = await c.page(); await v.waitForSelector('.toast:has-text("klasöre yazılamıyor"), .toast:has-text("folder is not writable")'); eq(await c.main("require('electron').app.getPath('userData')"), usual); await c.quit(v); await c.over(); eq([fs.existsSync(state), fs.existsSync(c.own)], [true, had]); }
     catch (e) { console.log('    ', fs.existsSync(usual) ? list(usual).slice(0, 40).join(' ') : 'veri klasörü yok'); try { console.log(fs.readFileSync(path.join(usual, 'hatalar.txt'), 'utf8').slice(0, 1500)); } catch {} throw e; }
     finally { if (!c.runs.every((r) => r.done)) { kill('/IM', 'Lu.exe'); kill('/T', '/IM', 'Lu Downloader.exe'); await sleep(1500); } fs.rmSync(usual, { recursive: true, force: true }); }
   };
@@ -85,6 +85,6 @@ const sn = (ms) => (ms / 1000).toFixed(1) + ' sn';
     await until(async () => /çıktı/.test(await c.main('balon.join()')), 30000); const b = await c.main('balon.join()'); await sleep(1500); eq([fs.existsSync(lnk), kayit()], [false, '']);
     await c.main("simge.emit('balloon-click'); 0"); await v.waitForSelector('.modal:has-text("pano.zip")'); eq(await c.visible(), true); await v.keyboard.press('Escape'); await c.quit(v); await c.over(); return `(${b})`;
   });
-  await t('yazmaya kapalı USB bellekten de açılıyor', async () => { const d = vhd('fat32', 600); try { const c = copy('Lu', d.kok); fs.rmSync(c.own, { recursive: true }); const h = fs.openSync(c.exe, 'r+'); fs.fsyncSync(h); fs.closeSync(h); d.cek(); d.tak(true); assert.ok(fs.readFileSync(c.exe).equals(fs.readFileSync(file)), 'kopyalanan dosya diske eksik geçmiş'); await elsewhere(c); } finally { d.birak(); } });
+  for (const had of [false, true]) await t(`yazmaya kapalı USB bellekten de açılıyor (${had ? 'daha önce kullanılmış' : 'ilk kez'})`, async () => { const d = vhd('fat32', 600); try { const c = copy('Lu', d.kok); if (!had) fs.rmSync(c.own, { recursive: true }); const h = fs.openSync(c.exe, 'r+'); fs.fsyncSync(h); fs.closeSync(h); d.cek(); d.tak(true); assert.ok(fs.readFileSync(c.exe).equals(fs.readFileSync(file)), 'kopyalanan dosya diske eksik geçmiş'); await elsewhere(c, had); } finally { d.birak(); } });
   console.log(`taşınabilir: ${good} deneme geçti, ${bad} sorun`); kill('/T', '/IM', 'Lu.exe'); kill('/T', '/IM', 'Lu Downloader.exe'); process.exit(bad ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -23,7 +23,7 @@ for (const k of ['LU_TASINABILIR', 'LU_HABER', 'LU_KLASOR']) delete process.env[
 let locked = false; // taşınabilir sürümün klasörüne yazılamıyor (Program Files, yazmaya kapalı disk): veriler Windows'un olağan yerinde durur
 if (PORTABLE) {
   const own = path.join(path.dirname(PORTABLE), 'Lu Downloader Veri'), probe = path.join(own, `yaz-${process.pid}`);
-  try { fs.mkdirSync(own, { recursive: true }); fs.writeFileSync(probe, ''); fs.rmSync(probe, { force: true }); } catch (e) { locked = ['EPERM', 'EACCES', 'EROFS'].includes(e.code); }
+  try { fs.mkdirSync(own, { recursive: true }); fs.writeFileSync(probe, ''); fs.rmSync(probe, { force: true }); } catch (e) { locked = !fs.existsSync(own) || ['EPERM', 'EACCES', 'EROFS'].includes(e.code); } // yazmaya kapalı diskte mkdir "ENOENT" verir
   if (!locked) app.setPath('userData', own);
 }
 if (process.env.LU_DATA) app.setPath('userData', process.env.LU_DATA); // testler için
