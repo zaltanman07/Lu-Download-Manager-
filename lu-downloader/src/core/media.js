@@ -63,6 +63,7 @@ function explainLine(line) {
   if (/no space left|not enough space/i.test(msg)) return fatal('space');
   if (/cookie(s)? database|dpapi|decrypt.*cookie|cookie.*decrypt/i.test(msg)) return fatal('cookies');
   if (/fragment.*(not found|unable to continue|unavailable)/i.test(msg)) return fatal('fragment');
+  if (/unable to obtain file audio codec/i.test(msg)) return fatal('silent');
   if (/unsupported url|no video formats|no video could|no media found/i.test(msg)) return fatal('novideo');
   if (/sign in|log ?in\b|logged in|--cookies|private video|members-only|not a bot|registered users/i.test(msg)) return fatal('login');
   if (status === 407 || /proxy authentication|\b407 proxy/i.test(msg)) return fatal('proxyAuth');
@@ -152,7 +153,7 @@ async function look(ctx, { url, headers, jar }) {
     playlist: false, live: !!j.is_live, title: j.title || '', duration: j.duration || 0, uploader: j.uploader || '',
     thumbnail: /^https:/.test(j.thumbnail || '') ? j.thumbnail : '',
     heights: [...heights].sort((a, b) => b[0] - a[0]).map(([height, size]) => ({ height, size })),
-    audioSize: audio,
+    audioSize: audio, silent: f.length > 0 && f.every((x) => x.acodec === 'none' && !/m3u8/.test(x.protocol || '')), // HLS listeleri sesi yazmayı unutabiliyor
     ...(one && !/^(RD|UL|LL$|WL$)/.test(one) ? { list: 'https://www.youtube.com/playlist?list=' + encodeURIComponent(one) } : {}), // RD…: bitmeyen karışık liste
     subtitles: Object.keys(j.subtitles || {}).filter((k) => k !== 'live_chat').slice(0, 60),
   };

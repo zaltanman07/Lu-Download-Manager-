@@ -290,7 +290,7 @@ async function inspectFor(b) {
   let e = inspected.get(b.url);
   if (!e) {
     e = { at: steady() }; inspected.set(b.url, e);
-    e.p = inspectVideo({ url: b.url, headers: headersOf(b) }).then((v) => ({ ok: true, title: v.title, playlist: v.playlist, count: v.entries ? v.entries.length : 0, heights: v.heights || [], audioSize: v.audioSize || 0 }), (x) => { inspected.delete(b.url); return { ok: true, error: x.code || 'media' }; });
+    e.p = inspectVideo({ url: b.url, headers: headersOf(b) }).then((v) => ({ ok: true, title: v.title, playlist: v.playlist, count: v.entries ? v.entries.length : 0, heights: v.heights || [], audioSize: v.audioSize || 0, silent: !!v.silent }), (x) => { inspected.delete(b.url); return { ok: true, error: x.code || 'media' }; });
   }
   return Promise.race([e.p, new Promise((r) => setTimeout(() => r({ ok: true, pending: true, setup: !m.tools.ready }), 20000))]);
 }

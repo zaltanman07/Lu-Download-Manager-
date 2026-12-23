@@ -127,7 +127,7 @@
     if (!o) return say(alive() ? 'Lu Downloader açık değil. Uygulamayı başlatıp tekrar dene.' : 'Eklenti yenilendi. Sayfayı yenileyip tekrar dene.');
     if (o.error || o.pending) return say(MSG[o.error || 'timeout'] || 'Video okunamadı.');
     const rows = o.file ? [['best', T('Videoyu indir'), size(o.size)]] : o.playlist ? [['more', `${T('Oynatma listesi')} (${o.count} ${T('video')})`, '']]
-      : [...(o.heights.length ? o.heights.map((h) => [String(h.height), h.height + 'p', size(h.size)]) : [['best', T('En iyi kalite'), '']]), ['mp3', T('Yalnızca ses (MP3)'), size(o.audioSize)], ['more', T('Diğer seçenekler…'), '']];
+      : [...(o.heights.length ? o.heights.map((h) => [String(h.height), h.height + 'p', size(h.size)]) : [['best', T('En iyi kalite'), '']]), ...(o.silent ? [] : [['mp3', T('Yalnızca ses (MP3)'), size(o.audioSize)]]), ['more', T('Diğer seçenekler…'), '']];
     menu.replaceChildren(...rows.map(([q, t, s]) => {
       const b = el('button', '', t); b.setAttribute('role', 'menuitem'); if (s) b.append(el('small', '', s));
       b.run = async () => { say('Gönderiliyor…'); const r = await ask({ t: 'pick', ...what, url: o.url, quality: q, title: o.title, tracks: await tracks(v) }); say(!r ? 'Gönderilemedi. Lu Downloader açık mı?' : r.error ? MSG[r.error] || 'Video okunamadı.' : r.duplicate ? 'Bu video zaten listende.' : 'Lu Downloader’a gönderildi.'); setTimeout(() => { if (my === run) close(); }, 1800); };

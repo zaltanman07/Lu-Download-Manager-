@@ -37,6 +37,11 @@ t('V36 site aynı anda çok parça istenince reddediyor (429), bir ara da hiç v
     console.log(`         ${kod}: ${ret} ret, en çok ${enCok} istek birlikte, ${((Date.now() - t0) / 1000).toFixed(1)} sn`); assert.ok(ret > 0 && ret < 60, `${ret} ret`); assert.ok(yine < 5, 'indirme sıraya düştü');
   }
 }, 120000);
+t('V37 sessiz videoda ses seçeneği yok, ses yine de istenirse nedeni söyleniyor', async (c) => {
+  for (const son of [['sessiz.mp4'], ['-f', 'dash', '-seg_duration', '2', 'sessiz.mpd']]) assert.equal(spawnSync(araclar().ffmpeg, ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x240:r=25:d=4', '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-preset', 'ultrafast', ...son], { cwd: Y }).status, 0);
+  const s = await yayin(c), m = mgr(c); assert.deepEqual(await Promise.all(['sessiz.mpd', 'dash.mpd', 'ana.m3u8'].map(async (u) => (await m.inspectMedia({ url: s.url + '/' + u, headers: {} })).silent)), [true, false, false]);
+  for (const quality of ['mp3', 'm4a']) { const it = await bitti(m, m.add({ url: s.url + '/sessiz.mp4', kind: 'media', media: { quality } })); assert.deepEqual([it.status, it.error.code], ['error', 'silent']); } assert.deepEqual(dosya(m).filter((f) => !/\.lupart/.test(f)), []); m.remove([...m.items.keys()]); await until(() => !dosya(m).length, 5000);
+}, 60000);
 t('V35 dik videoda kalite eniyle anılıyor (720×1280 = 720p), küçüğü seçilince küçüğü iniyor', async (c) => {
   for (const [n, olcu] of [['dik720', '720x1280'], ['dik472', '472x840'], ['dik90', '90x160']]) assert.equal(spawnSync(araclar().ffmpeg, ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `testsrc2=s=${olcu}:r=25:d=4`, '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-preset', 'ultrafast', '-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod', '-hls_segment_filename', n + '-%02d.ts', n + '.m3u8'], { cwd: Y }).status, 0);
   fs.writeFileSync(path.join(Y, 'dik.m3u8'), '#EXTM3U\n' + [['dik720', '720x1280', 2e6], ['dik472', '472x840', 9e5], ['dik90', '90x160', 1e5]].map(([n, olcu, hiz]) => `#EXT-X-STREAM-INF:BANDWIDTH=${hiz},RESOLUTION=${olcu},CODECS="avc1.42c01e"\n${n}.m3u8\n`).join(''));

@@ -83,7 +83,7 @@ function addDialog({ links = [], headers = {}, name = '', kind } = {}) {
       res.innerHTML = `<div class="info"><div><span class="sub bad">${esc(errText(e))}</span>${e.message && e.code === 'media' ? `<small>${esc(e.message)}</small>` : ''}</div></div>`; return;
     }
     if (my !== seq) return;
-    const q = (h) => field('Kalite', `<select name="q">${opts([['best', T('En iyi')], ...h, ['mp3', T('Yalnızca ses') + ' (MP3)'], ['m4a', T('Yalnızca ses') + ' (M4A)']], 'best')}</select>`);
+    const q = (h) => field('Kalite', `<select name="q">${opts([['best', T('En iyi')], ...h, ...(v.silent ? [] : [['mp3', T('Yalnızca ses') + ' (MP3)'], ['m4a', T('Yalnızca ses') + ' (M4A)']])], 'best')}</select>`);
     if (v.playlist) { many(v.entries.map((e) => ({ url: e.url, kind: 'media', name: e.title, size: e.duration ? fmtTime(e.duration) : '' })), v.title, `<div class="g2">${q([2160, 1440, 1080, 720, 480].map((h) => [h, h + 'p']))}${field('Altyazı', `<select name="subs">${subOpts()}</select>`)}</div>`); return; }
     mode = 'video'; info = { url, kind: 'media', title: v.title, fixed: v.fixed };
     res.innerHTML = `<div class="info">${v.thumbnail ? `<img src="${esc(v.thumbnail)}" alt="">` : ''}<div><b>${esc(v.title || url)}</b><span class="sub">${esc([v.uploader, v.live ? T('Canlı yayın') : v.duration ? fmtTime(v.duration) : ''].filter(Boolean).join(' · '))}</span></div></div>
