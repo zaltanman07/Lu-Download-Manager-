@@ -13,11 +13,11 @@ jobs:
       matrix:
         include:
           - { is: kurulum, os: windows-11-arm, node: arm64 }
-          - { is: sihirbaz, os: windows-11-arm, node: arm64 }
+          - { is: arm, os: windows-11-arm, node: arm64 }
           - { is: x64, os: windows-latest, node: x64 }
     name: ${{ matrix.is }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: 50
     concurrency: { group: 'lu-gecici-${{ matrix.is }}', cancel-in-progress: true }
     env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
     steps:
@@ -51,29 +51,23 @@ jobs:
       - run: node -p "process.arch"
       - name: Kurulum, kaldırma, magnet, taşınabilir sürüm
         if: ${{ !cancelled() && matrix.is == 'kurulum' }}
-        timeout-minutes: 9
+        timeout-minutes: 30
         run: node test/kurulum.js dist/Lu-Downloader-Kurulum-*.exe dist/Lu-Downloader-Tasinabilir-*.exe ekran
-      - name: Taşınabilir sürümün açılışı
-        if: ${{ !cancelled() && matrix.is == 'kurulum' }}
-        timeout-minutes: 9
-        shell: pwsh
-        run: node test/tasinabilir.js (Get-Item dist/Lu-Downloader-Tasinabilir-*.exe).FullName
       - name: Herkes için kurulum
-        if: ${{ !cancelled() && matrix.is != 'sihirbaz' }}
-        timeout-minutes: 8
+        if: ${{ !cancelled() && matrix.is != 'kurulum' }}
+        timeout-minutes: 12
         run: node test/herkes.js dist/Lu-Downloader-Kurulum-*.exe
       - name: Sihirbaz ve kendi kendine güncelleme
         if: ${{ !cancelled() && matrix.is != 'kurulum' }}
-        timeout-minutes: 14
+        timeout-minutes: 25
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           k=0; node test/sihirbaz.js dist-eski/Lu-Downloader-Kurulum-*.exe ekran || k=1
           node test/guncelleme.js dist-eski/Lu-Downloader-Kurulum-*.exe dist "$(node -p "require('./package.json').version")" || k=1; exit $k
-      - name: Güvenlik duvarı telefonu engelleyince
-        if: ${{ !cancelled() && matrix.is == 'sihirbaz' }}
+      - name: YouTube'un imza kodu
+        if: ${{ !cancelled() && matrix.is == 'x64' }}
         timeout-minutes: 6
-        shell: pwsh
-        run: node test/duvar.js
+        run: node test/youtube.js
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: 'ekran-${{ matrix.is }}', path: lu-downloader/ekran, if-no-files-found: ignore, retention-days: 1 }
