@@ -1,0 +1,29 @@
+name: Geçici YouTube imza denemesi
+on:
+  push:
+    paths: ['.github/workflows/lu-gecici2.yml']
+permissions:
+  contents: read
+defaults:
+  run: { shell: bash, working-directory: lu-downloader }
+jobs:
+  youtube:
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, windows-11-arm] } }
+    name: youtube-${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    concurrency: { group: 'lu-gecici-y-${{ matrix.os }}', cancel-in-progress: true }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, architecture: x64 }
+      - run: mkdir -p ../pw && cd ../pw && npm init -y > /dev/null && npm i --no-save --no-package-lock playwright@1.63.0
+      # Yayındaki sürüm kurulur: evde kullanılanın aynısı
+      - shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release download v1.3.2 -R $env:GITHUB_REPOSITORY -p 'Lu-Downloader-Kurulum-*.exe' -D ../kur
+          $p = Start-Process (Get-Item ../kur/*.exe).FullName -ArgumentList '/S' -Wait -PassThru; "kurulum kodu $($p.ExitCode)"
+          $x = Join-Path $env:LOCALAPPDATA 'Programs\Lu Downloader\Lu Downloader.exe'; for ($i = 0; $i -lt 60 -and -not (Test-Path $x); $i++) { Start-Sleep 1 }; (Get-Item $x).VersionInfo.ProductVersion
+          "LU_EXE=$x" >> $env:GITHUB_ENV
+      - run: NODE_PATH="$(cygpath -w "$PWD/../pw/node_modules")" node test/youtube.js
