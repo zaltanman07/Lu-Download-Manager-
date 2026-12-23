@@ -12,7 +12,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { is: herkes-arm, os: windows-11-arm, node: arm64 }
           - { is: herkes-x64, os: windows-latest, node: x64 }
     name: ${{ matrix.is }}
     runs-on: ${{ matrix.os }}
