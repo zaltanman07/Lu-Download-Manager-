@@ -4,7 +4,7 @@ Siyah-kırmızı, sade ve hızlı indirme yöneticisi. Windows öncelikli; Linux
 
 ## Kurulum
 
-[Son sürüm](https://github.com/zaltanman07/Lu-Download-Manager-/releases/latest) sayfasından `Lu-Downloader-Kurulum-….exe` dosyasını indirip çalıştır. Kurmadan denemek için `Lu-Downloader-Tasinabilir-….exe` yeter; ayarlarını yanındaki klasörde tutar.
+[Son sürüm](https://github.com/zaltanman07/Lu-Download-Manager-/releases/latest) sayfasından `Lu-Downloader-Kurulum-….exe` dosyasını indirip çalıştır. Kurmadan denemek için `Lu-Downloader-Tasinabilir-….exe` yeter; ayarlarını yanındaki klasörde tutar. Her açılışta kendini geçici klasöre açtığı için kurulu sürümden birkaç saniye geç gelir.
 
 Kurulum dosyası imzasız olduğundan Windows "bilgisayarınızı korudu" diyebilir: **Ek bilgi > Yine de çalıştır**. Kaldırınca indirdiğin dosyalar, indirme listesi ve ayarlar kalır.
 
@@ -40,13 +40,13 @@ npm run dist:win     # Windows kurulum dosyası (dist/)
 | Test | Ne sınar |
 | --- | --- |
 | `npm test` | İndirme motoru, kuyruk, güvenlik (Electron gerekmez) |
-| `npm run test:motor` | Bozuk sunucular, kopmalar, torrent, FTP, yt-dlp ve FFmpeg ile video ve altyazı |
+| `npm run test:motor` | Bozuk sunucular, kopmalar, torrent, FTP, yt-dlp ve FFmpeg ile video ve altyazı; her dosya işleminde program öldürülünce ya da elektrik kesilince kayıp var mı |
 | `npm run test:arayuz` | Gerçek uygulamada ekleme, toplu indirme, dosya doğruluğu |
 | `npm run test:ayrinti` | Uygulamadaki her düğme, pencere ve ayar |
 | `npm run test:maymun` | Rastgele binlerce tıklama, yazı ve tuş; sonunda uygulama toparlanıyor mu |
 | `npm run test:eklenti` | Gerçek Chromium + eklenti + HLS video |
 | `npm run test:gorsel` | 4 pencere boyutu, 2 dil, 328 ekranda taşma/örtüşme/kontrast |
-| `test/kurulum.js`, `test/sihirbaz.js`, `test/guncelleme.js` | Windows'ta kurulum, sihirbazın her sayfası, kaldırma, kendi kendine güncelleme |
+| `test/kurulum.js`, `test/sihirbaz.js`, `test/guncelleme.js`, `test/tasinabilir.js` | Windows'ta kurulum, sihirbazın her sayfası, kaldırma, kendi kendine güncelleme, taşınabilir sürümün açılışı |
 
 Hepsi her gönderimde GitHub'ın Windows makinesinde de çalışır. Motor denemeleri Python'da `pyftpdlib` ve `pyOpenSSL`, ondan sonrakiler Playwright ister (`npm i --no-save playwright && npx playwright install chromium`).
 
