@@ -704,7 +704,7 @@ class Manager extends EventEmitter {
     if (p.category && p.category !== it.category && this.categories.some((c) => c.id === p.category)) {
       const old = it.category; it.category = p.category; it.categoryFixed = true;
       if (it.status === 'completed') moved = this.inTurn(it, () => this.refile(it)).catch((e) => { it.category = old; this.changed(it); throw e; }); // dosya açıksa taşınamaz
-      else if (it.replacePath || (it.kind === 'torrent' && it.path)) it.recat = true; // dosyanın yeri şimdiden belli, bitince taşınır
+      else if (it.replacePath || it.phase === 'moving' || (it.kind === 'torrent' && it.path)) it.recat = true; // dosyanın yeri şimdiden belli, bitince taşınır
       else if (!it.dirFixed) it.dir = this.dirFor(it.category, it.url); // yarım dosya yerinde kalır, bitince yeni klasöre gider
     }
     if (p.mirrors) it.mirrors = mirrorList(p.mirrors);
@@ -747,7 +747,8 @@ class Manager extends EventEmitter {
     if (fresh) await this.redownload(id); else this.resume(id);
   }
   async rename(id, name) {
-    const it = this.items.get(id); const n = sanitizeName(name);
+    const it = this.items.get(id), t = this.tasks.get(id); const n = sanitizeName(name);
+    if (t && it.phase === 'moving') await t.finished; // başka diske taşınırken adı belli olmuştur, bitince değişir
     if (it && n) return this.inTurn(it, () => this.renameNow(it, n));
   }
   async renameNow(it, n) {
@@ -755,10 +756,9 @@ class Manager extends EventEmitter {
       const to = path.join(path.dirname(it.path), n);
       if (to !== it.path) {
         const caseOnly = to.toUpperCase() === it.path.toUpperCase();
-        if (!caseOnly && fs.existsSync(to)) throw new LuError('exists');
-        await moveFile(it.path, to).catch((e) => { throw moveError(e); });
-        await this.moveExtras(it, it.path, to);
-        it.path = to;
+        if (!caseOnly && (this.names.has(to) || fs.existsSync(to))) throw new LuError('exists'); // has: bitmekte olan bir indirme bu adı almış, dosyası daha yazılmamış
+        this.names.hold(to);
+        try { await moveFile(it.path, to).catch((e) => { throw moveError(e); }); await this.moveExtras(it, it.path, to); it.path = to; } finally { this.names.release(to); }
       }
     }
     it.name = n; it.nameFixed = true; this.changed(it);

@@ -19,3 +19,12 @@ const tasinirken = (is) => ile({ delay: 4 }, { connections: 4 }, async (s, m) =>
   const cp = yavas('cp', () => true, 400), { rename } = fs.promises; fs.promises.rename = (a, b) => (/lupart$/.test(a) && path.dirname(a) !== path.dirname(b) ? Promise.reject(Object.assign(new Error('EXDEV'), { code: 'EXDEV' })) : rename(a, b));
   try { const id = m.add({ url: s.url + '/a.zip' }), it = m.items.get(id); await until(() => it.downloaded > 1e6); m.update(id, { category: 'programs' }); s.delay = 0; await until(() => it.phase === 'moving' && cp.sayi); await is(m, it, s); } finally { cp.geri(); fs.promises.rename = rename; }
 });
+test('başka diske taşınırken seçilen kategori ve verilen ad geçerli oluyor', () => tasinirken(async (m, it) => {
+  const ad = m.rename(it.id, 'yeni ad.zip'); m.update(it.id, { category: 'images' }); await settle(m, it.id); await ad; await until(() => !it.phase);
+  assert.equal(path.relative(m.settings.baseDir, it.path), path.join('Görseller', 'yeni ad.zip')); assert.deepEqual([it.category, it.name], ['images', 'yeni ad.zip']); assert.equal(oku(it.path), sha(DATA));
+}));
+
+test('bitmekte olan indirmenin aldığı ad başka dosyaya verilmiyor, üstüne yazılmıyor', () => tasinirken(async (m, it) => {
+  const f = path.join(it.dir, 'eski.zip'); fs.writeFileSync(f, 'kullanıcının dosyası'); const o = { ...it, id: 'x', status: 'completed', path: f, partPath: null, name: 'eski.zip', phase: null }; m.items.set('x', o);
+  await assert.rejects(m.rename('x', 'a.zip'), (e) => e.code === 'exists'); await settle(m, it.id); assert.equal(oku(it.path), sha(DATA)); assert.equal(fs.readFileSync(f, 'utf8'), 'kullanıcının dosyası'); assert.notEqual(o.path, it.path);
+}));

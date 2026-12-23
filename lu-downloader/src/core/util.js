@@ -106,12 +106,13 @@ class Names {
   key(p) { return path.resolve(p).toUpperCase(); }
   hold(p) { if (p) this.held.add(this.key(p)); }
   release(p) { if (p) this.held.delete(this.key(p)); }
+  has(p) { return this.held.has(this.key(p)); }
   * candidates(dir, name, suffix) {
     if (process.platform === 'win32') name = fitName(name, Math.max(40, 240 - dir.length)); // eski programlar 260 karakterden uzun yolu açamaz
     const [base, ext] = splitExt(name);
     for (let i = 1; i < 10000; i++) {
       const p = path.join(dir, (i === 1 ? name : `${base} (${i})${ext}`) + suffix);
-      if (!this.held.has(this.key(p))) yield p;
+      if (!this.has(p)) yield p;
     }
     throw new LuError('disk', 'boş ad bulunamadı', { fatal: true });
   }
