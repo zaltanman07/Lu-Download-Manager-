@@ -106,6 +106,19 @@
           ${if} $4 == $6
             IntOp $R0 $R0 + 1
             !if ${KAPAT} == 1
+              ; Son saniyede eklenen bağlantı ve inen kısım kaybolmasın: Windows'un oturum kapanırken gönderdiği iletiler yollanır, uygulama kaydını yazıp yanıtlar
+              StrCpy $4 0
+              ${do}
+                System::Call 'user32::FindWindowExW(p 0, p r4, w "Chrome_WidgetWin_1", p 0) p.r4'
+                ${if} $4 = 0
+                  ${exitDo}
+                ${endIf}
+                System::Call 'user32::GetWindowThreadProcessId(p r4, *i .r5)'
+                ${if} $5 = $3
+                  System::Call 'user32::SendMessageTimeoutW(p r4, i 0x11, p 0, p 1, i 2, i 8000, *p .r5)' ; WM_QUERYENDSESSION, ENDSESSION_CLOSEAPP
+                  System::Call 'user32::SendMessageTimeoutW(p r4, i 0x16, p 1, p 1, i 2, i 8000, *p .r5)' ; WM_ENDSESSION
+                ${endIf}
+              ${loop}
               System::Call 'kernel32::OpenProcess(i 1, i 0, i r3) p.r5'
               System::Call 'kernel32::TerminateProcess(p r5, i 1)'
               System::Call 'kernel32::CloseHandle(p r5)'
