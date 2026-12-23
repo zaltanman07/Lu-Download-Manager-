@@ -45,7 +45,8 @@ function menu(x, y, items) {
   const el = document.createElement('div'); el.className = 'menu'; el.setAttribute('role', 'menu');
   el.innerHTML = items.map((i, n) => (i ? `<button role="menuitem" data-n="${n}" class="${i.danger ? 'danger' : ''}" ${i.off ? 'disabled' : ''}><span>${esc(i.t)}</span>${i.k ? `<kbd>${i.k}</kbd>` : ''}${i.on ? icon('check', 15) : ''}</button>` : '<hr>')).join('');
   document.body.append(el);
-  el.style.left = Math.max(6, Math.min(x, innerWidth - el.offsetWidth - 8)) + 'px'; el.style.top = Math.max(6, y + el.offsetHeight > innerHeight - 8 ? y - el.offsetHeight : y) + 'px';
+  // Üstteki 44 piksele Windows küçült, büyüt, kapat düğmelerini çizer; oraya giren satır onların altında kalır.
+  el.style.left = Math.max(6, Math.min(x, innerWidth - el.offsetWidth - 8)) + 'px'; el.style.top = Math.max(48, y + el.offsetHeight > innerHeight - 8 ? y - el.offsetHeight : y) + 'px';
   const back = document.activeElement;
   const close = () => { el.remove(); removeEventListener('mousedown', out, true); removeEventListener('blur', close); if (back && back.isConnected) back.focus(); };
   const out = (e) => { if (!el.contains(e.target)) close(); };

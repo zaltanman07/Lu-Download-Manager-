@@ -1,7 +1,7 @@
 'use strict';
 // Görsel denetim: her ekranı üç pencere boyutunda ve iki dilde açar; taşma, kesik yazı,
 // üst üste binen düğme, pencere dışına çıkan öğe ve düşük kontrast arar.
-// Çalıştır: xvfb-run -a node test/gorsel.js tr|en [ekran görüntüsü klasörü]   (OLCEK=1.5: Windows'taki %150 ekran ölçeği)
+// Çalıştır: xvfb-run -a node test/gorsel.js tr|en [ekran görüntüsü klasörü]   (OLCEK=1.5: Windows'taki %150 ekran ölçeği, SEC='ayar|menu': yalnızca bu ekranlar)
 const { _electron } = require('playwright'); const fs = require('fs'); const os = require('os'); const path = require('path');
 const lang = process.argv[2] || 'tr', out = process.argv[3], scale = Number(process.env.OLCEK) || 1, port = 17948 + (lang === 'tr' ? 0 : 1) + Math.round(scale * 40);
 
@@ -37,6 +37,9 @@ function audit() {
   }
   const head = [...document.querySelectorAll('.cols>*')], line = document.querySelector('.list .row'); // sütun başlıkları altındaki değerlerle aynı hizada mı?
   if (line && !document.querySelector('.back')) head.forEach((h, i) => { const c = line.children[i]; if (i && vis(h) && c && Math.abs(h.getBoundingClientRect().left - c.getBoundingClientRect().left) > 1) bad.push(`sütun kaymış (${h.innerText}): ${h.getBoundingClientRect().left} / ${c.getBoundingClientRect().left}`); });
+  // Küçült, büyüt, kapat düğmelerini işletim sistemi sayfanın üstüne çizer: oraya giren pencerenin köşesi, menünün ilk satırı görünmez (sayfa görüntüsünde de belli olmaz).
+  const ctl = navigator.windowControlsOverlay?.visible && navigator.windowControlsOverlay.getTitlebarAreaRect();
+  if (ctl) for (const e of document.querySelectorAll('.modal,.menu,.dropz,.toast')) { const r = e.getBoundingClientRect(); if (r.right > ctl.right && r.top < ctl.bottom) bad.push(`pencere düğmelerinin altında (${Math.round(r.top)} < ${ctl.bottom}): ` + id(e)); }
   const bar = [...document.querySelectorAll('.bar>*')].map((e) => e.getBoundingClientRect()); if (bar.some((r) => r.top >= bar[0].bottom)) bad.push('araç çubuğu alt satıra düştü');
   return [...new Set(bad)];
 }
@@ -68,22 +71,23 @@ if (out) fs.mkdirSync(out, { recursive: true });
     'yenile-uygun': async () => { await w.click('[data-v=waiting]'); await w.locator('.row:has-text("yarim-kalan")').click({ button: 'right' }); await w.locator('.menu button').filter({ hasText: /Yeni bağlantıyla|new link/ }).click(); await w.waitForTimeout(80); await w.evaluate(() => { const g = document.querySelector('.modal .go'); g.disabled = false; }); },
     'ekle-iniyor': async () => { await w.click('.bar [data-a=add]'); await w.fill('[name=links]', `http://127.0.0.1:${srv.address().port}/yeni-dosya.zip`); await w.waitForSelector('.st:has-text("MB")'); await w.evaluate(() => { document.querySelector('.modal .st').textContent = `${fmtSize(48.2e9)} · ${T('parçalı indirme')} · ${fmtPct(100)} ${T('indi')}`; }); },
     'ekle-yarim': async () => { await w.click('.bar [data-a=add]'); await w.fill('[name=links]', `http://127.0.0.1:${srv.address().port}/${half}`); await w.waitForSelector('.half'); },
-    'tarayici-araci': () => w.click('[data-a=grab]'), 'istatistik': () => w.click('[data-a=stats]'), 'kuyruk': () => w.click('[data-a=newq]'), 'palet': () => w.keyboard.press('Control+k'), 'menu': () => w.locator('.row').nth(1).click({ button: 'right' }), 'ozellik': async () => { await w.click('[data-v=waiting]'); await w.locator('.row').first().dblclick(); }, 'sil': async () => { await w.click('[data-v=waiting]'); await w.locator('.row').last().click(); await w.keyboard.press('Delete'); }, 'menu-kategori': async () => { await w.locator('.row').nth(8).click({ button: 'right' }); await w.locator('.menu button').filter({ hasText: /Kategoriye taşı|Move to category/ }).click(); }, 'digermenu': () => w.click('[data-a=more]'), 'bitince': () => w.click('.stat [data-a=done]') };
+    'tarayici-araci': () => w.click('[data-a=grab]'), 'istatistik': () => w.click('[data-a=stats]'), 'kuyruk': () => w.click('[data-a=newq]'), 'palet': () => w.keyboard.press('Control+k'), 'menu': () => w.locator('.row').nth(1).click({ button: 'right' }), 'ozellik': async () => { await w.click('[data-v=waiting]'); await w.locator('.row').first().dblclick(); }, 'sil': async () => { await w.click('[data-v=waiting]'); await w.locator('.row').last().click(); await w.keyboard.press('Delete'); }, 'menu-kategori': async () => { await w.locator('.row').nth(8).click({ button: 'right' }); await w.locator('.menu button').filter({ hasText: /Kategoriye taşı|Move to category/ }).click(); }, 'digermenu': () => w.click('[data-a=more]'), 'menu-sagda': () => w.locator('.row').nth(3).click({ button: 'right', position: { x: innerW - 330, y: 30 } }), 'birak': () => w.evaluate(() => dispatchEvent(new DragEvent('dragover', { cancelable: true }))), 'bitince': () => w.click('.stat [data-a=done]') };
   // Video incelemesinin yanıtı ana süreçte sahtelenir: uzun başlık, çok kalite, çok dil.
   await app.evaluate(({ ipcMain }) => { const real = ipcMain._invokeHandlers.get('lu'); ipcMain.removeHandler('lu'); ipcMain.handle('lu', (e, n, a) => (n !== 'inspect' ? real(e, n, a) : { value: /liste/.test(a[0].url) ? { playlist: true, title: 'Oynatma listesi', entries: Array.from({ length: 40 }, (_, i) => ({ url: 'http://127.0.0.1:9/b' + i, title: `${i + 1}. bölüm: oldukça uzun adlı bir ders videosu, ikinci kısım ve soru çözümü`, duration: 3600 + i })) } : { playlist: false, list: 'http://127.0.0.1:9/liste.m3u8', title: 'Uzun başlıklı bir konser kaydı: açılış, ara ve kapanış bölümleriyle birlikte tamamı (4K, yeniden düzenlenmiş)', duration: 7512, uploader: 'Bir hayli uzun adlı yayıncı kanalı', thumbnail: '', heights: [2160, 1440, 1080, 720].map((height) => ({ height, size: height * 9e6 })), audioSize: 9e7, subtitles: ['tr', 'en', 'de', 'pt-BR', 'zh-Hans'] } })); });
   const film = async (u) => { await w.click('.bar [data-a=add]'); await w.fill('[name=links]', u); await w.waitForSelector('[name=subs]'); }; S1.video = () => film('http://127.0.0.1:9/a.m3u8'); S1['video-secenek'] = async () => { await film('http://127.0.0.1:9/a.m3u8'); await w.click('summary'); }; S1['video-liste'] = () => film('http://127.0.0.1:9/liste.m3u8');
   S1['altyazi-satiri'] = async () => { await w.locator('.row').nth(4).click(); await w.evaluate(() => { const i = S.items.get([...S.sel][0]); i.subs = [{ lang: 'tr', auto: true }, { lang: 'en', bad: true }]; paintDetail(); }); };
   for (const p of ['Genel', 'İndirme', 'Kategoriler', 'Tarayıcı', 'Video', 'Telefon', 'Ağ']) S1['ayar-' + p] = async () => { await w.click('.rail [data-a=settings]'); await w.click(`[data-p="${p}"]`); if (p === 'Telefon') await w.waitForSelector('.qr > *'); };
   // Yüksek ölçekte sanal ekran küçülür; yalnızca sığan boyutlar denenir.
-  const area = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().workAreaSize);
+  let innerW = 0; const area = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().workAreaSize);
   for (const [W, H] of [[760, 480], [860, 540], [1180, 760], [1720, 1000]].filter(([a, b]) => a <= area.width && b <= area.height)) {
-    await app.evaluate(({ BrowserWindow }, s) => BrowserWindow.getAllWindows()[0].setContentSize(...s), [W, H]); await w.waitForFunction((x) => Math.abs(innerWidth - x) < 3, W);
+    await app.evaluate(({ BrowserWindow }, s) => BrowserWindow.getAllWindows()[0].setContentSize(...s), [W, H]); await w.waitForFunction((x) => Math.abs(innerWidth - x) < 3, W); innerW = W;
     for (const [name, open] of Object.entries(S1)) {
+      if (process.env.SEC && !new RegExp(process.env.SEC).test(name)) continue;
       await w.click('[data-v=all]'); await open(); await w.waitForTimeout(120); const r = await w.evaluate(audit); n++;
       if (r.length) { bad += r.length; console.log(`✗ ${lang} ${W}x${H} ${name}\n   ` + r.slice(0, 8).join('\n   ')); }
       if (out) await w.screenshot({ path: path.join(out, `${lang}-${W}-${name}.png`) });
       for (let k = 0; k < 4 && await w.evaluate(() => !!document.querySelector('.menu,#layer>*')); k++) await w.keyboard.press('Escape');
-      await w.keyboard.press('Escape'); await w.evaluate(() => document.querySelector('#toasts').replaceChildren());
+      await w.keyboard.press('Escape'); await w.evaluate(() => { document.querySelector('#toasts').replaceChildren(); dispatchEvent(new Event('dragleave')); });
     }
   }
   // Akıcılık: 3000 satırda hızlı kaydırma
