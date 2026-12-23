@@ -1,0 +1,27 @@
+name: Sihirbaz (geçici)
+on:
+  push:
+    paths: ['.github/workflows/lu-sihirbaz-gecici.yml']
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: lu-downloader
+    shell: bash
+jobs:
+  sihirbaz:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    concurrency: { group: lu-sihirbaz, cancel-in-progress: true }
+    env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
+      - run: npm ci
+      - run: node node_modules/electron/install.js
+      - run: npx electron-builder --win nsis --publish never -c.extraMetadata.version=0.0.1 -c.directories.output=dist-eski -c.nsis.installerLanguages=tr_TR
+      - run: node test/sihirbaz.js dist-eski/Lu-Downloader-Kurulum-*.exe ekran
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: sihirbaz, path: lu-downloader/ekran, if-no-files-found: ignore, retention-days: 1 }
