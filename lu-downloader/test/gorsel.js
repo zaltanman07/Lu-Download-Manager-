@@ -95,6 +95,13 @@ if (out) fs.mkdirSync(out, { recursive: true });
   const dolu = (on) => w.evaluate((x) => { // yalnızca çizim değişir: arada gelen durum bilgisi denemeyi bozamaz
     const real = window.realStat ||= renderStat; window.renderStat = !x ? real : () => { const { meta, speed } = S; Object.assign(S, { speed: 990 * 1048576, meta: { ...meta, quotaUntil: Date.now() + 20 * 864e5, whenDone: 'shutdown', settings: { ...meta.settings, limitOn: true, limitKB: 10485760 } } }); real(); Object.assign(S, { meta, speed }); }; renderStat(); }, on); S1.cubuk = () => dolu(true);
   for (const p of ['Genel', 'İndirme', 'Kategoriler', 'Tarayıcı', 'Video', 'Telefon', 'Ağ']) S1['ayar-' + p] = async () => { await w.click('.rail [data-a=settings]'); await w.click(`[data-p="${p}"]`); if (p === 'Telefon') await w.waitForSelector('.qr > *'); };
+  // Telefon sekmesi makinenin ağına göre değişmesin: tek adres, iki adres ve engel, ağ yok
+  const ag = (...l) => app.evaluate((_e, x) => { process.mainModule.require('os').networkInterfaces = () => Object.fromEntries(x.map((address, i) => ['ag' + i, [{ family: 'IPv4', address, internal: false }]])); }, l), telefon = S1['ayar-Telefon']; S1['ayar-Telefon'] = async () => { await ag('192.168.1.24'); await telefon(); await w.waitForSelector('.qr img'); };
+  S1['ayar-telefon-agsiz'] = async () => { await ag(); await telefon(); await w.waitForSelector('.qr > .steps'); };
+  S1['ayar-telefon-duvar'] = async () => { // Windows güvenlik duvarı telefonu engelliyor
+    await w.evaluate(() => { window.realCall ||= lu.call; lu.call = async (m, ...a) => (m === 'phoneWall' ? (await window.realCall('phoneInfo')).map((x) => x.ip) : window.realCall(m, ...a)); });
+    try { await ag('192.168.1.24', '192.168.178.124'); await telefon(); await w.waitForSelector('.qr .fw'); } finally { await w.evaluate(() => { lu.call = window.realCall; }); }
+  };
   // Yüksek ölçekte sanal ekran küçülür; yalnızca sığan boyutlar denenir.
   let innerW = 0; const area = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().workAreaSize);
   for (const [W, H] of [[760, 480], [860, 540], [1180, 760], [1720, 1000]].filter(([a, b]) => a <= area.width && b <= area.height)) {
