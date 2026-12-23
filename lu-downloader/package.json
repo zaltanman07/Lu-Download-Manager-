@@ -1,7 +1,7 @@
 {
   "name": "lu-downloader",
   "productName": "Lu Downloader",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "description": "Hızlı, çok bağlantılı indirme yöneticisi",
   "main": "src/main/main.js",
   "author": "Lu Downloader",
