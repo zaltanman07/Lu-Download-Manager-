@@ -1,4 +1,4 @@
-name: Geçici deneme 12
+name: Geçici deneme 13
 on:
   push:
     paths: ['.github/workflows/lu-gecici.yml']
