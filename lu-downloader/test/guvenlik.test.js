@@ -33,10 +33,12 @@ test('arşiv: dışarı yazan ad, sembolik bağ, aynı adlar ve yalan söyleyen 
   const d = temp(), out = path.join(d, 'ic/acilan'), zip = path.join(d, 'a.zip'); fs.mkdirSync(path.join(d, 'ic')); fs.mkdirSync(path.join(d, 'hedef'));
   fs.writeFileSync(zip, zipOf([...EVIL.filter((n) => !n.includes('\0')).map((n) => [n, 'kötü']), ['bag', path.join(d, 'hedef'), 0o120777], ['bag/sizdi.txt', 'kötü'], ['iyi/dosya.txt', 'iyi']])); await unzip(zip, out);
   const all = tree(d); assert.ok(all.every((f) => [zip, out, path.join(d, 'ic'), path.join(d, 'hedef')].includes(f) || f.startsWith(out + path.sep)), all.join('\n')); assert.deepEqual(fs.readdirSync(path.join(d, 'hedef')), []); assert.equal(fs.readFileSync(path.join(out, 'iyi/dosya.txt'), 'utf8'), 'iyi'); assert.ok(all.every((f) => !fs.lstatSync(f).isSymbolicLink()));
-  fs.writeFileSync(zip, zipOf(Array.from({ length: 6000 }, () => ['ayni.txt', 'x']))); let t = Date.now(); await unzip(zip, out + '2'); assert.equal(fs.readdirSync(out + '2').length, 6000); assert.ok(Date.now() - t < 15000);
+  // Aynı adlı binlerce dosya, farklı adlılardan belirgin yavaş açılmamalı (saniye sınırı makineye göre değişirdi)
+  const sure = async (ad, yer) => { fs.writeFileSync(zip, zipOf(Array.from({ length: 3000 }, (_, i) => [ad(i), 'x']))); const t0 = Date.now(); await unzip(zip, yer); assert.equal(fs.readdirSync(yer).length, 3000); return Date.now() - t0; };
+  const ayri = await sure((i) => `ayri-${i}.txt`, out + '1'), ayni = await sure(() => 'ayni.txt', out + '2'); assert.ok(ayni < ayri * 2 + 2000, `aynı adlılar ${ayni} ms, farklılar ${ayri} ms`);
   fs.writeFileSync(zip, zipOf([['README', 'dosya'], ['readme/ic.txt', 'ic'], ['A/b', '1'], ['a/B/c', '2']])); await unzip(zip, out + '5'); assert.deepEqual(tree(out + '5').filter((f) => fs.statSync(f).isFile()).map((f) => path.relative(out + '5', f).replaceAll('\\', '/').toLowerCase()).sort(), ['a/b (2)', 'a/b/c', 'readme (2)', 'readme/ic.txt']);
   const lie = zipOf('b.bin', 'x'.repeat(1000)), dir = lie.lastIndexOf(Buffer.from([0x50, 0x4b, 1, 2])); lie.writeUInt32LE(10, dir + 24); lie.writeUInt32LE(1000, dir + 20); fs.writeFileSync(zip, lie); await assert.rejects(unzip(zip, out + '3')); assert.ok(!fs.existsSync(out + '3'));
-  const bomb = zipOf('b.bin', 'x'), at = bomb.lastIndexOf(Buffer.from([0x50, 0x4b, 1, 2])); bomb.writeUInt16LE(8, at + 10); bomb.writeUInt32LE(0xfffffff0, at + 24); fs.writeFileSync(zip, Buffer.concat([bomb])); t = Date.now(); await assert.rejects(unzip(zip, out + '4')); assert.ok(!fs.existsSync(out + '4') && Date.now() - t < 3000);
+  const bomb = zipOf('b.bin', 'x'), at = bomb.lastIndexOf(Buffer.from([0x50, 0x4b, 1, 2])); bomb.writeUInt16LE(8, at + 10); bomb.writeUInt32LE(0xfffffff0, at + 24); fs.writeFileSync(zip, Buffer.concat([bomb])); const t = Date.now(); await assert.rejects(unzip(zip, out + '4')); assert.ok(!fs.existsSync(out + '4') && Date.now() - t < 3000);
   fs.rmSync(d, { recursive: true, force: true });
 });
 
