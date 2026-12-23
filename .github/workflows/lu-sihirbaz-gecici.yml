@@ -20,19 +20,20 @@ jobs:
         with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
       - run: npm ci
       - run: node node_modules/electron/install.js
-      - run: |
-          mkdir -p ../deneme && cat > ../deneme/package.json <<'J'
-          {"name":"d","main":"m.js"}
-          J
-          cat > ../deneme/m.js <<'J'
-          const { app, nativeTheme, BrowserWindow, systemPreferences } = require('electron'), { execFileSync } = require('child_process');
-          const t0 = Date.now(), log = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1), ...a), is = () => 'gorev cubugu koyu: ' + nativeTheme.shouldUseDarkColorsForSystemIntegratedUI;
-          const reg = (n, v) => execFileSync('reg', ['add', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize', '/v', n, '/t', 'REG_DWORD', '/d', String(v), '/f']);
-          const bc = () => execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -Name W -Namespace L -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendNotifyMessage(IntPtr h, uint m, IntPtr w, string l);'; [void][L.W]::SendNotifyMessage([IntPtr]0xffff,0x1A,[IntPtr]::Zero,'ImmersiveColorSet')`]);
-          app.whenReady().then(async () => {
-            const sl = (ms) => new Promise((r) => setTimeout(r, ms)); nativeTheme.themeSource = process.env.KAYNAK || 'dark'; const w = new BrowserWindow({ show: false });
-            nativeTheme.on('updated', () => log('updated olayi', is())); systemPreferences.on('color-changed', () => log('color-changed', is())); w.hookWindowMessage(0x1a, () => { log('WM_SETTINGCHANGE', is()); setTimeout(() => log('  1 sn sonra', is()), 1000); });
-            log('basta', is()); for (const v of [0, 1, 0]) { reg('SystemUsesLightTheme', v); log('kayit', v); await sl(1500); log('yayindan once', is()); bc(); await sl(4000); log('sonra', is()); } reg('SystemUsesLightTheme', 1); bc(); app.exit(0);
-          });
-          J
-          for k in dark system; do echo "== themeSource $k"; KAYNAK=$k npx electron ../deneme; done
+      - run: npx electron-builder --win --dir --publish never -c.directories.output=dist-eski
+      - if: ${{ !cancelled() }}
+        shell: powershell
+        run: |
+          Add-Type -A UIAutomationClient,UIAutomationTypes,System.Windows.Forms,System.Drawing; [void](New-Item -ItemType Directory -Force ekran)
+          Add-Type -Name W -Namespace L -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, string l, uint f, uint t, out IntPtr r); [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e);'
+          function Al-Goruntu($n) { $s=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $b=New-Object Drawing.Bitmap $s.Width,$s.Height; [Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$b.Size); $b.Save("$PWD\ekran\$n.png") }
+          function Ac-Tepsi() { $E=[Windows.Automation.AutomationElement]; $b=$E::RootElement.FindFirst('Descendants',(New-Object Windows.Automation.PropertyCondition($E::NameProperty,'Show Hidden Icons'))); if ($b) { $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() } else { 'ok dugmesi yok' }; Start-Sleep 2 }
+          'uyutma cagrisi: ' + [Windows.Forms.Application].GetMethod('SetSuspendState')
+          $env:LU_DATA="$env:RUNNER_TEMP\veri"; Start-Process "dist-eski\win-unpacked\Lu Downloader.exe"; Start-Sleep 8
+          Ac-Tepsi; Al-Goruntu 'tepsi-acik'
+          Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize SystemUsesLightTheme 0
+          $r=[IntPtr]::Zero; [void][L.W]::SendMessageTimeout([IntPtr]0xffff,0x1A,[IntPtr]::Zero,'ImmersiveColorSet',2,3000,[ref]$r); Start-Sleep 4
+          Al-Goruntu 'tepsi-koyu'; Get-Process 'Lu Downloader' -EA 0 | Stop-Process -Force
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: sihirbaz, path: lu-downloader/ekran, if-no-files-found: ignore, retention-days: 1 }
