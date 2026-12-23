@@ -293,7 +293,7 @@ function settingsDialog(tab = settingsTab) {
     if (k) { const v = t.type === 'checkbox' ? t.checked : t.type === 'number' ? Number(t.value) : t.value; const [a, c] = k.split('.'); await call('setSettings', c ? { [a]: { ...s()[a], [c]: v } } : { [a]: v }); if (['proxyMode', 'phoneOn', 'phonePort', 'bridgePort', 'autoConnections'].includes(k)) await fresh(); else if (k === 'language') { d.close(); await fresh(); settingsDialog(tab); } else S.meta = await lu.call('meta');
       if (['number', 'time'].includes(t.type) && t.isConnected) t.value = c ? s()[a][c] : s()[a]; } // sınırların dışında kalan değer düzeltilmiş olabilir
     else if ('upkey' in t.dataset) { await call('setUpdateKey', t.value); await fresh(); }
-    else if (t.closest('[data-c]')) { await call('setCategories', cats()); S.meta = await lu.call('meta'); if (t.dataset.f === 'name' && !t.value.trim()) t.value = T(S.meta.categories.find((x) => x.id === t.closest('[data-c]').dataset.c).name); }
+    else if (t.closest('[data-c]')) { await call('setCategories', cats()); S.meta = await lu.call('meta'); if (t.dataset.f === 'name' && !t.value.trim()) t.value = T(S.meta.categories.find((x) => x.id === t.closest('[data-c]').dataset.c)?.name || ''); } // arada silinmiş olabilir
     else if (t.closest('[data-l]')) { const r = t.closest('[data-l]'); if (r.dataset.l) await call('setLogins', logins()); else if ($$('input', r).every((x) => x.value.trim())) { await call('setLogins', logins()); await fresh(); } } // yeni satır dolunca kaydet, unutulmasın
   });
   b.addEventListener('click', async (e) => {
