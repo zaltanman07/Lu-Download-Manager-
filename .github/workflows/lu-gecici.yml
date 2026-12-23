@@ -1,4 +1,4 @@
-name: Geçici deneme 3
+name: Geçici deneme 4
 on:
   push:
     paths: ['.github/workflows/lu-gecici.yml']
@@ -10,7 +10,7 @@ defaults:
     shell: bash
 jobs:
   tas:
-    strategy: { fail-fast: false, matrix: { is: [yeni, eski] } }
+    strategy: { fail-fast: false, matrix: { is: [yeni] } }
     runs-on: windows-latest
     timeout-minutes: 25
     concurrency: { group: 'lu-gecici-${{ matrix.is }}', cancel-in-progress: true }
