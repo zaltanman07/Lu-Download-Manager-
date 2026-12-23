@@ -279,10 +279,10 @@ function settingsDialog(tab = settingsTab) {
     $('section', b).scrollTop = top; if (at >= 0) all()[at]?.focus(); // odak aynı sırada kalır: eklenen satırda adına, silinende bir sonrakine geçer
     qr();
   };
-  live = () => { // yazılmakta olan kutulara dokunmaz
-    const n = document.createElement('div'); n.innerHTML = pages[tab](); const z = $$('[data-live]', n);
-    $$('[data-live]', b).forEach((x, i) => { if (x.outerHTML === z[i].outerHTML) return; const f = x.contains(document.activeElement); x.replaceWith(z[i]); if (f) $('button', z[i])?.focus(); });
-    for (const x of $$('.sw input', b)) x.checked = $(`[data-k="${x.dataset.k}"]`, n).checked;
+  live = () => { // yazılmakta olan kutulara dokunmaz; tıklanan sekme (tab) henüz çizilmemiş olabilir, ekrandaki yenilenir
+    const n = document.createElement('div'); n.innerHTML = pages[$('section', b).dataset.t](); const z = $$('[data-live]', n);
+    $$('[data-live]', b).forEach((x, i) => { if (!z[i] || x.outerHTML === z[i].outerHTML) return; const f = x.contains(document.activeElement); x.replaceWith(z[i]); if (f) $('button', z[i])?.focus(); });
+    for (const x of $$('.sw input', b)) { const y = $(`[data-k="${x.dataset.k}"]`, n); if (y) x.checked = y.checked; }
   };
   const fresh = async () => { S.meta = await lu.call('meta'); if (LANG !== S.meta.locale) { LANG = S.meta.locale; renderShell(); } else { renderRail(); renderStat(); draw2(); } draw(); };
   const words = (x) => x.split(/[\s,;]+/).filter(Boolean);
