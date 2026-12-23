@@ -613,7 +613,7 @@ class HttpTask {
    */
   async read(w, stream = w.res) {
     const it = this.item;
-    let rest = null, gate = null, wake = null, ended = stream.readableEnded, error = stream.errored || (stream.destroyed && !ended ? new LuError('network') : null);
+    let rest = null, gate = null, wake = null, late = false, ended = stream.readableEnded, error = stream.errored || (stream.destroyed && !ended ? new LuError('network') : null);
     const poke = (w.poke = () => { if (wake) { wake(); wake = null; } }), full = () => w.buf && w.fill === w.buf.length;
     /** Veriyi bloğa koyar; sığmayan bölüm için akışı durdurur. */
     const take = (c) => {
@@ -642,14 +642,16 @@ class HttpTask {
           } finally { giveBack(b); }
           const k = Math.min(n, g.e - g.p + 1); // yazarken bölünmüşse fazlası sonraki parçanındır
           g.p += k; w.held -= n; it.downloaded += k; this.ctx.onBytes(it, k);
-        } else if (error) throw error;
+        } else if (whole && (error || late || (ended && !rest))) return;
         else if (whole && w.end > g.e) { if (!this.follow(w)) return; }
-        else if (rest && !gate && !whole) take(rest);
-        else if (ended && (!rest || whole)) return; // akış, son bölümü hız sınırında beklerken de bitebilir
+        else if (whole && rest && !gate) return; // istenenden fazlası geliyor
+        else if (error) throw error;
+        else if (rest && !gate) take(rest);
+        else if (ended && !rest) return; // akış, son bölümü hız sınırında beklerken de bitebilir
         else {
-          // Yanıt tam bu parçada bitiyorsa akışı sonuna kadar oku: bağlantı yeniden kullanılabilsin.
-          if (whole && rest && !gate) { rest = null; stream.resume(); }
-          await new Promise((r) => { wake = r; });
+          // Yanıt tam bu parçada bitiyorsa bitişi beklenir ki bağlantı yeniden kullanılsın; bittiğini bildirmeyen sunucu uzun beklenmez.
+          const t = whole && setTimeout(() => { late = true; poke(); }, 300);
+          await new Promise((r) => { wake = r; }); clearTimeout(t);
         }
       }
     } finally {
