@@ -109,6 +109,7 @@ function createWindow() {
     if (!quitting && m.settings.closeToTray && tray) { e.preventDefault(); win.hide(); }
   });
   win.on('session-end', () => m.hurry());
+  if (process.platform === 'win32') win.hookWindowMessage(0x1a, () => { clearTimeout(barTimer); barTimer = setTimeout(readBar, 500); }); // WM_SETTINGCHANGE: Windows teması değişmiş olabilir
   for (const e of ['show', 'restore', 'maximize', 'focus']) win.on(e, soon); // gizliyken birikenler hemen görünsün, yarım saniye eski liste durmasın
   win.on('closed', () => { win = null; uiReady = false; if (!quitting && !(m.settings.closeToTray && tray)) app.quit(); });
   lockDown(win);
@@ -128,12 +129,14 @@ function toggleMini(on) {
 }
 
 /** Saatin yanındaki simge. Windows ekran ölçeğine uyan boyu dosyadan kendisi seçer; görev çubuğu açık renkse çizgileri koyu olan kullanılır. */
-const trayIcon = () => (process.platform === 'win32' ? path.join(__dirname, nativeTheme.shouldUseDarkColorsForSystemIntegratedUI ? 'tray.ico' : 'tray-koyu.ico') : nativeImage.createFromPath(path.join(__dirname, 'tray.png')).resize({ width: 16, height: 16 }));
-if (process.platform === 'win32') nativeTheme.on('updated', () => { if (tray) tray.setImage(trayIcon()); });
+let darkBar = true, barTimer;
+const trayIcon = () => (process.platform === 'win32' ? path.join(__dirname, darkBar ? 'tray.ico' : 'tray-koyu.ico') : nativeImage.createFromPath(path.join(__dirname, 'tray.png')).resize({ width: 16, height: 16 }));
+/** Electron'un görev çubuğu rengi bilgisi uygulama açıkken güncellenmiyor; Windows'un kaydından okunur. */
+const readBar = () => process.platform === 'win32' && execFile('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize', '/v', 'SystemUsesLightTheme'], { windowsHide: true }, (_e, out) => { const dark = !/0x1\b/.test(out || ''); if (dark !== darkBar) { darkBar = dark; if (tray) tray.setImage(trayIcon()); } });
 function buildTray() {
   if (!tray) {
     try { tray = new Tray(trayIcon()); } catch { return; }
-    tray.setToolTip('Lu Downloader'); tray.on('click', showWindow);
+    tray.setToolTip('Lu Downloader'); tray.on('click', showWindow); readBar();
   }
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: L('Aç', 'Open'), click: showWindow },
