@@ -44,6 +44,7 @@ function errText(e) {
   const code = e.code === 'network' && /^(connect E|AggregateError)/.test(e.message) ? 'unreachable' : e.code; // hiç kurulamamış bağlantı kopmuş sayılmaz
   return (ERR[code] || [e.message || 'Hata', e.message || 'Error'])[i];
 }
+if (typeof module === 'object') module.exports = { errText: (e, lang) => { LANG = lang; return errText(e); } }; // bildirim metni için ana süreç de kullanır
 const fmtPct = (n) => (LANG === 'en' ? `${Math.floor(n)}%` : `%${Math.floor(n)}`);
 /** Sayılı ad: İngilizcede tek olan çoğul yazılmaz ("1 file", "2 files"). */
 const fmtCount = (n, k) => `${n} ${n === 1 && LANG === 'en' ? T(k).replace(/s\b/, '') : T(k)}`;

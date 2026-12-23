@@ -277,6 +277,10 @@ const parts = {
       await yarim('yarim.zip'); await w.click('.bar [data-a=add]'); await w.fill('[name=links]', s.url + '/yarim.zip?ekle'); await w.waitForSelector('.half'); assert.match(await w.innerText('.half'), /yarım kalmışı var \(%\d+\)/); eq(await w.innerText('.modal .go'), 'Ayrı indir'); await pic('6-ekle'); await w.fill('[name=links]', s.url + '/baska-ad.zip'); await wait(async () => !(await w.locator('.half').count())); await w.waitForSelector('.st:has-text("MB")'); eq([await w.innerText('.modal .go'), await w.locator('.modal .go.red').count()], ['İndir', 1]);
       await w.fill('[name=links]', s.url + '/yarim.zip?ekle'); await w.click('.half .btn'); await wait(async () => !(await u.modal())); await bitti('yarim.zip'); eq((await u.items()).filter((i) => i.name.startsWith('yarim')).length, 1);
     });
+    await t(u, 'onay sorulmazken çift tıklanan bağlantı iki kez inmiyor, sonra yeniden istenirse iniyor', async () => {
+      await call('setSettings', { confirmAdd: false }); const iste = () => ask('/add', { url: s.url + '/cift.zip', file: true, name: 'cift.zip' }), say = async () => (await u.items()).filter((i) => /^cift/.test(i.name)).length;
+      eq(await iste(), { ok: true }); await wait(() => named('cift.zip')); await bitti('cift.zip'); eq(await iste(), { ok: true }); await w.waitForTimeout(500); eq([await say(), await u.modal()], [1, 0]); await w.waitForTimeout(1700); await iste(); await wait(async () => (await say()) === 2); await call('setSettings', { confirmAdd: true });
+    });
     await t(u, 'onay sorulmasa da tarayıcıdan gelen yarım dosya için soruluyor', async () => { await call('setSettings', { confirmAdd: false }); await yarim('sor.zip'); await ask('/add', { url: s.url + '/sor.zip?tarayici', file: true, name: 'sor.zip' }); await w.click('.half .btn'); await bitti('sor.zip'); await call('setSettings', { confirmAdd: true }); });
     await t(u, 'menüde yalnızca uygun indirmede açık; inerken de değiştirilebiliyor', async () => {
       await row('sor.zip').click({ button: 'right' }); assert.ok(await w.locator('.menu button:has-text("Yeni bağlantıyla sürdür")').isDisabled()); await u.esc(); s.olu = false; s.delay = 100; await call('add', { url: s.url + '/inerken.zip?eski', connections: 8 }); await wait(async () => (await named('inerken'))?.downloaded > 2e6); await row('inerken.zip').click({ button: 'right' }); await u.menu('Yeni bağlantıyla sürdür…'); await w.waitForSelector('.modal [name=url]');
@@ -409,6 +413,13 @@ const parts = {
       await dinle();
       const veri = s.data; s.data = DATA.subarray(0, 5000); const bitti = (n) => wait(async () => (await u.items()).filter((i) => /^sel\d/.test(i.name) && i.status === 'completed').length === n, 20000); await call('addMany', Array.from({ length: 20 }, (_, i) => ({ url: `${s.url}/sel${i}.zip` })), {}); await bitti(20); await wait(async () => (await nt()).length > 1, 9000); await ms(400);
       const l = await nt(); eq([l.length, l[1]], [2, 'İndirme tamamlandı: 19 dosya daha indi']); await u.add(s.url + '/sel20.zip'); await bitti(21); await wait(async () => (await nt()).length === 3, 2000); eq((await nt())[2], 'İndirme tamamlandı: sel20.zip'); s.data = veri; await call('remove', (await u.items()).filter((i) => /^sel/.test(i.name)).map((i) => i.id));
+    });
+    await t(u, 'başarısız indirmenin bildirimi nedenini de söylüyor', async () => {
+      await dinle(); const eski = s.route, uzun = 'çok uzun '.repeat(14).trim(); s.route = (q, r) => { if (!/^\/yokbu/.test(q.url)) return eski ? eski(q, r) : false; r.writeHead(404); r.end(); return true; };
+      try {
+        const a = await u.add(s.url + '/yokbu.zip'); await wait(async () => (await nt()).length); eq((await nt())[0], 'İndirme başarısız: yokbu.zip\nDosya sunucuda yok (404)'); await ms(4200);
+        const b = await u.add(s.url + '/yokbu2.zip', { name: uzun + '.zip', keepName: true }); await wait(async () => (await nt()).length > 1); const l = (await nt())[1]; assert.ok(l.endsWith('.zip\nDosya sunucuda yok (404)') && l.length < 160, l); await call('remove', [a, b]);
+      } finally { s.route = eski; }
     });
     await t(u, 'boyut ve hız dört haneye çıkmıyor', async () => { eq(await w.evaluate(() => [999.4, 999.6, 1000].map((x) => [fmtSize(x * 1048576), fmtSpeed(x * 1024)])), [['999 MB', '999 KB/sn'], ['0,98 GB', '0,98 MB/sn'], ['0,98 GB', '0,98 MB/sn']]); });
     await t(u, 'bitmemiş indirme silinirken inen kısmın da gideceği yazıyor', async () => {

@@ -14,9 +14,10 @@ function lanAddresses(all = os.networkInterfaces()) {
 }
 
 const TEXT = {
-  tr: { t: 'Bilgisayara gönder', p: 'Bağlantıları yapıştır', q: 'Video kalitesi', best: 'En iyi', mp3: 'Yalnızca ses (MP3)', b: 'İndir', ok: 'gönderildi', dup: 'zaten listede', bad: 'geçersiz', none: 'Bağlantı bulunamadı.', off: 'Bilgisayara ulaşılamadı. Lu Downloader açık mı, aynı Wi-Fi’de misin?', key: 'Anahtar geçersiz. Karekodu yeniden okut.', now: 'Şu an inenler' },
-  en: { t: 'Send to computer', p: 'Paste links', q: 'Video quality', best: 'Best', mp3: 'Audio only (MP3)', b: 'Download', ok: 'sent', dup: 'already in list', bad: 'invalid', none: 'No links found.', off: 'Could not reach the computer. Is Lu Downloader open and are you on the same Wi-Fi?', key: 'Invalid key. Scan the QR code again.', now: 'Downloading now' },
+  tr: { t: 'Bilgisayara gönder', p: 'Bağlantıları yapıştır', q: 'Video kalitesi', best: 'En iyi', mp3: 'Yalnızca ses (MP3)', b: 'İndir', ok: 'gönderildi', dup: 'zaten listede', bad: 'geçersiz', none: 'Bağlantı bulunamadı.', big: 'Metin çok uzun. Bölüp parça parça gönder.', rest: 'sığmadı, onları ayrıca gönder', off: 'Bilgisayara ulaşılamadı. Lu Downloader açık mı, aynı Wi-Fi’de misin?', key: 'Anahtar geçersiz. Karekodu yeniden okut.', now: 'Şu an inenler' },
+  en: { t: 'Send to computer', p: 'Paste links', q: 'Video quality', best: 'Best', mp3: 'Audio only (MP3)', b: 'Download', ok: 'sent', dup: 'already in list', bad: 'invalid', none: 'No links found.', big: 'The text is too long. Send it in parts.', rest: 'did not fit, send them separately', off: 'Could not reach the computer. Is Lu Downloader open and are you on the same Wi-Fi?', key: 'Invalid key. Scan the QR code again.', now: 'Downloading now' },
 };
+const LIMIT = 1e6; // istek gövdesi, harf
 function page(lang, nonce) {
   const L = TEXT[lang] || TEXT.tr;
   return `<!doctype html><html lang="${lang}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0d0b0b"><meta name="mobile-web-app-capable" content="yes"><title>Lu Downloader</title>
@@ -26,7 +27,7 @@ function page(lang, nonce) {
 <script nonce="${nonce}">const L=${JSON.stringify(L)},$=(s)=>document.querySelector(s),m=$('#m');
 const say=(t,e)=>{m.textContent=t;m.className=e?'e':''};
 async function call(p,b){const c=new AbortController(),t=setTimeout(()=>c.abort(),10000);try{const r=await fetch(p,{method:'POST',headers:{'X-Lu-Token':location.hash.slice(1),'Content-Type':'application/json'},body:JSON.stringify(b||{}),signal:c.signal});if(r.status===401)throw Error('key');if(!r.ok)throw Error('off');return await r.json()}finally{clearTimeout(t)}}
-$('form').onsubmit=async(e)=>{e.preventDefault();const b=$('button');b.disabled=true;say('');try{const r=await call('/gonder',{text:$('#x').value,quality:$('#q').value});if(!r.added&&!r.duplicates&&!r.failed)say(L.none,1);else{say([r.added&&r.added+' '+L.ok,r.duplicates&&r.duplicates+' '+L.dup,r.failed&&r.failed+' '+L.bad].filter(Boolean).join(', '),!r.added);if(r.added)$('#x').value='';poll()}}catch(x){say(x.message==='key'?L.key:L.off,1)}b.disabled=false};
+$('form').onsubmit=async(e)=>{e.preventDefault();if(JSON.stringify($('#x').value).length>${LIMIT-100})return say(L.big,1);const b=$('button');b.disabled=true;say('');try{const r=await call('/gonder',{text:$('#x').value,quality:$('#q').value});if(!r.added&&!r.duplicates&&!r.failed)say(L.none,1);else{say([r.added&&r.added+' '+L.ok,r.duplicates&&r.duplicates+' '+L.dup,r.failed&&r.failed+' '+L.bad,r.rest&&r.rest+' '+L.rest].filter(Boolean).join(', '),!r.added||r.rest);if(r.added&&!r.rest)$('#x').value='';poll()}}catch(x){say(x.message==='key'?L.key:L.off,1)}b.disabled=false};
 let busy=0;async function poll(){if(busy||document.hidden)return;busy=1;try{const r=await call('/durum');$('section').hidden=!r.items.length;$('ul').replaceChildren(...r.items.map((i)=>{const l=document.createElement('li'),b=document.createElement('b'),p=document.createElement('progress');b.textContent=i.name;if(i.done!==null)p.value=i.done;l.append(b,p);return l}))}catch(x){$('section').hidden=true;if(x.message==='key')say(L.key,1)}busy=0}
 poll();setInterval(poll,2500);onhashchange=()=>{say('');poll()}</script></html>`;
 }
@@ -60,7 +61,7 @@ class Phone {
     const h = (s) => crypto.createHash('sha256').update(String(s || '')).digest();
     if (!crypto.timingSafeEqual(h(req.headers['x-lu-token']), h(this.token))) return send(401, { error: 'token' });
     let body = ''; req.setEncoding('utf8');
-    for await (const c of req) { body += c; if (body.length > 5e5) return send(413, { error: 'size' }); }
+    for await (const c of req) { body += c; if (body.length > LIMIT) return send(413, { error: 'size' }); }
     if (req.url === '/durum') return send(200, { items: this.status() });
     if (req.url !== '/gonder') return send(404, { error: 'path' });
     let b; try { b = Object(JSON.parse(body)); } catch { return send(400, { error: 'json' }); }

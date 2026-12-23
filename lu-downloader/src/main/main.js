@@ -10,7 +10,8 @@ const { Bridge } = require('../core/bridge');
 const { Phone, lanAddresses } = require('../core/phone');
 const { Updater } = require('./updater');
 const QR = require('qrcode');
-const { extractLinks, readEf2, kindOf, patternIn, withScheme } = require('../core/links');
+const { extractLinks, exactUrl, readEf2, kindOf, patternIn, withScheme } = require('../core/links');
+const { errText } = require('../renderer/i18n');
 const { extOf } = require('../core/categories');
 const { CODES, decode } = require('../core/subs');
 const { readJson, writeJsonAtomic, steady } = require('../core/util');
@@ -211,9 +212,9 @@ function updateToken() { return m.open(secret.update); }
 function fromPhone(text, quality) {
   const q = ['best', '1080', '720', '480', 'mp3'].includes(quality) ? quality : 'best';
   const known = new Set([...m.items.values()].filter((i) => i.kind === 'media').map((i) => i.url)); // daha önce gönderilmiş sayfa ikinci kez eklenmesin
-  const r = m.addMany(extractLinks(text).slice(0, 500).map((url) => (kindOf(url) === 'media' || known.has(url) ? { url, kind: 'media', media: { quality: q } } : { url, orVideo: q })));
+  const all = extractLinks(text), r = m.addMany(all.slice(0, 5000).map((url) => (kindOf(url) === 'media' || known.has(url) ? { url, kind: 'media', media: { quality: q } } : { url, orVideo: q })));
   if (r.added && m.settings.notifications) notify(L('Telefondan bağlantı geldi', 'Links from your phone'), L(`${r.added} indirme eklendi`, `${r.added} download${r.added > 1 ? 's' : ''} added`), showWindow);
-  return { added: r.added, duplicates: r.duplicates, failed: r.failed };
+  return { added: r.added, duplicates: r.duplicates, failed: r.failed, rest: Math.max(0, all.length - 5000) };
 }
 async function startPhone() { phone.close(); if (m.settings.phoneOn) await phone.listen(m.settings.phonePort); metaDirty = true; }
 function writeExtension() {
@@ -300,6 +301,7 @@ async function fromBrowser(url, b) {
   }
   const name = String(auto || b.name || (kind === 'http' && titled(b.url, t.title)) || '');
   const ask = () => ui('add', { links: [b.url], kind: page || b.file ? kind : undefined, headers, name });
+  if (!page && [...m.items.values()].some((i) => i.url === exactUrl(b.url) && Math.abs(Date.now() - i.added) < 2000)) return { ok: true }; // çift tıklama tek indirmedir; küçük dosya ikinci tıklamaya kadar bitmiş olabilir
   if (s.confirmAdd || kind === 'media' || renewing || half) ask();
   else { try { m.add(withTicket({ url: b.url, kind, headers, name, keepName: !!name })); } catch (e) { if (e.code !== 'duplicate') throw e; ask(); } }
   return { ok: true };
@@ -413,7 +415,7 @@ app.whenReady().then(async () => {
   m.on('tools', (p) => { send('tools', p); if (p.done) metaDirty = true; }); m.on('grab', (p) => send('grab', p));
   m.on('saveError', (e) => send('toast', { error: 'disk', message: e }));
   m.on('done', (it) => { metaDirty = true; send('done', { id: it.id, name: it.name }); notifyFlow('done', L('İndirme tamamlandı', 'Download complete'), it.name, (n) => L(`${n} dosya daha indi`, `${n} more files downloaded`), () => { if (it.path) shell.showItemInFolder(it.path); }); });
-  m.on('failed', (it) => notifyFlow('failed', L('İndirme başarısız', 'Download failed'), it.name, (n) => L(`${n} dosya daha indirilemedi`, `${n} more files failed`), showWindow));
+  m.on('failed', (it) => notifyFlow('failed', L('İndirme başarısız', 'Download failed'), `${it.name.length > 90 ? it.name.slice(0, 60) + '…' + it.name.slice(-25) : it.name}\n${errText(it.error, tr() ? 'tr' : 'en')}`, (n) => L(`${n} dosya daha indirilemedi`, `${n} more files failed`), showWindow));
   m.on('idle', startCountdown);
   loadSecrets();
   phone = new Phone({ token: secret.phone, lang: () => (tr() ? 'tr' : 'en'), onLinks: fromPhone, status: () => [...m.tasks.keys()].map((id) => m.items.get(id)).filter(Boolean).slice(0, 20).map((i) => ({ name: i.name, done: i.size > 0 ? Math.min(1, i.downloaded / i.size) : null })) });

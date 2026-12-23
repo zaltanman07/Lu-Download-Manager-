@@ -110,7 +110,7 @@ test('telefon sunucusu: anahtar, ağ ve ad denetimi', async () => {
   const p = new Phone({ token: 'dogru', lang: () => 'tr', onLinks: (t, q) => { got.push([t, q]); return { added: 1 }; }, status: () => [] }); await p.listen(0, '127.0.0.1');
   const call = (path, headers = {}, method = 'POST') => new Promise((r) => { const q = http.request({ port: p.port, host: '127.0.0.1', path, method, headers }, (s) => { let b = ''; s.on('data', (d) => { b += d; }); s.on('end', () => r([s.statusCode, b])); }); q.end(method === 'POST' ? '{"text":"https://a.com/b.zip","quality":"720"}' : undefined); });
   const [c, html] = await call('/', {}, 'GET'); assert.equal(c, 200); assert.ok(!html.includes('dogru')); assert.equal((await call('/', { host: 'kotu.com' }, 'GET'))[0], 403);
-  assert.equal((await call('/gonder'))[0], 401); assert.equal((await call('/durum', { 'x-lu-token': 'x' }))[0], 401); assert.equal(got.length, 0); assert.equal((await call('/gonder', { 'x-lu-token': 'dogru' }))[0], 200); assert.deepEqual(got, [['https://a.com/b.zip', '720']]); p.close();
+  assert.equal((await call('/gonder'))[0], 401); assert.equal((await call('/durum', { 'x-lu-token': 'x' }))[0], 401); assert.equal(got.length, 0); assert.equal((await call('/gonder', { 'x-lu-token': 'dogru' }))[0], 200); assert.deepEqual(got, [['https://a.com/b.zip', '720']]); assert.ok(html.includes('length>999900')); p.close();
 });
 
 test('eklenti: site listesi uygulamayla aynı, her yazının İngilizcesi var', () => {
