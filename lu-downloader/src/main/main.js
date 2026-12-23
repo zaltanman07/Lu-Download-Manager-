@@ -19,6 +19,7 @@ app.setName('Lu Downloader');
 if (process.env.PORTABLE_EXECUTABLE_DIR) app.setPath('userData', path.join(process.env.PORTABLE_EXECUTABLE_DIR, 'Lu Downloader Veri')); // taşınabilir sürüm
 if (process.env.LU_DATA) app.setPath('userData', process.env.LU_DATA); // testler için
 if (process.platform === 'win32') app.setAppUserModelId('com.lu.downloader');
+app.commandLine.appendSwitch('enable-blink-features', 'LangAttributeAwareFormControlUI'); // saat kutuları Windows'un değil uygulamanın dilini izlesin (Türkçede "02:00 AM" yazmasın)
 if (!app.requestSingleInstanceLock()) app.exit(0); // açık olan pencereye haber verildi; ikinci kopya aynı kayıtlara dokunmadan hemen kapansın
 // Beklenmeyen bir hata indirmeleri durdurmasın: günlüğe yaz, çalışmayı sürdür.
 const report = (e) => {
@@ -107,6 +108,7 @@ function createWindow() {
     if (!quitting && m.settings.closeToTray && tray) { e.preventDefault(); win.hide(); }
   });
   win.on('session-end', () => m.hurry());
+  for (const e of ['show', 'restore', 'maximize', 'focus']) win.on(e, soon); // gizliyken birikenler hemen görünsün, yarım saniye eski liste durmasın
   win.on('closed', () => { win = null; uiReady = false; if (!quitting && !(m.settings.closeToTray && tray)) app.quit(); });
   lockDown(win);
 }
@@ -168,6 +170,14 @@ function notify(title, body, click) {
     const n = new Notification({ title, body: body.slice(0, 200).toWellFormed(), silent: !m.settings.sound, icon: path.join(__dirname, 'icon.png') });
     live.add(n); n.on('click', () => { live.delete(n); click && click(); }); n.on('close', () => live.delete(n)); n.on('failed', () => live.delete(n)); n.show();
   } catch (e) { report(e); }
+}
+
+/** Art arda bitenler bildirim yağdırmasın: ilki hemen çıkar, kalanı akış durunca tek bildirimde söylenir. */
+const flow = {};
+function notifyFlow(kind, title, name, many, click) {
+  if (!m.settings.notifications || (win && win.isFocused())) return;
+  const f = (flow[kind] ||= { n: -1 }); f.n++; clearTimeout(f.t); if (!f.n) notify(title, name, click);
+  f.t = setTimeout(() => { delete flow[kind]; if (f.n > 0 && !(win && win.isFocused())) notify(title, f.n > 1 ? many(f.n) : name, f.n > 1 ? showWindow : click); }, 4000);
 }
 
 // ── Hepsi bitince ────────────────────────────────────────
@@ -256,7 +266,7 @@ const headersOf = (b) => ({ Referer: b.referer, 'User-Agent': b.userAgent });
 /** Eklentinin istekleri. b.file: tarayıcının zaten indirmeye başladığı dosya; Lu alamayacaksa reddedilir ve tarayıcı sürdürür. */
 async function fromBrowser(url, b) {
   const s = m.settings, bad = (code) => Object.assign(new Error(), { code });
-  if (url === '/ping') return { ok: true, minKB: s.browserMinKB, skip: s.browserSkip, lang: tr() ? 'tr' : 'en', version: app.getVersion() };
+  if (url === '/ping') { metaDirty = true; return { ok: true, minKB: s.browserMinKB, skip: s.browserSkip, lang: tr() ? 'tr' : 'en', version: app.getVersion() }; } // "Bağlı" yazısı hemen görünsün
   if (url === '/batch') {
     const links = (Array.isArray(b.links) ? b.links : []).filter((u) => typeof u === 'string' && kindOf(u)).slice(0, 5000), by = b.cookies && typeof b.cookies === 'object' ? b.cookies : {};
     if (!links.length) return { ok: true, count: 0 };
@@ -398,8 +408,8 @@ app.whenReady().then(async () => {
   m.on('trash', (p) => shell.trashItem(p).catch(() => {}));
   m.on('tools', (p) => { send('tools', p); if (p.done) metaDirty = true; }); m.on('grab', (p) => send('grab', p));
   m.on('saveError', (e) => send('toast', { error: 'disk', message: e }));
-  m.on('done', (it) => { metaDirty = true; send('done', { id: it.id, name: it.name }); if (m.settings.notifications && !(win && win.isFocused())) notify(L('İndirme tamamlandı', 'Download complete'), it.name, () => { if (it.path) shell.showItemInFolder(it.path); }); });
-  m.on('failed', (it) => { if (m.settings.notifications && !(win && win.isFocused())) notify(L('İndirme başarısız', 'Download failed'), it.name, showWindow); });
+  m.on('done', (it) => { metaDirty = true; send('done', { id: it.id, name: it.name }); notifyFlow('done', L('İndirme tamamlandı', 'Download complete'), it.name, (n) => L(`${n} dosya daha indi`, `${n} more files downloaded`), () => { if (it.path) shell.showItemInFolder(it.path); }); });
+  m.on('failed', (it) => notifyFlow('failed', L('İndirme başarısız', 'Download failed'), it.name, (n) => L(`${n} dosya daha indirilemedi`, `${n} more files failed`), showWindow));
   m.on('idle', startCountdown);
   loadSecrets();
   phone = new Phone({ token: secret.phone, lang: () => (tr() ? 'tr' : 'en'), onLinks: fromPhone, status: () => [...m.tasks.keys()].map((id) => m.items.get(id)).filter(Boolean).slice(0, 20).map((i) => ({ name: i.name, done: i.size > 0 ? Math.min(1, i.downloaded / i.size) : null })) });

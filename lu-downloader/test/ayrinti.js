@@ -1,12 +1,12 @@
 'use strict';
 // Arayüzdeki her düğme, menü, pencere ve kısayol gerçek uygulamada denenir.
-// Çalıştır: xvfb-run -a node test/ayrinti.js liste|ayar|pencere|kotu|yenile [ekran görüntüsü klasörü]
+// Çalıştır: xvfb-run -a node test/ayrinti.js liste|ayar|pencere|kotu|yenile|goz [ekran görüntüsü klasörü]
 const { _electron } = require('playwright'); const assert = require('assert'); const fs = require('fs'); const os = require('os'); const path = require('path'); const { spawn } = require('child_process');
 const { server, sha, DATA, zipOf } = require('./helpers');
-const part = process.argv[2], port = { liste: 17961, ayar: 17964, pencere: 17967, kotu: 17970, yenile: 17973 }[part];
+const part = process.argv[2], port = { liste: 17961, ayar: 17964, pencere: 17967, kotu: 17970, yenile: 17973, goz: 17976 }[part];
 let bad = 0, good = 0;
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lu-ayrinti-')), data = path.join(root, 'veri'), dl = path.join(root, 'inen');
-const exe = process.env.LU_EXE || require('electron'), base = [...(process.env.LU_EXE ? [] : [path.join(__dirname, '..')]), '--no-sandbox'], env = { ...process.env, LU_DATA: data, LU_DOWNLOADS: dl, LANG: 'tr_TR.UTF-8' };
+const exe = process.env.LU_EXE || require('electron'), base = [...(process.env.LU_EXE ? [] : [path.join(__dirname, '..')]), '--no-sandbox'], env = { ...process.env, LU_DATA: data, LU_DOWNLOADS: dl, LANG: part === 'goz' ? 'en_US.UTF-8' : 'tr_TR.UTF-8' }; // goz: İngilizce sistemde Türkçe arayüz
 
 async function open(args = []) {
   const app = await _electron.launch({ executablePath: exe, args: [...base, ...args], env }), w = await app.firstWindow(), errs = [];
@@ -135,7 +135,7 @@ const parts = {
       const f = (await u.named('Deneme')).id; await call('pause', [f]); await wait(async () => (await u.named('Deneme')).status === 'paused'); await w.waitForTimeout(700); await w.evaluate((id) => { Object.assign(S.items.get(id), { subs: [{ lang: 'tr', auto: true }, { lang: 'en', bad: true }, { lang: '' }] }); S.sel = new Set([id]); paintDetail(); }, f); assert.match(await w.innerText('.det, #detail, [data-id] dl'), /Altyazı\s+Türkçe \(otomatik\), İngilizce \(alınamadı\), Dili belirsiz/);
       await call('remove', has((await u.items()).map((i) => i.id))); await call('setSettings', { subs: true, subLang: 'tr', subLang2: 'en', subsMode: 'file', maxConcurrent: 3 }); s.delay = 0; void mesgul;
     });
-    await t(u, 'eklenti bağlantı noktası dolu olunca uyarıyor', async () => { const net = require('net'), x = net.createServer().listen(port + 90, '127.0.0.1'); await tab('Tarayıcı'); await w.fill('[data-k=bridgePort]', String(port + 90)); await w.press('[data-k=bridgePort]', 'Tab'); await wait(async () => (await meta()).bridge.error); x.close(); await call('setSettings', { bridgePort: port }); await wait(async () => !(await meta()).bridge.error); });
+    await t(u, 'eklenti bağlantı noktası dolu olunca uyarıyor', async () => { const net = require('net'), x = net.createServer().listen(port + 90, '127.0.0.1'); await tab('Tarayıcı'); await w.fill('[data-k=bridgePort]', String(port + 90)); await w.press('[data-k=bridgePort]', 'Tab'); await wait(async () => (await meta()).bridge.error); await w.waitForSelector('.f:has([data-k=bridgePort]) small:has-text("Bağlantı noktası kullanımda")'); x.close(); await call('setSettings', { bridgePort: port }); await wait(async () => !(await meta()).bridge.error); });
     return u;
   },
   async pencere(s) {
@@ -155,6 +155,13 @@ const parts = {
       eq(await drop({ 'text/uri-list': s.url + '/bırak.zip' }), true); await u.w.waitForSelector('.modal .st:has-text("MB")'); eq(await u.w.locator('.dropz').count(), 0); await u.esc(); await drop({}, [['liste.txt', `${s.url}/a1.zip\n${s.url}/a2.zip`]]); await u.w.waitForSelector('.tbl label:nth-child(2)'); await drop({ 'text/plain': s.url + '/a3.zip' }); await u.w.waitForSelector('.tbl label:nth-child(3)');
     });
     await t(u, 'pano izleme: uygulama açıkken bildirim, içindekini ekleme', async () => { await u.app.evaluate(({ BrowserWindow }) => { const b = BrowserWindow.getAllWindows()[0]; b.focus(); b.isFocused = () => true; }); await u.app.evaluate(({ clipboard }, x) => clipboard.writeText(x), `bak ${s.url}/pano1.zip ve ${s.url}/pano2.pdf`); await u.toast('2 bağlantı kopyaladın'); await u.w.click('.toast .link'); await u.w.waitForSelector('.tbl label:nth-child(2)'); await u.esc(); await u.app.evaluate(({ clipboard }) => clipboard.writeText('https://haber.test/yazi')); await u.w.waitForTimeout(1500); eq(await u.w.locator('.toast').count(), 0); });
+    await t(u, 'gizliyken bitenler pencere açılır açılmaz görünüyor', async () => {
+      const id = await u.add(s.url + '/gizli.zip', { paused: true }), yazi = () => u.w.evaluate((x) => rows.get(x)?.innerText || '', id); await wait(async () => /Duraklatıldı/.test(await yazi())); const once = (await u.meta()).stats.count;
+      await u.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].hide()); await u.call('resume', [id]); await wait(async () => (await u.meta()).stats.count > once); await new Promise((r) => setTimeout(r, 600)); assert.match(await yazi(), /Duraklatıldı/);
+      // Gösterme, yarım saniyelik turun hemen ardına denk getirilir: eski içeriğin en uzun kalacağı an.
+      const acildi = await u.app.evaluate(({ BrowserWindow }) => new Promise((r) => { const p = BrowserWindow.getAllWindows()[0], real = p.isVisible; p.isVisible = () => { p.isVisible = real; setTimeout(() => { r(Date.now()); p.show(); }, 30); return false; }; }));
+      await wait(async () => /Tamamlandı/.test(await yazi()), 3000); const ms = Date.now() - acildi; assert.ok(ms < 300, `${ms} ms eski içerik göründü`); await u.call('remove', [id]);
+    });
     await t(u, 'mini pencere', async () => { const [p] = await Promise.all([u.app.waitForEvent('window'), u.call('setSettings', { miniWindow: true })]); await p.waitForSelector('#s:has-text("KB/sn")'); eq([await p.getAttribute('#o', 'title'), await p.getAttribute('#x', 'aria-label')], ['Aç', 'Kapat']); await p.evaluate((x) => { const d = new DataTransfer(); d.setData('text/plain', x); window.dispatchEvent(new DragEvent('drop', { dataTransfer: d, cancelable: true })); }, s.url + '/mini.zip'); await u.w.waitForSelector('.modal .st:has-text("MB")'); await u.esc(); await p.click('#x').catch(() => {}); await wait(async () => !(await u.meta()).settings.miniWindow); });
     await t(u, 'pencere içeriği çökünce geri geliyor', async () => { const id = await u.add(s.url + '/cokme.zip'); await wait(async () => (await u.named('cokme'))?.status === 'completed'); const again = u.app.context().waitForEvent('page', { timeout: 3000 }).catch(() => null); await u.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer()); await again; await wait(() => u.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.executeJavaScript('S.items.size').catch(() => 0))); void id; });
     await u.quit(); eq(fs.readdirSync(data).filter((f) => f.includes('bozuk')), []);
@@ -232,6 +239,150 @@ const parts = {
       await w.fill('[name=url]', s.url + '/inerken.zip?yeni'); await not('kaldığı yerden sürecek'); s.delay = 0; await w.click('.modal .go'); await bitti('inerken.zip'); assert.match((await named('inerken')).url, /yeni$/);
     });
     baska.close(); kisa.close(); return u;
+  },
+  /** Göze batan küçük kusurlar: hazır bir listede gerçek fare ve klavyeyle. */
+  async goz(s) {
+    const kayit = (n, o) => ({ id: 'k' + n, kind: 'http', url: `https://ornek.com/${n}`, name: `kayıt ${n}.zip`, category: 'archives', dir: root, path: path.join(root, `kayıt ${n}.zip`), queue: 'main', status: 'completed', size: 5e6, downloaded: 5e6, segments: [], headers: {}, mirrors: [], error: null, added: 1, finished: Date.now() - n * 6e4, order: n, ...o });
+    const f = path.join(data, 'state.json'), st = JSON.parse(fs.readFileSync(f, 'utf8')); fs.writeFileSync(f, JSON.stringify({ ...st, items: Array.from({ length: 40 }, (_, n) => kayit(n + 10)) })); for (let n = 10; n < 50; n++) fs.writeFileSync(path.join(root, `kayıt ${n}.zip`), 'x');
+    const u = await open(), { w, wait, named, call } = u, ms = (n) => w.waitForTimeout(n);
+    /** Düğmeye basar, arada olanı bekler, sonra bırakır: yavaş bir tık. */
+    const basili = async (q, arada) => { const b = await w.locator(q).boundingBox(); await w.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await w.mouse.down(); await arada(); await w.mouse.up(); };
+    await t(u, 'indirme sürerken alt çubuğun ve sol menünün tıkları kaybolmuyor', async () => {
+      s.delay = 60; s.chunk = 16384; await u.add(s.url + '/akan.zip', { connections: 4 }); await wait(() => w.evaluate(() => S.speed > 0)); const hiz = () => w.innerText('.stat .big');
+      await basili('.stat [data-a=done]', async () => { const a = await hiz(); await wait(async () => (await hiz()) !== a); }); await w.waitForSelector('.menu', { timeout: 1500 }); await u.esc();
+      await basili('.rail [data-a=stats]', async () => { await u.add(s.url + '/sayi.zip', { paused: true }); await wait(async () => (await w.innerText('[data-v=all] em')) === '42'); }); await w.waitForSelector('.kpi', { timeout: 1500 });
+    });
+    /** Listede bütünüyle görünen en alttaki satır. */
+    const enAlt = () => w.evaluate(() => { const l = $('.list').getBoundingClientRect(); return $$('.row').map((r) => [r.dataset.id, r.getBoundingClientRect()]).filter(([, q]) => q.bottom <= l.bottom + 1).sort((a, b) => b[1].top - a[1].top).map(([id, q]) => ({ id, name: S.items.get(id).name, x: q.x + 90, y: q.y + 20 }))[0]; });
+    const secili = () => w.evaluate(() => ({ cur: shown.findIndex((i) => i.id === S.cur), n: S.sel.size }));
+    const tepe = () => w.evaluate(() => { S.q = $('#q').value = ''; S.sel.clear(); S.cur = null; $('.list').scrollTop = 0; draw2(); $('.list').focus(); }), asagi = async (n) => { for (let i = 0; i < n; i++) await u.key('ArrowDown'); };
+    await t(u, 'en alttaki satırda çift tık açıyor; paneldeki yazıya çift tık açmıyor', async () => {
+      await tepe(); await u.log(); const r = await enAlt(); await w.mouse.dblclick(r.x, r.y); await wait(async () => (await u.log()).some((x) => x[0] === 'open' && x[1].endsWith(r.name)), 2500);
+      await ms(600); await w.locator('.det dd').nth(4).dblclick(); await ms(200); eq(await u.log(), []); await w.evaluate(() => getSelection().empty());
+    });
+    await t(u, 'seçilen alt satır ayrıntı panelinin arkasında kalmıyor', async () => {
+      await tepe(); const q = await enAlt(); await w.mouse.click(q.x, q.y); await ms(150); eq(await w.evaluate((id) => { const a = $(`.row[data-id="${id}"]`)?.getBoundingClientRect(), l = $('.list').getBoundingClientRect(); return !!a && !$('.det').hidden && a.bottom <= l.bottom + 1 && a.top >= l.top - 1; }, q.id), true);
+    });
+    await t(u, 'silince ok tuşu listenin başına değil, silinenin yerine gidiyor', async () => {
+      await tepe(); await asagi(21); eq((await secili()).cur, 20); await u.key('Delete'); await w.click('.modal .go'); await wait(async () => (await secili()).cur < 0); await u.key('ArrowDown'); eq((await secili()).cur, 20);
+    });
+    await t(u, 'Shift+tıktan sonra Shift+ok seçimi ucundan büyütüyor', async () => {
+      await tepe(); const l = await w.locator('.list').boundingBox(), tik = (n) => w.mouse.click(l.x + 90, l.y + 20 + 60 * n); await tik(0); await w.keyboard.down('Shift'); await tik(3); await w.keyboard.up('Shift'); eq((await secili()).n, 4); await u.key('Shift+ArrowDown'); eq((await secili()).n, 5);
+    });
+    const tab = async (p) => { await u.clear(); await w.click('.rail [data-a=settings]'); await w.click(`[data-p="${p}"]`); await w.waitForSelector(`.nav.on[data-p="${p}"]`); }, odak = () => w.evaluate(() => { const { p, k, a, f } = document.activeElement.dataset; return p || k || a || f || document.activeElement.tagName; });
+    const boy = async (W, H) => { await u.app.evaluate(({ BrowserWindow }, z) => BrowserWindow.getAllWindows().find((x) => x.isResizable()).setContentSize(...z), [W, H]); await w.waitForFunction((x) => Math.abs(innerWidth - x) < 3, W); await ms(80); };
+    await t(u, 'ayarlar açılıp sekme değişince arkadaki liste başa sarmıyor', async () => {
+      await tepe(); await w.evaluate(() => { $('.list').scrollTop = 900; }); await tab('Video'); await tab('Genel'); await u.clear(); eq(await w.evaluate(() => $('.list').scrollTop), 900);
+    });
+    await t(u, 'ayarlar: klavye odağı ve kaydırma, sekmede, anahtarda ve kapanınca yerinde kalıyor', async () => {
+      await w.focus('.rail [data-a=settings]'); await u.key('Enter'); await w.focus('[data-p="İndirme"]'); await u.key('Enter'); await w.waitForSelector('[data-k=maxConcurrent]'); await ms(100); eq(await odak(), 'İndirme');
+      const top = () => w.evaluate(() => $('.set section').scrollTop); await w.evaluate(() => { $('.set section').scrollTop = 30; }); await w.focus('[data-k=autoConnections]'); const y = await top(); assert.ok(y > 0); await u.key('Space'); await w.waitForSelector('[data-k=connections]'); await ms(100); eq([await odak(), await top()], ['autoConnections', y]); await u.key('Space'); await u.esc(); eq(await odak(), 'settings');
+    });
+    await t(u, 'açık ayarlar: eklenti bağlanınca "Bağlı" yazıyor', async () => {
+      await tab('Tarayıcı'); await w.waitForSelector('h4:has-text("Bağlı değil")'); const { token } = JSON.parse(fs.readFileSync(path.join(data, 'bridge.json'))); await fetch(`http://127.0.0.1:${port}/ping`, { method: 'POST', headers: { 'x-lu-token': token }, body: '{}' }); await w.waitForSelector('h4:text-is("Tarayıcı eklentisi: Bağlı")', { timeout: 2500 });
+    });
+    await t(u, 'açık ayarlar: yeni sürüm hazır olunca kurma düğmesi geliyor', async () => {
+      await tab('Genel'); await u.app.evaluate(({ BrowserWindow }) => { for (const x of BrowserWindow.getAllWindows()) x.webContents.send('lu', 'update', { status: 'ready', version: '9.9.9' }); }); await w.waitForSelector('.modal .upin', { timeout: 2500 });
+    });
+    await t(u, 'açık ayarlar: mini pencere kendi düğmesiyle kapanınca anahtarı da kapanıyor', async () => {
+      await call('setSettings', { miniWindow: true }); await tab('Genel'); eq(await w.isChecked('[data-k=miniWindow]'), true); const m = await wait(() => u.app.windows().find((x) => x.url().endsWith('mini.html'))); await m.click('#x'); await wait(async () => !(await w.isChecked('[data-k=miniWindow]')), 2500);
+    });
+    await t(u, 'kayıtlı tarama bitince bulduğu dosya sayısı görünüyor', async () => {
+      s.route = (q, r) => { if (q.url !== '/sayfa/') return false; setTimeout(() => { r.setHeader('Content-Type', 'text/html'); r.end('<a href="a1.zip">a</a><a href="b1.zip">b</a>'); }, 500); return true; }; await w.click('[data-a=grab]'); await w.fill('.modal [name=url]', s.url + '/sayfa/'); await w.selectOption('.modal [name=every]', '24'); await w.click('.modal .go');
+      await w.waitForSelector('.proj:has-text("2 dosya bulundu")', { timeout: 4000 }); s.route = null; await call('removeProject', (await u.meta()).projects[0].id);
+    });
+    await t(u, 'site tarayıcı: tararken düğme "Durdur" kalıyor, adres boşken "Tara" kutuya götürüyor', async () => {
+      s.route = (q, r) => { if (q.url !== '/bekle/') return false; setTimeout(() => r.end(), 2500); return true; }; await w.click('[data-a=grab]'); await w.click('.modal .go'); eq(await w.evaluate(() => document.activeElement.name), 'url');
+      await w.fill('.modal [name=url]', s.url + '/bekle/'); await w.click('.modal .go'); await w.waitForSelector('.modal .go:text-is("Durdur")'); await w.selectOption('.modal [name=every]', '24'); eq(await w.innerText('.modal .go'), 'Durdur'); await w.click('.modal .go'); await w.waitForSelector('.modal .go:text-is("Kaydet ve tara")'); s.route = null;
+    });
+    await t(u, 'küçük pencerede eklenen kategori görünüyor, adı hemen yazılabiliyor', async () => {
+      await boy(760, 480); try { await tab('Kategoriler'); const n = await w.locator('[data-c]').count(); await w.click('.addc'); await wait(async () => (await w.locator('[data-c]').count()) === n + 1); await ms(100); eq(await odak(), 'name');
+        eq(await w.evaluate(() => { const a = $$('[data-c]').pop(), q = a.getBoundingClientRect(), z = $('.set section').getBoundingClientRect(); return a.contains(document.activeElement) && q.top >= z.top && q.bottom <= z.bottom; }), true); } finally { await boy(1180, 760); }
+    });
+    await t(u, 'bakılan kategori silinince liste boş kalmıyor, "Tümü" açılıyor', async () => {
+      const id = (await u.meta()).categories.at(-1).id; await u.clear(); await w.click(`[data-v="c:${id}"]`); eq(await w.locator('.row').count(), 0); await tab('Kategoriler'); await w.click(`[data-c="${id}"] [data-del]`); await w.waitForSelector(`[data-c="${id}"]`, { state: 'detached' }); await u.clear(); eq([await w.locator('.nav.on[data-v=all]').count(), await w.locator('.row').count() > 0], [1, true]);
+    });
+    await t(u, 'eksik yazılan site girişi + düğmesiyle silinmiyor', async () => {
+      await tab('Ağ'); await w.fill('[data-l=""] [data-f=host]', 'ornek.com'); await w.click('.addl'); await ms(200); eq([await w.inputValue('[data-l=""] [data-f=host]'), await odak()], ['ornek.com', 'user']); await w.fill('[data-l=""] [data-f=user]', 'ali'); await w.click('.addl'); await w.waitForSelector('[data-l]:not([data-l=""]) [data-f=host]'); await ms(100); eq(await odak(), 'host'); await call('setLogins', []);
+    });
+    const ekle = async (url, sel = '.st:has-text("MB")') => { await u.clear(); await w.click('.bar [data-a=add]'); await w.fill('[name=links]', url); await w.waitForSelector(sel); };
+    await t(u, 'ekleme penceresi: bağlantı değişip hemen Ctrl+Enter basılınca eskisi eklenmiyor', async () => {
+      s.delay = 0; await ekle(s.url + '/eski-bag.zip'); await w.fill('[name=links]', s.url + '/yeni-bag.zip'); await u.key('Control+Enter'); await ms(200); eq(await named('eski-bag'), undefined); await w.waitForSelector('.modal .go:not(:disabled)'); await w.focus('[name=links]'); await u.key('Control+Enter'); await wait(() => named('yeni-bag')); eq(await named('eski-bag'), undefined);
+    });
+    await t(u, 'ekleme penceresi: bağlantı eklenince seçilen kategori, kuyruk, klasör ve işaretler korunuyor', async () => {
+      const q = await call('setQueue', { name: 'Gece', max: 1, active: true, schedule: { on: false, from: '02:00', to: '08:00', days: [1] } }); await wait(() => w.evaluate((id) => S.meta.queues.some((x) => x.id === id), q));
+      const alan = () => w.evaluate(() => [...['cat', 'queue', 'dir', 'conn', 'limit'].map((k) => $(`.modal [name=${k}]`).value), $('.modal details').open]), sec = async () => { await w.selectOption('[name=cat]', 'music'); await w.selectOption('[name=queue]', q); await u.pick(root); await w.click('.modal .dir'); await w.waitForFunction(() => $('[name=dir]').value); await w.click('summary'); await w.fill('[name=conn]', '3'); await w.fill('[name=limit]', '77'); }, dogru = ['music', q, root, '3', '77', true];
+      await ekle(s.url + '/kor1.zip'); await sec(); await w.fill('[name=links]', `${s.url}/kor1.zip\n${s.url}/kor2.zip\n${s.url}/kor3.zip`); await w.waitForSelector('.tbl label:nth-child(3)'); eq(await alan(), dogru);
+      await w.locator('.tbl input').nth(1).uncheck(); await w.fill('[name=links]', `${s.url}/kor1.zip\n${s.url}/kor2.zip\n${s.url}/kor3.zip\n${s.url}/kor4.zip`); await w.waitForSelector('.tbl label:nth-child(4)'); eq([await alan(), await w.locator('.tbl input').evaluateAll((l) => l.map((x) => x.checked))], [dogru, [true, false, true, true]]); await u.esc(); await call('removeQueue', q);
+    });
+    const ara = async (x) => { await w.fill('#q', x); await ms(60); return w.evaluate(() => shown.map((i) => i.name)); };
+    await t(u, 'arama büyük küçük harfi ve İ, I, ı, i farkını gözetmiyor', async () => {
+      const ad = ['WINDOWS.ISO', 'Iğdır GEZİSİ.pdf']; for (const [n, name] of ad.entries()) await u.add(`${s.url}/harf${n}`, { name, keepName: true, paused: true }); await wait(() => named('Iğdır'));
+      for (const [x, y] of [['iso', ad[0]], ['windows', ad[0]], ['iğdır', ad[1]], ['IĞDIR', ad[1]], ['gezisi', ad[1]]]) eq([x, await ara(x)], [x, [y]]); await ara('');
+    });
+    await t(u, 'aramada görünmeyen satırlar seçili kalmıyor, Sil onları silmiyor', async () => { await tepe(); await u.key('Control+a'); eq(await ara('kayıt 12'), ['kayıt 12.zip']); eq((await secili()).n, 1); await ara(''); });
+    await t(u, 'arama sonucu listenin başından görünüyor; sonuç yoksa nedenini yazıyor', async () => { await tepe(); await w.evaluate(() => { $('.list').scrollTop = 900; }); await ara('kayıt'); eq(await w.evaluate(() => $('.list').scrollTop), 0); eq(await ara('yok böyle bir şey'), []); eq(await w.innerText('.empty h2'), 'Bu görünümde aramana uyan indirme yok'); await ara(''); });
+    await t(u, 'komut arama: ok tuşuyla inilen satır kutuda görünüyor, yazı kutusu kaybolmuyor, sonuç yoksa yazıyor', async () => {
+      await boy(760, 480); try { await u.key('Control+k'); await asagi(11); await ms(60); eq(await w.evaluate(() => { const k = $('.pal .body').getBoundingClientRect(), ic = (e) => { const r = e.getBoundingClientRect(); return r.top >= k.top && r.bottom <= k.bottom + 1; }; return [ic($('.pal .on')), ic($('.pal input'))]; }), [true, true]); await w.keyboard.type('zzzz'); eq(await w.innerText('.pal .l'), 'Sonuç yok'); } finally { await boy(1180, 760); }
+    });
+    await t(u, 'komut aramadan seçilen indirme listede görünüyor, açık arama onu saklamıyor', async () => {
+      await tepe(); await ara('windows'); await u.key('Control+k'); await w.keyboard.type('kayıt 15'); await u.key('Enter'); await ms(150); eq(await w.evaluate(() => { const r = $('.row.sel')?.getBoundingClientRect(), l = $('.list').getBoundingClientRect(); return [$('.row.sel b')?.textContent, !!r && r.top >= l.top - 1 && r.bottom <= l.bottom + 1, $('#q').value]; }), ['kayıt 15.zip', true, '']);
+    });
+    await t(u, 'kesilen yazının tamamı ipucunda', async () => { await w.click('[data-a=newq]'); const ad = 'Gece inecek çok uzun adlı kuyruk listesi'; await w.fill('.modal [name=name]', ad); await w.click('.modal .go'); const n = w.locator(`.nav:has-text("${ad}") span`); await n.hover(); eq(await n.getAttribute('title'), ad); await w.hover('.nav[data-v=all] span'); eq(await w.getAttribute('.nav[data-v=all] span', 'title'), null); await call('removeQueue', (await u.meta()).queues.at(-1).id); });
+    await t(u, 'menüyü açan düğmeye ikinci tık menüyü kapatıyor, üçüncüsü yeniden açıyor', async () => { for (const q of ['.bar [data-a=more]', '.stat [data-a=done]']) for (const n of [1, 0, 1, 0]) { await w.click(q); await ms(60); eq(await w.locator('.menu').count(), n); } });
+    await t(u, 'menüden Shift+Tab ile çıkınca menü açık kalmıyor', async () => { await w.click('.bar [data-a=more]'); await u.key('Shift+Tab'); eq(await w.locator('.menu').count(), 0); });
+    await t(u, 'kota dolmuşken durdurulan kuyrukta bekleyen satırın yazısı değişiyor', async () => {
+      s.delay = 0; await call('setSettings', { quota: { on: true, mb: 1, hours: 1 } }); const a = await u.add(s.url + '/kota1.zip'); await wait(async () => (await u.meta()).quotaUntil); const b = await u.add(s.url + '/kota2.zip'), yazi = () => w.evaluate((id) => rows.get(id)?.innerText || '', b);
+      await tepe(); await wait(async () => /Sırada/.test(await yazi())); await ms(1200); await call('setQueueActive', 'main', false); try { await wait(async () => /Kuyruk dur/.test(await yazi()), 3000); } finally { await call('remove', [a, b]); await call('setQueueActive', 'main', true); await call('setSettings', { quota: { on: false, mb: 1000, hours: 1 } }); }
+    });
+    const birak = (url) => w.evaluate((x) => { const d = new DataTransfer(); if (x) d.setData('text/uri-list', x); else d.items.add(new File(['x'], 'resim.png', { type: 'image/png' })); dispatchEvent(new DragEvent('drop', { cancelable: true, dataTransfer: d })); }, url);
+    await t(u, 'yeni bağlantı penceresine bırakılan bağlantı ikinci pencere açmadan kutuya yazılıyor', async () => {
+      s.route = (q, r) => { if (!/olu/.test(q.url)) return false; r.writeHead(403); r.end(); return true; }; const id = await u.add(s.url + '/olu.zip'); await tepe(); await w.click(`.row[data-id="${id}"] [data-r=renew]`, { timeout: 15000 }); await w.waitForSelector('.modal [name=url]'); s.route = null;
+      await birak(s.url + '/taze.zip'); await wait(() => w.evaluate(() => $('.modal [name=url]').value || document.querySelectorAll('.modal').length > 1)); eq([await u.modal(), await w.inputValue('.modal [name=url]')], [1, s.url + '/taze.zip']); await u.clear(); await call('remove', [id]);
+    });
+    await t(u, 'içinde bağlantı olmayan bir şey bırakınca sessiz kalmıyor', async () => { await birak(''); await w.waitForSelector('.toast:has-text("Bağlantı bulunamadı")', { timeout: 2000 }); });
+    await t(u, 'art arda biten dosyalar tek tek bildirim yağdırmıyor', async () => {
+      await u.app.evaluate(({ Notification, BrowserWindow }) => { globalThis.nt = []; Notification.isSupported = () => true; Notification.prototype.show = function () { globalThis.nt.push(`${this.title}: ${this.body}`); }; for (const x of BrowserWindow.getAllWindows()) x.isFocused = () => false; }); const nt = () => u.app.evaluate(() => globalThis.nt);
+      const veri = s.data; s.data = DATA.subarray(0, 5000); const bitti = (n) => wait(async () => (await u.items()).filter((i) => /^sel\d/.test(i.name) && i.status === 'completed').length === n, 20000); await call('addMany', Array.from({ length: 20 }, (_, i) => ({ url: `${s.url}/sel${i}.zip` })), {}); await bitti(20); await wait(async () => (await nt()).length > 1, 9000); await ms(400);
+      const l = await nt(); eq([l.length, l[1]], [2, 'İndirme tamamlandı: 19 dosya daha indi']); await u.add(s.url + '/sel20.zip'); await bitti(21); await wait(async () => (await nt()).length === 3, 2000); eq((await nt())[2], 'İndirme tamamlandı: sel20.zip'); s.data = veri; await call('remove', (await u.items()).filter((i) => /^sel/.test(i.name)).map((i) => i.id));
+    });
+    await t(u, 'boyut ve hız dört haneye çıkmıyor', async () => { eq(await w.evaluate(() => [999.4, 999.6, 1000].map((x) => [fmtSize(x * 1048576), fmtSpeed(x * 1024)])), [['999 MB', '999 KB/sn'], ['0,98 GB', '0,98 MB/sn'], ['0,98 GB', '0,98 MB/sn']]); });
+    await t(u, 'bitmemiş indirme silinirken inen kısmın da gideceği yazıyor', async () => {
+      s.delay = 100; s.chunk = 16384; const id = await u.add(s.url + '/yarida.zip'); await wait(async () => (await named('yarida'))?.downloaded > 0); await call('pause', [id]); await wait(async () => (await named('yarida')).status === 'paused'); s.delay = 0; s.chunk = 65536;
+      await tepe(); await w.click(`.row[data-id="${id}"]`); await u.key('Delete'); await w.waitForSelector('.modal .go'); eq((await w.innerText('.modal .body')).trim(), 'Bitmemiş indirmenin inen kısmı da silinir.'); await w.click('.modal .go'); await wait(async () => !(await named('yarida')));
+    });
+    await t(u, 'geri sayım, istatistik sayısı ve İngilizce silme sorusu düzgün yazılıyor', async () => {
+      for (const [act, son] of [['shutdown', 'bilgisayar kapanacak'], ['sleep', 'bilgisayar uyku moduna geçecek'], ['quit', 'uygulama kapanacak']]) {
+        await u.app.evaluate(({ BrowserWindow }, a) => { for (const p of BrowserWindow.getAllWindows()) p.webContents.send('lu', 'countdown', { left: 58, act: a }); }, act); await w.waitForSelector('.count'); eq((await w.innerText('.count')).split(/\s+/).join(' '), `58 saniye sonra ${son}`); await u.clear();
+      }
+      eq(await w.evaluate(() => { const c = S.meta.stats.count; S.meta.stats.count = 1234567; statsDialog(); S.meta.stats.count = c; return $$('.kpi b')[1].textContent; }), '1.234.567'); await u.clear();
+      await tepe(); await u.key('Control+a'); eq(await w.evaluate(() => { LANG = 'en'; try { removeDialog([...S.sel]); return $('.modal h2 span,.modal h2').textContent.trim(); } finally { LANG = 'tr'; } }), `Delete ${await w.evaluate(() => S.sel.size)} downloads?`);
+    });
+    await t(u, 'ayrıntıda hatanın ham kodu değil ne yapılacağı yazıyor, teknik metin ipucunda', async () => {
+      const durum = (error) => w.evaluate((e) => { const i = { ...shown[0], id: 'ham', status: 'error', error: e }; S.items.set('ham', i); S.sel = new Set(['ham']); paintDetail(); const d = $('.det dd'), o = [d.textContent, d.title]; S.items.delete('ham'); S.sel.clear(); drawDetail(); return o; }, error);
+      const [yazi, ipucu] = await durum({ code: 'dns', message: 'getaddrinfo ENOTFOUND ornek.com' }); eq(yazi, 'Site bulunamadı, internet bağlantını ve adresi kontrol et'); assert.match(ipucu, /ENOTFOUND/); eq((await durum({ code: 'media', message: 'Video kaldırılmış' }))[0], 'Video indirilemedi: Video kaldırılmış');
+    });
+    await t(u, 'klavyeyle listeye gelince odak halkası görünüyor, satır seçilince satır yetiyor', async () => {
+      await tepe(); await w.focus('#q'); await wait(async () => { await u.key('Tab'); return w.evaluate(() => document.activeElement.matches('.list')); }); const halka = () => w.evaluate(() => getComputedStyle($('.list')).outlineStyle); eq(await halka(), 'solid'); await u.key('ArrowDown'); eq([(await secili()).n, await halka()], [1, 'none']); await u.key('Escape'); eq([(await secili()).n, await halka()], [0, 'none']);
+    });
+    await t(u, 'hareketi azalt açıkken anahtar da kaymıyor', async () => { await w.emulateMedia({ reducedMotion: 'reduce' }); try { await tab('Genel'); eq(await w.evaluate(() => [...document.querySelectorAll('*')].flatMap((e) => ['', ':before', ':after'].map((p) => getComputedStyle(e, p)).filter((s) => s.transitionDuration.split(',').some((x) => parseFloat(x) > 0))).length), 0); } finally { await w.emulateMedia({ reducedMotion: 'no-preference' }); } });
+    await t(u, 'yüksek karşıtlıkta seçim, anahtar, gün ve grafik görünüyor', async () => {
+      // Kutunun (m piksel dışına taşarak) alınan görüntüsündeki farklı renk sayısı; yazılar sayılmasın diye soldan yalnızca verilen oranına bakılır.
+      const renk = async (l, en = 1, m = 0) => { const k = await l.boundingBox(), clip = { x: k.x - m, y: k.y - m, width: k.width * en + 2 * m, height: k.height + 2 * m }; return w.evaluate(async (b) => { const i = await createImageBitmap(new Blob([Uint8Array.from(atob(b), (c) => c.charCodeAt(0))])), c = new OffscreenCanvas(i.width, i.height).getContext('2d'); c.drawImage(i, 0, 0); return new Set(new Uint32Array(c.getImageData(0, 0, i.width, i.height).data.buffer)).size; }, (await w.screenshot({ clip })).toString('base64')); };
+      await w.emulateMedia({ forcedColors: 'active' }); try {
+        await tepe(); await asagi(2); assert.ok(await renk(w.locator('.row.sel'), 0.02) > 1, 'seçili satır'); assert.equal(await renk(w.locator('.row:not(.sel)').first(), 0.02), 1, 'seçili olmayan satır düz kalmalı'); assert.ok(await renk(w.locator('.rail .nav.on'), 0.04) > 1, 'açık görünüm');
+        await tab('Genel'); for (const on of [true, false]) assert.ok(await renk(w.locator(`.modal .sw:has(input${on ? ':checked' : ':not(:checked)'}) i`).first(), 1, 3) > 2, `anahtar ${on ? 'açık' : 'kapalı'}`); assert.ok(await renk(w.locator('.modal .nav.on'), 0.04) > 1, 'açık sekme'); await u.clear();
+        await w.click('[data-a=newq]'); await w.locator('.modal .sw').first().click(); assert.ok(await renk(w.locator('.days label').first(), 0.1, 3) > 1, 'seçili gün'); await u.clear(); await w.click('[data-a=stats]'); assert.ok(await renk(w.locator('.bars i').last(), 1, 3) > 1, 'grafik');
+      } finally { await w.emulateMedia({ forcedColors: 'none' }); }
+    });
+    await t(u, 'saat kutuları Türkçe arayüzde 24 saat gösteriyor', async () => {
+      await w.click('[data-a=newq]'); await w.locator('.modal .sw').first().click(); const c = await w.context().newCDPSession(w), kutu = JSON.stringify(await c.send('DOM.getDocument', { depth: -1, pierce: true })); await c.detach(); assert.match(kutu, /datetime-edit-hour-field/); assert.doesNotMatch(kutu, /datetime-edit-ampm-field/);
+    });
+    await t(u, 'kota başka gün bitiyorsa çubukta günü de yazıyor', async () => {
+      const yazi = (d) => w.evaluate((x) => { const q = S.meta.quotaUntil; S.meta.quotaUntil = x; renderStat(); const s = $('[data-a=quota]').textContent; S.meta.quotaUntil = q; renderStat(); return s; }, d.getTime()), ay = (d) => d.toLocaleString('tr', { month: 'short' });
+      const son = new Date(Date.now() + 12 * 864e5), bu = new Date(new Date().setHours(23, 59)); assert.ok((await yazi(son)).includes(`${son.getDate()} ${ay(son)}`), await yazi(son)); assert.ok(!(await yazi(bu)).includes(ay(bu)), await yazi(bu));
+    });
+    return u;
   },
 };
 (async () => {

@@ -1,7 +1,7 @@
 'use strict';
-const S = { items: new Map(), sel: new Set(), view: 'all', q: '', sort: { k: 'order', d: -1 }, meta: null, history: [], speed: 0, active: 0, anchor: null };
+const S = { items: new Map(), sel: new Set(), view: 'all', q: '', sort: { k: 'order', d: -1 }, meta: null, history: [], speed: 0, active: 0, anchor: null, cur: null, at: 0 };
 const ROW = 60, rows = new Map();
-let shown = [], countModal = null;
+let shown = [], countModal = null, pressed = null;
 
 const VIEWS = { all: () => true, active: (i) => ['downloading', 'verifying'].includes(i.status), waiting: (i) => ['queued', 'paused'].includes(i.status), done: (i) => i.status === 'completed', failed: (i) => i.status === 'error' };
 const test = (v) => VIEWS[v] || (v.startsWith('c:') ? (i) => i.category === v.slice(2) : (i) => i.queue === v.slice(2) && i.status !== 'completed');
@@ -19,7 +19,7 @@ function statusText(i) {
   if (i.status === 'completed') return T('Tamamlandı');
   if (i.status === 'verifying') return T('Doğrulanıyor');
   if (i.status === 'paused') return T('Duraklatıldı');
-  if (i.status === 'queued') return i.behind ? T('Site ikinci indirmeye izin vermedi, öteki bitince başlar') : i.retryAt > Date.now() ? T('Yeniden denenecek') : (S.meta.queues.find((q) => q.id === i.queue) || {}).active === false ? T('Kuyruk durduruldu') : T('Sırada');
+  if (i.status === 'queued') return i.behind ? T('Site ikinci indirmeye izin vermedi, öteki bitince başlar') : i.retryAt > Date.now() ? [errText(i.error), T('Yeniden denenecek')].filter(Boolean).join(' · ') : (S.meta.queues.find((q) => q.id === i.queue) || {}).active === false ? T('Kuyruk durdu') : T('Sırada');
   if (i.phase === 'merging') return T('Birleştiriliyor'); if (i.phase === 'metadata') return T('Eşler aranıyor'); if (i.phase === 'checking') return T('Doğrulanıyor');
   return T(i.onair ? 'Canlı yayın kaydediliyor' : 'İndiriliyor');
 }
@@ -30,40 +30,44 @@ function renderShell() {
   $('#app').innerHTML = `<div class="top">${LOGO}<span>Lu Downloader</span></div><nav class="rail"></nav>
   <main><div class="bar"><button class="btn red" data-a="add">${icon('plus', 17)}${T('Yeni indirme')}</button><button class="btn" data-a="clip" title="Ctrl+Shift+V">${icon('clip', 17)}${T('Panodan indir')}</button><label class="search">${icon('search', 17)}<input type="search" id="q" placeholder="${T('Ara')}" aria-label="${T('Ara')}" value="${esc(S.q)}"></label><button class="ib" data-a="resumeAll" title="${T('Tümünü sürdür')}" aria-label="${T('Tümünü sürdür')}">${icon('play')}</button><button class="ib" data-a="pauseAll" title="${T('Tümünü duraklat')}" aria-label="${T('Tümünü duraklat')}">${icon('pause')}</button><button class="ib" data-a="more" title="${T('Diğer')}" aria-label="${T('Diğer')}">${icon('more')}</button></div>
   <div class="cols"></div><div class="list" tabindex="0" role="listbox" aria-multiselectable="true" aria-label="Lu Downloader"><div class="pad"></div></div></main><section class="det" hidden></section><div class="stat"></div>`;
-  $('#q').oninput = (e) => { S.q = e.target.value; draw2(); };
+  $('#q').oninput = (e) => { S.q = e.target.value; $('.list').scrollTop = 0; draw2(); };
   $('.list').onscroll = drawRows;
   renderRail(); renderCols(); renderStat(); draw2();
 }
 function renderRail() {
-  const n = {}, c = {}, q = {};
+  if (/^[cq]:/.test(S.view) && ![...S.meta.categories.map((x) => 'c:' + x.id), ...S.meta.queues.map((x) => 'q:' + x.id)].includes(S.view)) return setView('all'); // bakılan kategori ya da kuyruk silinmiş
+  const n = {}, c = {}, q = {}, num = [];
   for (const i of S.items.values()) { for (const v in VIEWS) if (VIEWS[v](i)) n[v] = (n[v] || 0) + 1; c[i.category] = (c[i.category] || 0) + 1; if (i.status !== 'completed') q[i.queue] = (q[i.queue] || 0) + 1; }
-  const b = (v, ic, t, k, off) => `<button class="nav ${S.view === v ? 'on' : ''} ${off ? 'off' : ''}" data-v="${esc(v)}" ${S.view === v ? 'aria-current="page"' : ''}>${icon(ic)}<span>${esc(T(t))}</span><em>${k || ''}</em></button>`;
+  const b = (v, ic, t, k, off) => num.push(k || '') && `<button class="nav ${S.view === v ? 'on' : ''} ${off ? 'off' : ''}" data-v="${esc(v)}" ${S.view === v ? 'aria-current="page"' : ''} ${off ? `title="${T('Kuyruk durdu')}"` : ''}>${icon(ic)}<span>${esc(T(t))}</span><em></em></button>`;
   const html = '<div>' + b('all', 'all', 'Tümü', n.all) + b('active', 'down', 'İndiriliyor', n.active) + b('waiting', 'wait', 'Bekleyen', n.waiting) + b('done', 'check', 'Tamamlanan', n.done) + b('failed', 'alert', 'Hatalı', n.failed)
     + `<h3>${T('Kategoriler')}</h3>` + S.meta.categories.map((x) => b('c:' + x.id, x.id in P ? x.id : 'folder', x.name, c[x.id])).join('')
     + `<h3>${T('Kuyruklar')}<button class="ib" style="width:22px;height:22px" data-a="newq" aria-label="${T('Yeni kuyruk')}" title="${T('Yeni kuyruk')}">${icon('plus', 14)}</button></h3>` + S.meta.queues.map((x) => b('q:' + x.id, x.schedule.on ? 'wait' : 'list', x.name, q[x.id], !x.active)).join('')
     + `</div><div><button class="nav" data-a="grab">${icon('globe')}<span>${T('Site tarayıcı')}</span></button><button class="nav" data-a="stats">${icon('chart')}<span>${T('İstatistik')}</span></button><button class="nav" data-a="settings">${icon('gear')}<span>${T('Ayarlar')}</span></button></div>`;
   const r = $('.rail'); if (r._h !== html) { const top = r.firstElementChild?.scrollTop || 0; const f = document.activeElement?.closest('.rail') && (document.activeElement.dataset.v || document.activeElement.dataset.a); r.innerHTML = html; r._h = html; r.firstElementChild.scrollTop = top; if (f) $$('.rail button').find((x) => x.dataset.v === f || x.dataset.a === f)?.focus(); }
+  $$('em', r).forEach((e, i) => set(e, 'textContent', num[i])); // sayı yerinde değişir: düğme baştan çizilirse o sıradaki tık kaybolur
 }
 function renderCols() {
   const h = (k, t, cls = '') => `<button data-s="${k}" class="${cls} ${S.sort.k === k ? 's' : ''}">${T(t)}${S.sort.k === k ? (S.sort.d > 0 ? ' ↑' : ' ↓') : ''}</button>`;
   $('.cols').innerHTML = `<span></span>${h('name', 'Ad')}${h('size', 'Boyut')}${h('speed', 'Hız')}${h('eta', 'Kalan süre', 'c-eta')}${h('order', 'Sıra')}`;
 }
 function renderStat() {
-  const s = S.meta.settings, lim = S.meta.scheduledLimit || s.limitOn, kb = S.meta.scheduledLimit ? (s.limitOn ? Math.min(s.limitKB, s.speedSchedule.limitKB) : s.speedSchedule.limitKB) : s.limitKB, w = { none: 'Bir şey yapma', quit: 'Uygulamayı kapat', sleep: 'Uyku moduna geç', shutdown: 'Bilgisayarı kapat' }[S.meta.whenDone];
-  const html = `<span class="big">${fmtSpeed(S.speed)}</span><button data-a="limit" class="${lim ? 'on' : ''}">${icon('gauge', 15)}${lim ? fmtSpeed(kb * 1024) : T('Sınırsız')}</button>${S.meta.quotaUntil ? `<button data-a="quota" class="on">${T('Kota doldu, devam:')} ${new Date(S.meta.quotaUntil).toLocaleTimeString(LANG, { hour: '2-digit', minute: '2-digit' })}</button>` : ''}<span class="sp"></span><button data-a="watch" class="${s.clipboardWatch ? 'on' : ''}" aria-pressed="${s.clipboardWatch}">${icon('clip', 15)}${T('Panoyu izle')}</button><button data-a="ext" class="${S.meta.bridge.connected ? 'on' : ''}">${icon('globe', 15)}${T('Tarayıcı eklentisi')}</button><button data-a="done" class="${S.meta.whenDone !== 'none' ? 'on' : ''}">${icon('power', 15)}${T('Bitince')}: ${T(w)}</button>`;
+  const s = S.meta.settings, lim = S.meta.scheduledLimit || s.limitOn, kb = S.meta.scheduledLimit ? (s.limitOn ? Math.min(s.limitKB, s.speedSchedule.limitKB) : s.speedSchedule.limitKB) : s.limitKB, w = { none: 'Bir şey yapma', quit: 'Uygulamayı kapat', sleep: 'Uyku moduna geç', shutdown: 'Bilgisayarı kapat' }[S.meta.whenDone], name = (t) => `title="${T(t)}" aria-label="${T(t)}"`;
+  const html = `<span class="big"></span><button data-a="limit" class="${lim ? 'on' : ''}">${icon('gauge', 15)}${lim ? fmtSpeed(kb * 1024) : T('Sınırsız')}</button>${S.meta.quotaUntil ? `<button data-a="quota" class="on">${T('Kota doldu, devam:')} ${fmtWhen(S.meta.quotaUntil)}</button>` : ''}<span class="sp"></span><button data-a="watch" class="${s.clipboardWatch ? 'on' : ''}" aria-pressed="${s.clipboardWatch}" ${name('Panoyu izle')}>${icon('clip', 15)}<span>${T('Panoyu izle')}</span></button><button data-a="ext" class="${S.meta.bridge.connected ? 'on' : ''}" ${name('Tarayıcı eklentisi')}>${icon('globe', 15)}<span>${T('Tarayıcı eklentisi')}</span></button><button data-a="done" class="${S.meta.whenDone !== 'none' ? 'on' : ''}">${icon('power', 15)}${T('Bitince')}: ${T(w)}</button>`;
   const e = $('.stat'); if (e._h !== html) { const f = document.activeElement?.closest('.stat') && document.activeElement.dataset.a; e.innerHTML = html; e._h = html; if (f) $(`.stat [data-a=${f}]`)?.focus(); }
+  set(e.firstElementChild, 'textContent', fmtSpeed(S.speed)); // yalnızca hız yazısı değişir, düğmeler yerinde kalır
 }
 
-function setView(v) { S.view = v; S.sel.clear(); $('.list').scrollTop = 0; renderRail(); draw2(); }
+function setView(v) { S.view = v; S.sel.clear(); S.cur = null; S.at = 0; $('.list').scrollTop = 0; renderRail(); draw2(); }
 /** Süz, sırala, yalnızca görünen satırları çiz: binlerce indirmede de akıcı kalır. */
 function draw2() {
-  const f = test(S.view), w = S.q.toLocaleLowerCase(LANG).split(/\s+/).filter(Boolean), { k, d } = S.sort;
-  shown = [...S.items.values()].filter((i) => f(i) && w.every((x) => (i.name + ' ' + i.url).toLocaleLowerCase(LANG).includes(x)));
+  const f = test(S.view), w = fold(S.q).split(/\s+/).filter(Boolean), { k, d } = S.sort, at = shown.findIndex((i) => i.id === S.cur);
+  shown = [...S.items.values()].filter((i) => f(i) && w.every((x) => fold(i.name + ' ' + i.url).includes(x)));
   const key = { name: (i) => i.name, size: (i) => i.size, speed: (i) => i.speed || 0, eta: (i) => { const e = eta(i); return Number.isFinite(e) ? e : 1e15; }, order: (i) => i.order }[k];
   shown.sort((a, b) => { const x = key(a), y = key(b); return d * (typeof x === 'string' ? x.localeCompare(y, LANG, { numeric: true }) : x - y); });
-  for (const id of S.sel) if (!S.items.has(id)) S.sel.delete(id);
+  if (S.sel.size) { const ids = new Set(shown.map((i) => i.id)); for (const id of S.sel) if (!ids.has(id)) S.sel.delete(id); } // görünmeyen satır seçili kalmasın: Sil onu da silerdi
+  if (at >= 0 && !shown.some((i) => i.id === S.cur)) S.at = at; // silinen satırın yeri: ok tuşları oradan sürer
   const pad = $('.pad'), empty = !shown.length;
-  if (empty) { for (const r of rows.values()) r.remove(); rows.clear(); pad.style.height = '100%'; const none = !S.items.size; const h = none ? 'n' : 'e'; if (pad.dataset.e !== h) { pad.dataset.e = h; pad.innerHTML = `<div class="empty">${LOGO.replaceAll('"22"', '"52"')}<h2>${T(none ? 'Henüz indirme yok' : 'Bu görünümde indirme yok')}</h2>${none ? `<p>${T('Bir bağlantı yapıştır, sürükleyip bırak ya da panodakileri topluca al.')}</p><div><button class="btn red" data-a="add">${T('Yeni indirme')}</button><button class="btn" data-a="clip">${T('Panodan indir')}</button></div>` : ''}</div>`; } }
+  if (empty) { for (const r of rows.values()) r.remove(); rows.clear(); pad.style.height = '100%'; const none = !S.items.size, h = none ? 'Henüz indirme yok' : w.length ? 'Bu görünümde aramana uyan indirme yok' : 'Bu görünümde indirme yok'; if (pad.dataset.e !== h) { pad.dataset.e = h; pad.innerHTML = `<div class="empty">${LOGO.replaceAll('"22"', '"52"')}<h2>${T(h)}</h2>${none ? `<p>${T('Bir bağlantı yapıştır, sürükleyip bırak ya da panodakileri topluca al.')}</p><div><button class="btn red" data-a="add">${T('Yeni indirme')}</button><button class="btn" data-a="clip">${T('Panodan indir')}</button></div>` : ''}</div>`; } }
   else { if (pad.dataset.e) { delete pad.dataset.e; pad.innerHTML = ''; } pad.style.height = shown.length * ROW + 'px'; }
   $('.cols').style.visibility = empty ? 'hidden' : '';
   drawRows(); drawDetail();
@@ -84,9 +88,10 @@ function paintRow(r, i) {
   set(c[0], 'innerHTML', icon(i.category in P ? i.category : 'folder')); set(c[1].children[0], 'textContent', i.name); set(c[1].children[0], 'title', i.name);
   const strip = c[1].children[1], sub = c[1].children[2], behind = i.status === 'queued' && i.behind, retry = behind || (i.status === 'queued' && i.retryAt > Date.now()), bar = !done && !retry && i.status !== 'error' && !taping(i) && (i.downloaded > 0 || run); // canlı yayının sonu belli değil, çubuk yerine durumu yazılır
   strip.style.display = bar ? '' : 'none'; if (bar) paintSegs(strip, i, 4);
-  sub.style.display = bar ? 'none' : ''; set(sub, 'textContent', retry && !behind ? `${errText(i.error)} · ${T('Yeniden denenecek')}` : done && !i.phase ? `${T('Tamamlandı')} · ${new Date(i.finished).toLocaleString(LANG, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : statusText(i)); sub.classList.toggle('bad', (retry && !behind) || i.status === 'error');
+  sub.style.display = bar ? 'none' : ''; set(sub, 'textContent', done && !i.phase ? `${T('Tamamlandı')} · ${new Date(i.finished).toLocaleString(LANG, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : statusText(i)); sub.classList.toggle('bad', (retry && !behind) || i.status === 'error');
   set(c[2], 'textContent', done || !i.downloaded ? (i.size >= 0 ? fmtSize(i.size) : '—') : i.size > 0 ? `${fmtPct(pct(i) * 100)} / ${fmtSize(i.size)}` : fmtSize(i.downloaded));
-  set(c[3], 'textContent', run && !i.phase ? fmtSpeed(i.speed) : done || retry || i.status === 'error' ? '' : statusText(i)); set(c[4], 'textContent', run ? fmtTime(eta(i)) : '');
+  set(c[3], 'textContent', run && !i.phase ? fmtSpeed(i.speed) : bar ? statusText(i) : ''); // çubuk yoksa durum adın altında yazar, iki kez yazılmaz
+  set(c[4], 'textContent', run ? fmtTime(eta(i)) : '');
   const b = (a, ic, t) => `<button class="ib" tabindex="-1" data-r="${a}" title="${T(t)}" aria-label="${T(t)}">${icon(ic, 16)}</button>`;
   set(c[5], 'innerHTML', (done ? b('reveal', 'folder', 'Klasörde göster') : taping(i) ? b('pause', 'stop', 'Kaydı bitir') : ['downloading', 'queued'].includes(i.status) ? b('pause', 'pause', 'Duraklat') : i.status === 'error' ? (dead(i) ? b('renew', 'link', 'Yeni bağlantıyla sürdür') : '') + b('resume', 'retry', 'Sürdür') : i.status === 'paused' ? b('resume', 'play', 'Sürdür') : '') + b('remove', 'x', 'Sil'));
 }
@@ -109,9 +114,10 @@ function paintDetail() {
   $('h2', p).textContent = i.name; paintSegs($('.map', p), i, 22);
   const rowsD = [['Durum', statusText(i)], ['Boyut', i.size >= 0 ? (i.status === 'completed' ? fmtSize(i.size) : `${fmtSize(i.downloaded)} / ${fmtSize(i.size)}`) : fmtSize(i.downloaded)], ['Etkin bağlantı', i.kind === 'http' ? `${i.live || 0}` : i.kind === 'torrent' ? `${i.peers || 0} ${T('Eş').toLowerCase()}` : '—'], ['Kalan süre', fmtTime(eta(i))], ['Konum', i.path || i.dir], ['Kaynak', i.url]];
   if (i.subs) rowsD.splice(2, 0, ['Altyazı', i.subs.map((s) => langName(s.lang) + (s.bad ? ` (${T('alınamadı')})` : s.auto ? ` (${T('otomatik')})` : '')).join(', ') || T('Bulunamadı')]);
-  const why = i.error || {}; if (why.message && why.message !== why.code && why.code !== 'http' && !i.behind) rowsD[0][1] = `${errText(why)}: ${why.message}`; // ayrıntısı da görünsün
+  // Hatanın teknik metni ipucunda durur; nedeni yalnızca o metinde yazan türlerde açıkça görünür.
+  const why = i.error || {}; if (why.message && why.message !== why.code && why.code !== 'http' && !i.behind) { rowsD[0][2] = `${errText(why)}: ${why.message}`; if (['media', 'ftp', 'torrent'].includes(why.code)) rowsD[0][1] = rowsD[0][2]; }
   if (i.checksumOk) rowsD[0][1] += ` · ${T('Doğrulandı')}`; if (i.extracted) rowsD[0][1] += ` · ${T('Arşiv açıldı')}`; if (i.extracted === false) rowsD[0][1] += ` · ${T('Arşiv açılamadı')}`;
-  const html = rowsD.map(([a, b]) => `<dt>${T(a)}</dt><dd title="${esc(b)}">${esc(b)}</dd>`).join(''), dl = $('dl', p); if (dl._h !== html && !(getSelection().toString() && dl.contains(getSelection().anchorNode))) { dl.innerHTML = html; dl._h = html; }
+  const html = rowsD.map(([a, b, t], n) => `<dt>${T(a)}</dt><dd ${!n && b.length > 30 ? 'class="wide"' : ''} title="${esc(t || b)}">${esc(b)}</dd>`).join(''), dl = $('dl', p); if (dl._h !== html && !(getSelection().toString() && dl.contains(getSelection().anchorNode))) { dl.innerHTML = html; dl._h = html; }
   i.hist = i.hist || [];
   const max = Math.max(1024, ...i.hist), gh = $('.gh', p).children; gh[0].textContent = T('Hız'); gh[1].textContent = i.status === 'downloading' ? fmtSpeed(i.speed) : '';
   const cv = $('.g', p), d = devicePixelRatio; cv.width = 250 * d; cv.height = 96 * d; const g = cv.getContext('2d'); g.scale(d, d); g.strokeStyle = '#2a2424'; for (const y of [0.5, 48, 95.5]) { g.beginPath(); g.moveTo(0, y); g.lineTo(250, y); g.stroke(); }
@@ -141,25 +147,32 @@ function itemMenu(x, y) {
 }
 function copySel() { const u = shown.filter((i) => S.sel.has(i.id)).map((i) => i.url); if (u.length) { call('copy', u.join('\n')); toast(T('Kopyalandı'), { ms: 1800 }); } }
 function select(id, e = {}) {
-  if (e.shiftKey && S.anchor) { const a = shown.findIndex((i) => i.id === S.anchor), b = shown.findIndex((i) => i.id === id); if (a >= 0) { S.sel = new Set(shown.slice(Math.min(a, b), Math.max(a, b) + 1).map((i) => i.id)); drawRows(); drawDetail(); return; } }
+  S.cur = id;
+  if (e.shiftKey && S.anchor) { const a = shown.findIndex((i) => i.id === S.anchor), b = shown.findIndex((i) => i.id === id); if (a >= 0) { S.sel = new Set(shown.slice(Math.min(a, b), Math.max(a, b) + 1).map((i) => i.id)); drawRows(); drawDetail(); reach(id); return; } }
   if (e.ctrlKey || e.metaKey) S.sel.has(id) ? S.sel.delete(id) : S.sel.add(id); else S.sel = new Set([id]);
-  S.anchor = S.cur = id; drawRows(); drawDetail();
+  S.anchor = id; drawRows(); drawDetail(); reach(id);
 }
+/** Satırı görünür yere kaydırır: ayrıntı paneli açılınca liste kısalır, alttaki satır panelin arkasında kalırdı. */
+function reach(id) { const l = $('.list'), y = shown.findIndex((i) => i.id === id) * ROW; if (y < 0) return; if (y < l.scrollTop) l.scrollTop = y; else if (y + ROW > l.scrollTop + l.clientHeight) l.scrollTop = y + ROW - l.clientHeight; }
 
 document.addEventListener('click', (e) => {
+  const r = e.target.closest('.row'); if (e.detail < 2) pressed = e.target.closest('button') ? null : r?.dataset.id; else if (pressed && r && r.dataset.id !== pressed) return; // çift tıkın ikincisi: ayrıntı paneli açılınca satırlar kayar
   const a = e.target.closest('#app [data-a]'); if (a) return ACT[a.dataset.a](a);
   const v = e.target.closest('[data-v]'); if (v) return setView(v.dataset.v);
   const s = e.target.closest('[data-s]'); if (s && s.closest('.cols')) { const k = s.dataset.s; S.sort = { k, d: S.sort.k === k ? -S.sort.d : k === 'name' || k === 'eta' ? 1 : -1 }; renderCols(); return draw2(); }
-  const r = e.target.closest('.row'); if (r) { const b = e.target.closest('[data-r]'); if (b) return rowAct(b.dataset.r, [r.dataset.id]); return select(r.dataset.id, e); }
+  if (r) { const b = e.target.closest('[data-r]'); if (b) return rowAct(b.dataset.r, [r.dataset.id]); return select(r.dataset.id, e); }
   if (e.target.closest('.list')) { S.sel.clear(); drawRows(); drawDetail(); }
 });
-document.addEventListener('dblclick', (e) => { const r = e.target.closest('.row'); if (!r || e.target.closest('button')) return; const i = S.items.get(r.dataset.id); i.status === 'completed' ? call('open', i.id) : propsDialog(i); });
+document.addEventListener('dblclick', () => { const i = S.items.get(pressed); if (!i) return; getSelection().empty(); i.status === 'completed' ? call('open', i.id) : propsDialog(i); });
+// Yer darlığından kesilen yazının tamamı üzerine gelince görünür.
+document.addEventListener('mouseover', ({ target: x }) => { if (x.title && x.title !== x._t) return; if (x.scrollWidth > x.clientWidth && getComputedStyle(x).textOverflow === 'ellipsis') x.title = x._t = x.textContent; else if (x._t) { x._t = ''; x.removeAttribute('title'); } });
 document.addEventListener('contextmenu', (e) => {
   const r = e.target.closest('.row'); if (r) { if (!S.sel.has(r.dataset.id)) select(r.dataset.id); return itemMenu(e.clientX, e.clientY); }
   // Klavyedeki menü tuşu
   if (e.target.closest('.list') && S.sel.size && !e.button) { const b = (rows.get(S.cur) || $('.row.sel') || $('.list')).getBoundingClientRect(); return itemMenu(b.left + 60, b.top + 40); }
   const v = e.target.closest('[data-v^="q:"]'); if (v) { const q = S.meta.queues.find((x) => x.id === v.dataset.v.slice(2)); menu(e.clientX, e.clientY, [{ t: T(q.active ? 'Kuyruğu durdur' : 'Kuyruğu başlat'), run: () => call('setQueueActive', q.id, !q.active) }, { t: T('Kuyruğu düzenle'), run: () => queueDialog(q) }]); }
 });
+addEventListener('keydown', (e) => document.body.classList.toggle('tab', e.key === 'Tab'), true); // listenin çevresindeki halka yalnızca Tab ile gelince görünür
 document.addEventListener('keydown', (e) => {
   if ($('#layer').children.length || $('.menu')) return;
   const c = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), typing = /INPUT|TEXTAREA|SELECT/.test(e.target.tagName);
@@ -171,7 +184,7 @@ document.addEventListener('keydown', (e) => {
   else if (k === 'enter' && ids.length === 1 && !e.target.closest('button')) { const i = S.items.get(ids[0]); i.status === 'completed' ? call('open', i.id) : propsDialog(i); }
   else if (k === ' ' && ids.length && !e.target.closest('button')) { e.preventDefault(); call(ids.some((i) => ['downloading', 'queued'].includes(S.items.get(i).status)) ? 'pause' : 'resume', ids); }
   else if (k === 'escape') { S.sel.clear(); drawRows(); drawDetail(); }
-  else if ((k === 'arrowdown' || k === 'arrowup') && shown.length) { e.preventDefault(); const n = Math.max(0, Math.min(shown.length - 1, shown.findIndex((i) => i.id === S.cur) + (k === 'arrowdown' ? 1 : -1))), an = S.anchor; select(shown[n].id, { shiftKey: e.shiftKey }); S.cur = shown[n].id; if (e.shiftKey) S.anchor = an; const l = $('.list'), y = n * ROW; if (y < l.scrollTop) l.scrollTop = y; else if (y + ROW > l.scrollTop + l.clientHeight) l.scrollTop = y + ROW - l.clientHeight; }
+  else if ((k === 'arrowdown' || k === 'arrowup') && shown.length) { e.preventDefault(); const c = shown.findIndex((i) => i.id === S.cur), n = Math.max(0, Math.min(shown.length - 1, c < 0 ? S.at - (k === 'arrowdown' ? 0 : 1) : c + (k === 'arrowdown' ? 1 : -1))); select(shown[n].id, { shiftKey: e.shiftKey }); }
 });
 // Biten dosya pencereden dışarı (masaüstüne, klasöre, başka programa) sürüklenebilir.
 let dragOut = false; addEventListener('mousemove', () => { dragOut = false; });
@@ -180,9 +193,10 @@ let dz = null; const dropOff = () => { dz?.remove(); dz = null; };
 addEventListener('dragover', (e) => { e.preventDefault(); if (dragOut) return; if (!dz) { dz = document.createElement('div'); dz.className = 'dropz'; dz.textContent = T('Bağlantıları buraya bırak'); document.body.append(dz); } });
 addEventListener('dragleave', (e) => { if (!e.relatedTarget) dropOff(); });
 addEventListener('drop', async (e) => {
-  e.preventDefault(); dropOff(); if (dragOut) { dragOut = false; return; } let text = [e.dataTransfer.getData('text/uri-list'), e.dataTransfer.getData('text/plain')].join('\n'); const list = [];
-  for (const f of e.dataTransfer.files) { if (/\.torrent$/i.test(f.name)) await call('addTorrentFile', lu.pathOf(f)); else if (/\.(txt|ef2|html?|csv|md)$/i.test(f.name) && f.size < 2e7) list.push(...(await call('readList', await f.arrayBuffer()) || [])); }
-  if (!text.trim() && !list.length) return; const l = list.concat(text.trim() ? await call('parse', text) || [] : []); if (l && l.length) addDialog({ links: l.map((x) => x.url) });
+  e.preventDefault(); dropOff(); if (dragOut) { dragOut = false; return; } const text = [e.dataTransfer.getData('text/uri-list'), e.dataTransfer.getData('text/plain')].join('\n'), list = []; let tor = 0;
+  for (const f of e.dataTransfer.files) { if (/\.torrent$/i.test(f.name)) { tor++; await call('addTorrentFile', lu.pathOf(f)); } else if (/\.(txt|ef2|html?|csv|md)$/i.test(f.name) && f.size < 2e7) list.push(...(await call('readList', await f.arrayBuffer()) || [])); }
+  const links = [...list, ...((text.trim() && await call('parse', text)) || [])].map((x) => x.url);
+  if (links.length) { if (!renewOpen?.take({ links })) addDialog({ links }); } else if (!tor) toast(T('Bağlantı bulunamadı'));
 });
 addEventListener('resize', () => { drawRows(); drawDetail(); });
 
@@ -192,21 +206,21 @@ lu.on((t, d) => {
   else if (t === 'done' && document.hasFocus()) toast(`${d.name}: ${T('Tamamlandı')}`, { action: T('Aç'), run: () => call('open', d.id), tag: 'done' });
   else if (t === 'opening') toast(T('Dosya diske işleniyor, birazdan açılacak'), { tag: 'open' });
   else if (t === 'toast') toast(errText({ code: d.error, message: d.message }), { bad: true });
-  else if (t === 'update' && S.meta) { S.meta.update = d; const e = $('.upst'); if (e) e.textContent = updateText(); if (d.status === 'ready') toast(`${T('Yeni sürüm hazır')}: ${d.version}`, { action: T('Yeniden başlat ve kur'), run: () => call('installUpdate'), ms: 60000, tag: 'update' }); }
+  else if (t === 'update' && S.meta) { S.meta.update = d; live?.(); if (d.status === 'ready') toast(`${T('Yeni sürüm hazır')}: ${d.version}`, { action: T('Yeniden başlat ve kur'), run: () => call('installUpdate'), ms: 60000, tag: 'update' }); }
   else if (t === 'tools') { const e = $('[data-tools]'); if (e) e.textContent = d.done ? T('Video inceleniyor') + '…' : `${T('Video araçları hazırlanıyor')}: ${d.label} ${d.total ? fmtPct((d.got / d.total) * 100) : fmtSize(d.got)}`; }
   else if (t === 'grab') { const e = $('[data-grab]'); if (e) e.textContent = `${T('Taranıyor')}: ${d.pages} ${T('sayfa')}, ${d.files} ${T('dosya')}`; }
   else if (t === 'countdown') {
     if (!d) { const c = countModal; countModal = null; c?.close(); return; }
-    if (!countModal) countModal = modal({ title: T('İndirmeler bitti'), body: `<div class="body count"><b></b><p>${T('saniye sonra')}: ${T({ quit: 'Uygulamayı kapat', sleep: 'Uyku moduna geç', shutdown: 'Bilgisayarı kapat' }[d.act])}</p></div>`, foot: `<button class="btn red" data-close>${T('Vazgeç')}</button>`, onClose: () => { if (countModal) { countModal = null; call('cancelCountdown'); } } });
+    if (!countModal) countModal = modal({ title: T('İndirmeler bitti'), body: `<div class="body count"><b></b><p>${T({ quit: 'saniye sonra uygulama kapanacak', sleep: 'saniye sonra bilgisayar uyku moduna geçecek', shutdown: 'saniye sonra bilgisayar kapanacak' }[d.act])}</p></div>`, foot: `<button class="btn red" data-close>${T('Vazgeç')}</button>`, onClose: () => { if (countModal) { countModal = null; call('cancelCountdown'); } } });
     $('b', countModal.el).textContent = d.left;
   } else if (t === 'tick' && S.meta) {
     let order = false;
     for (const i of d.items) { const o = S.items.get(i.id); i.hist = o?.hist || []; if (i.status === 'downloading') { i.hist.push(i.speed); if (i.hist.length > 120) i.hist.shift(); } if (!o || o.status !== i.status || o.category !== i.category || o.queue !== i.queue || o.order !== i.order || o.name !== i.name) order = true; S.items.set(i.id, i); }
     for (const id of d.removed) { order = S.items.delete(id) || order; }
     S.speed = d.speed; S.active = d.active; S.history = d.history; if (d.early && addOpen) addOpen.early(d.early);
-    if (d.meta) { S.meta = d.meta; if (LANG !== d.meta.locale) { LANG = d.meta.locale; return renderShell(); } }
+    if (d.meta) { S.meta = d.meta; if (LANG !== d.meta.locale) { LANG = d.meta.locale; return renderShell(); } live?.(); }
     if (order || d.meta) renderRail(); renderStat();
-    if (order || (d.items.length && ['speed', 'eta', 'size'].includes(S.sort.k))) draw2(); else if (d.items.length) { const m = new Map(d.items.map((i) => [i.id, i])); shown = shown.map((i) => m.get(i.id) || i); drawRows(); drawDetail(); }
+    if (order || (d.items.length && ['speed', 'eta', 'size'].includes(S.sort.k))) draw2(); else if (d.items.length || d.meta) { const m = new Map(d.items.map((i) => [i.id, i])); shown = shown.map((i) => m.get(i.id) || i); drawRows(); drawDetail(); }
   }
 });
 lu.call('snapshot').then((s) => { S.meta = s.meta; LANG = s.meta.locale; s.items.forEach((i) => S.items.set(i.id, i)); renderShell(); });
