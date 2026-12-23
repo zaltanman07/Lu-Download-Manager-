@@ -66,6 +66,11 @@ test('sürdürürken dosyayı baştan gönderip inen yere varamadan kesen sunucu
   m.resume(id); it.autoRetry = 20; await until(() => it.status === 'error', 12000); assert.equal(it.downloaded, vardi); assert.ok(s.hits <= 8, `${s.hits} istek`);
 }));
 
+test('aralığın sonunu yok sayıp dosyanın sonuna dek gönderen sunucuda veri boşa gitmiyor', () => ile({}, { connections: 8 }, async (s, m) => {
+  s.route = (q, r) => ver(s, r, aralik(q)[0], S - 1, { bas: { ETag: '"v1"' }, hiz: 12 });
+  const it = await settle(m, m.add({ url: s.url + '/a.zip' })); assert.equal(oku(it), sha(DATA)); assert.ok(s.giden < S * 1.6, `${(s.giden / S).toFixed(2)} kat veri`);
+}));
+
 test('durdurulan indirmenin hız sınırında ayırdığı süre arkadakini bekletmiyor', async () => {
   const l = new Limiter(1e5), ac = new AbortController(), sira = l.take(65536).then(() => 'geçti'); const dur = Array.from({ length: 16 }, () => l.take(65536, ac.signal).catch((e) => e.code)), arkada = l.take(65536);
   await bekle(50); ac.abort(); assert.deepEqual(await Promise.all(dur), Array(16).fill('aborted')); const t0 = Date.now(); assert.equal(await sira, 'geçti'); await arkada; assert.ok(Date.now() - t0 < 3000, `${Date.now() - t0} ms`); // 128 KB, 100 KB/sn

@@ -294,7 +294,7 @@ function parseHead(res, finalUrl, originalUrl) {
   return {
     status: res.statusCode,
     partial, encoded, decode, size, type, name,
-    rangeStart: cr ? Number(cr[1]) : 0,
+    rangeStart: cr ? Number(cr[1]) : 0, rangeEnd: cr ? Number(cr[2]) : Infinity,
     resumable: partial && size > 0 && !encoded,
     etag: h.etag || null,
     lastModified: h['last-modified'] || null,

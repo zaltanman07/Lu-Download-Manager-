@@ -227,7 +227,7 @@ class HttpTask {
         }
         if (!it.resumable) { await this.plain(res, head); return; }
         if (!seg) it.segments = [{ s: 0, e: it.size - 1, p: 0 }];
-        await this.pool(seg || it.segments[0], res, skip);
+        await this.pool(seg || it.segments[0], res, skip, Math.min(head.rangeEnd, it.size - 1));
         return;
       } catch (e) {
         if (res) res.destroy(); // dosya açılamadıysa istek sunucuda açık kalmasın
@@ -291,14 +291,14 @@ class HttpTask {
   }
 
   /** Bağlantı havuzu: ilk yanıtı kullanır, kalanları parça bölerek açar. */
-  pool(seg, res, skip) {
+  pool(seg, res, skip, end) {
     this.maxWorkers = this.wanted();
     const known = (this.known = this.ctx.learned(this.item));
     if (known && known.cap && known.n < this.maxWorkers) { this.cap = known.n; this.capAt = steady(); if (Date.now() - known.at > 6e5) this.capWait = 800; }
     this.running = 0;
     return new Promise((resolve) => {
       this.finish = resolve;
-      this.launch(seg, res, skip);
+      this.launch(seg, res, skip, end);
       this.tuner = setInterval(() => { this.tune(); this.assist(); }, TICK);
     });
   }
@@ -478,9 +478,9 @@ class HttpTask {
     return g;
   }
 
-  launch(seg, res, skip = 0) {
+  launch(seg, res, skip = 0, end = seg.e) {
     const w = this.makeWorker(seg, res);
-    if (skip) { w.skip = skip; w.end = this.item.size - 1; } // sunucu dosyayı baştan gönderiyor
+    w.skip = skip; w.end = end;
     this.running++;
     this.work(w).catch((e) => {
       if (this.abort.signal.aborted) return;
@@ -510,16 +510,16 @@ class HttpTask {
   /** Parçanın kalanını ister; yanıt birebir tutuyorsa bağlantıya verir. */
   async connect(w, attempt) {
     // Şimdiye dek hızlı yanıt veren sunucunun susması yarım dakika beklenmez.
-    const it = this.item, seg = w.seg, from = seg.p, o = this.opts({ signal: w.signal, timeout: Math.min(30000, Math.max(SILENT_MS, this.ttfb * 8)) });
+    const it = this.item, seg = w.seg, from = seg.p, use = (res, h) => { w.res = res; w.end = Math.min(h.rangeEnd, it.size - 1); }, o = this.opts({ signal: w.signal, timeout: Math.min(30000, Math.max(SILENT_MS, this.ttfb * 8)) });
     o.headers = { ...o.headers, Range: `bytes=${seg.p}-${seg.e}` };
-    w.end = seg.e; w.got = 0; w.skip = 0;
+    w.got = 0; w.skip = 0;
     const { Cookie, Authorization, ...clean } = o.headers;
     const fits = (h) => h.partial && !h.encoded && h.rangeStart === from && (h.size === it.size || h.size === -1);
     for (let m; (m = this.pickMirror());) {
       // Ayna sunucu: çerez/kimlik gönderilmez, boyut birebir tutmalı.
       const got = await request(m, { ...o, headers: clean, auth: null }).catch(() => null);
       if (w.signal.aborted) throw new LuError('aborted');
-      if (got && got.res.statusCode === 206 && fits(parseHead(got.res, m))) { w.res = got.res; return; }
+      const h = got && parseHead(got.res, m); if (h && fits(h)) return use(got.res, h);
       if (got) got.res.destroy();
       this.badMirrors.add(m);
     }
@@ -540,7 +540,7 @@ class HttpTask {
         res.destroy(); if ((await compare(it, it.url, this.opts({ signal: w.signal }))).differ) throw new LuError('changed', null, { fatal: true });
         this.sure = true; return this.connect(w, attempt);
       }
-      it.finalUrl = url; w.res = res;
+      it.finalUrl = url; use(res, head);
       if (got.fresh) this.via = url !== it.url ? { url, cookie } : null;
       return;
     }
