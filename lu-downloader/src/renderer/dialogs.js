@@ -138,7 +138,7 @@ function addDialog({ links = [], headers = {}, name = '', kind } = {}) {
   ta.oninput = () => { seq++; go.disabled = later.disabled = true; clearTimeout(timer); // yeni bağlantı okunana dek düğmeler eskisini eklemesin
     timer = setTimeout(() => { forced = kind; name = ''; parse(); }, 350); };
   addOpen = { append: (l, h) => { for (const u of l) own.set(u, h); ta.value = [...new Set([...ta.value.split('\n').filter(Boolean), ...l])].join('\n'); forced = null; name = ''; parse(); },
-    early: ([id, got, size]) => { if (id === early && info.st) $('.st', res).textContent = `${info.st} · ${size > 0 ? fmtPct((got / size) * 100) : fmtSize(got)} ${T('indi')}`; } };
+    early: ([id, got, size]) => { if (id === early && info.st && got > 0) $('.st', res).textContent = `${info.st} · ${got >= size / 100 && size > 0 ? fmtPct((got / size) * 100) : fmtSize(got)} ${T('indi')}`; } };
   if (links.length) { parse(); go.focus(); }
 }
 function decodeURIComponent2(u) { try { return decodeURIComponent(u); } catch { return u; } }
