@@ -1,4 +1,4 @@
-name: Geçici deneme 15
+name: Geçici deneme 16
 on:
   push:
     paths: ['.github/workflows/lu-gecici.yml']
@@ -17,24 +17,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: |
-          $ErrorActionPreference = 'Continue'
-          $node = (Get-Command node).Source; $img = 'mcr.microsoft.com/windows/nanoserver:ltsc2025'; Get-Service docker | Format-Table Status, StartType | Out-String; Start-Service docker; foreach ($i in 1..40) { docker info *> $null; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep 2 }; "docker $i. denemede açıldı"; docker pull -q $img
-          $ip = (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway }).IPv4Address.IPAddress; $nat = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -match 'nat' }).IPAddress; "ana adres $ip, nat adresi $nat"
-          function Kurallar { reg query HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules | Select-String -SimpleMatch 'node.exe' | ForEach-Object { '    ' + "$_".Trim() } }
-          function Sil { Get-NetFirewallApplicationFilter -Program $node -ErrorAction SilentlyContinue | Get-NetFirewallRule | Remove-NetFirewallRule }
-          function Dene($ad) { foreach ($a in $ip, $nat) { $o = docker run --rm $img curl.exe -sv -m 6 -o NUL -w 'KOD %{http_code}' "http://${a}:17899/" 2>&1 | Out-String; "$ad | $a | " + (($o -split "`r?`n" | Select-String 'KOD|Trying|onnect|imed') -join ' ; ') } }
-          Set-NetFirewallProfile -All -Enabled True -NotifyOnListen False -DefaultInboundAction Block -LogBlocked True -LogAllowed True -LogFileName '%systemroot%\system32\LogFiles\Firewall\lu.log'
-          Set-Content dinle.js "require('http').createServer((q,r)=>{console.log('gelen',q.socket.remoteAddress);r.end('ok')}).listen(17899,'0.0.0.0',()=>console.log('dinliyor'))"
-          $p = Start-Process $node dinle.js -PassThru -NoNewWindow; Start-Sleep 2
-          'kapsayıcının adresi:'; docker run --rm $img ipconfig | Select-String 'IPv4|Gateway'
-          Get-NetConnectionProfile | Format-Table InterfaceAlias, NetworkCategory | Out-String
-          Dene 'kural yok'
-          Set-NetFirewallProfile -All -Enabled False; Dene 'duvar kapalı'; Set-NetFirewallProfile -All -Enabled True
-          New-NetFirewallRule -DisplayName kapi -Direction Inbound -Protocol TCP -LocalPort 17899 -Action Allow -Profile Any | Out-Null; Dene 'kapıya izin'; Remove-NetFirewallRule -DisplayName kapi
-          New-NetFirewallRule -DisplayName prog -Direction Inbound -Program $node -Action Allow -Profile Any | Out-Null; Kurallar; Dene 'programa izin'; Sil
-          New-NetFirewallRule -DisplayName 'Node.js JavaScript Runtime' -Direction Inbound -Program $node -Protocol TCP -Action Block -Profile Public | Out-Null; Dene 'programa engel'
-          netsh advfirewall firewall set rule name="Node.js JavaScript Runtime" dir=in program="$node" new action=allow profile=any; Kurallar; Dene 'netsh ile çevrilmiş'; Sil
-          'engellenenler'; Get-Content "$env:SystemRoot\system32\LogFiles\Firewall\lu.log" -ErrorAction SilentlyContinue | Select-String ' 17899 ' | Select-Object -Last 14
-          Get-NetFirewallHyperVVMSetting -PolicyStore ActiveStore -ErrorAction SilentlyContinue | Format-List | Out-String
-          Stop-Process $p; exit 0
+      - run: node test/duvar.js tam
+      - if: always()
+        env: { SEC: duvar }
+        run: ./test/kullanici.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: gecici-duvar, path: lu-downloader/ekran, retention-days: 1 }
