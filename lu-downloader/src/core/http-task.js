@@ -197,8 +197,8 @@ class HttpTask {
         if (seg && this.validator) o.headers['If-Range'] = this.validator;
         const asked = steady(); let url, cookie; ({ res, url, cookie } = await request(it.url, o));
         this.ttfb ||= steady() - asked;
-        if (!seg && NO_RANGE.has(res.statusCode)) {
-          // Boş dosya ya da Range başlığını reddeden sunucu: eski güvenlik duvarları "bytes=0-" ile başlayan isteği 403 ile çevirir.
+        if (!seg && (NO_RANGE.has(res.statusCode) || (res.statusCode === 206 && !/^bytes .+\/\d+$/i.test(res.headers['content-range'] || '')))) {
+          // Boş dosya ya da Range başlığını reddeden sunucu: eski güvenlik duvarları "bytes=0-" ile başlayan isteği 403 ile çevirir. Bütün boyu bildirmeyen 206 ise dosyanın yalnızca başı olabilir.
           res.destroy();
           ({ res, url, cookie } = await request(it.url, this.opts({ timeout: 90000 })));
         }
