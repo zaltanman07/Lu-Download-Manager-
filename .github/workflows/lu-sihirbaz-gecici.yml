@@ -25,15 +25,29 @@ jobs:
       - if: ${{ !cancelled() }}
         shell: powershell
         run: |
-          Add-Type -A UIAutomationClient,UIAutomationTypes,System.Windows.Forms,System.Drawing
-          Add-Type -Name W -Namespace L -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, string l, uint f, uint t, out IntPtr r);'
-          function cek($n) { $s=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $b=New-Object Drawing.Bitmap $s.Width,$s.Height; [Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$b.Size); $b.Save("$PWD\ekran\$n.png") }
-          function ac() { $E=[Windows.Automation.AutomationElement]; $b=$E::RootElement.FindFirst('Descendants',(New-Object Windows.Automation.PropertyCondition($E::NameProperty,'Show Hidden Icons'))); if ($b) { $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() } else { 'ok dugmesi yok' }; Start-Sleep 2 }
+          Add-Type -A UIAutomationClient,UIAutomationTypes,System.Windows.Forms,System.Drawing; [void](New-Item -ItemType Directory -Force ekran)
+          Add-Type -Name W -Namespace L -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, string l, uint f, uint t, out IntPtr r); [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e);'
+          function Al-Goruntu($n) { $s=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $b=New-Object Drawing.Bitmap $s.Width,$s.Height; [Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$b.Size); $b.Save("$PWD\ekran\$n.png") }
+          function Ac-Tepsi() { $E=[Windows.Automation.AutomationElement]; $b=$E::RootElement.FindFirst('Descendants',(New-Object Windows.Automation.PropertyCondition($E::NameProperty,'Show Hidden Icons'))); if ($b) { $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() } else { 'ok dugmesi yok' }; Start-Sleep 2 }
+          'uyutma cagrisi: ' + [Windows.Forms.Application].GetMethod('SetSuspendState')
           $env:LU_DATA="$env:RUNNER_TEMP\veri"; Start-Process "dist-eski\win-unpacked\Lu Downloader.exe"; Start-Sleep 8
-          ac; cek 'tepsi-acik'
+          Ac-Tepsi; Al-Goruntu 'tepsi-acik'
           Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize SystemUsesLightTheme 0
           $r=[IntPtr]::Zero; [void][L.W]::SendMessageTimeout([IntPtr]0xffff,0x1A,[IntPtr]::Zero,'ImmersiveColorSet',2,3000,[ref]$r); Start-Sleep 4
-          cek 'tepsi-koyu-1'; ac; cek 'tepsi-koyu-2'
+          Al-Goruntu 'tepsi-koyu-1'; Ac-Tepsi; Al-Goruntu 'tepsi-koyu-2'; Get-Process 'Lu Downloader' -EA 0 | Stop-Process -Force
+      - if: ${{ !cancelled() }}
+        shell: powershell
+        run: |
+          Add-Type -A UIAutomationClient,UIAutomationTypes,System.Windows.Forms,System.Drawing; [void](New-Item -ItemType Directory -Force ekran)
+          Add-Type -Name W -Namespace L -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, string l, uint f, uint t, out IntPtr r); [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e);'
+          function Al-Goruntu($n) { $s=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $b=New-Object Drawing.Bitmap $s.Width,$s.Height; [Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$b.Size); $b.Save("$PWD\ekran\$n.png") }
+          function Ac-Tepsi() { $E=[Windows.Automation.AutomationElement]; $b=$E::RootElement.FindFirst('Descendants',(New-Object Windows.Automation.PropertyCondition($E::NameProperty,'Show Hidden Icons'))); if ($b) { $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() } else { 'ok dugmesi yok' }; Start-Sleep 2 }
+          Start-Process (Get-Item dist-eski\Lu-Downloader-Kurulum-*.exe).FullName -ArgumentList '/S' -Wait; Start-Sleep 2
+          $d="$env:RUNNER_TEMP\veri2"; [void](New-Item -ItemType Directory $d); [IO.File]::WriteAllText("$d\state.json", '{"settings":{"language":"tr","confirmAdd":false,"bridgePort":17991,"phonePort":17992,"retries":0}}')
+          $env:LU_DATA=$d; $env:LU_DOWNLOADS="$d\inen"; Start-Process "$env:LOCALAPPDATA\Programs\Lu Downloader\Lu Downloader.exe" -ArgumentList '--hidden'; Start-Sleep 8
+          $t=(Get-Content "$d\bridge.json" | ConvertFrom-Json).token; $n=0
+          foreach ($u in 'https://nodejs.org/dist/v22.12.0/SHASUMS256.txt','https://nodejs.org/dist/v22.12.0/yokboylebirsey.zip') { Invoke-RestMethod http://127.0.0.1:17991/add -Method Post -Headers @{'x-lu-token'=$t} -Body (@{url=$u}|ConvertTo-Json) | Out-String; Start-Sleep 2; $n++; Al-Goruntu "bildirim-$n"; Start-Sleep 5 }
+          [L.W]::keybd_event(0x5B,0,0,[IntPtr]::Zero); [L.W]::keybd_event(0x4E,0,0,[IntPtr]::Zero); [L.W]::keybd_event(0x4E,0,2,[IntPtr]::Zero); [L.W]::keybd_event(0x5B,0,2,[IntPtr]::Zero); Start-Sleep 3; Al-Goruntu 'bildirim-merkezi'
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: sihirbaz, path: lu-downloader/ekran, if-no-files-found: ignore, retention-days: 1 }
