@@ -76,6 +76,11 @@ test('son baytı gönderip yanıtı kapatmayan sunucuda bitiş beklenmiyor', () 
   await until(() => it.downloaded >= S); const t0 = Date.now(); await settle(m, id); assert.equal(oku(it), sha(DATA)); assert.ok(Date.now() - t0 < 3000, `hepsi indikten sonra ${Date.now() - t0} ms beklendi`);
 }));
 
+test('her isteğe sınırlı bayt veren sunucuda istekler arasında dinlenilmiyor', () => ile({}, { connections: 1 }, async (s, m) => {
+  s.route = (q, r) => { const [a, e] = aralik(q); return ver(s, r, a, e, { son: Math.min(e, a + 2 ** 20 - 1) }); };
+  const t0 = Date.now(), it = await settle(m, m.add({ url: s.url + '/a.zip' })); assert.equal(oku(it), sha(DATA)); assert.ok(Date.now() - t0 < 2500, `12 istek ${Date.now() - t0} ms sürdü`);
+}));
+
 test('durdurulan indirmenin hız sınırında ayırdığı süre arkadakini bekletmiyor', async () => {
   const l = new Limiter(1e5), ac = new AbortController(), sira = l.take(65536).then(() => 'geçti'); const dur = Array.from({ length: 16 }, () => l.take(65536, ac.signal).catch((e) => e.code)), arkada = l.take(65536);
   await bekle(50); ac.abort(); assert.deepEqual(await Promise.all(dur), Array(16).fill('aborted')); const t0 = Date.now(); assert.equal(await sira, 'geçti'); await arkada; assert.ok(Date.now() - t0 < 3000, `${Date.now() - t0} ms`); // 128 KB, 100 KB/sn

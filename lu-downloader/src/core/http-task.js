@@ -576,7 +576,10 @@ class HttpTask {
         if (this.running < this.maxWorkers) setImmediate(() => this.fill());
         await this.read(w);
         w.waitingSince = 0; w.open = false; w.res = null;
-        if (w.seg.p <= w.seg.e) throw new LuError('incomplete');
+        if (w.seg.p <= w.seg.e) {
+          if (w.got < MIN_SPLIT) throw new LuError('incomplete');
+          attempt = 0; this.denied.delete(w.seg); // her isteğe sınırlı bayt veren sunucu: kalanı dinlenmeden istenir
+        }
       } catch (e) {
         w.waitingSince = 0; w.open = false; w.since = 0;
         if (w.res) { w.res.destroy(); w.res = null; }
