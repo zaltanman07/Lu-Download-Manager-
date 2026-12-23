@@ -14,7 +14,7 @@ const aralik = (q) => { const g = /bytes=(\d+)-(\d*)/.exec(q.headers.range || ''
 /** İstenen aralığı elle yanıtlar. son: gönderilecek son bayt, bitir: yanıtı kapat */
 function ver(st, r, a, e, { data = DATA, son = e, bas = {}, bitir = true, uzunluk = true, kod = 206, hiz = 0 } = {}) {
   r.writeHead(kod, { 'Content-Type': 'application/zip', ...(kod === 206 ? { 'Content-Range': `bytes ${a}-${son}/${S}` } : {}), ...(uzunluk ? { 'Content-Length': son - a + 1 } : {}), ...bas });
-  let p = a; const pump = () => { if (r.destroyed) return; if (p > son) return bitir && r.end(); const c = data.subarray(p, Math.min(p + 65536, son + 1)); p += c.length; st.giden = (st.giden || 0) + c.length; const ok = r.write(c); if (hiz) setTimeout(pump, hiz); else if (ok) setImmediate(pump); else r.once('drain', pump); }; pump(); return true;
+  let p = a; const pump = () => { if (r.destroyed) return; if (p > son) return bitir && r.end(); const c = data.subarray(p, Math.min(p + 65536, son + 1)); p += c.length; st.giden = (st.giden || 0) + c.length; const git = () => (hiz ? setTimeout(pump, hiz) : setImmediate(pump)); if (r.write(c)) git(); else r.once('drain', git); }; pump(); return true;
 }
 /** Yarıda duraklatılmış indirme */
 async function yarim(m, url, inen = 3e6) { const id = m.add({ url }), it = m.items.get(id); await until(() => it.downloaded > inen); m.pause(id); await until(() => !m.tasks.size); return { id, it, vardi: it.downloaded }; }
@@ -88,8 +88,8 @@ test('durdurulan indirmenin hız sınırında ayırdığı süre arkadakini bekl
 });
 
 test('bağlantı sayısı indirme sürerken azaltılınca fazlası kapanıyor, inenleri kaybolmuyor', () => ile({ delay: 60 }, { connections: 16 }, async (s, m) => {
-  const id = m.add({ url: s.url + '/a.zip' }), it = m.items.get(id); await until(() => s.open >= 16); m.update(id, { connections: 2 }); await until(() => s.open <= 2, 2500); await bekle(500); assert.ok(s.open <= 2 && it.status === 'downloading');
-  m.update(id, { connections: 0 }); await until(() => s.open >= 12, 5000); m.setSettings({ connections: 1 }); await until(() => s.open <= 1, 2500); s.delay = 0; m.setSettings({ connections: 8 }); await settle(m, id); assert.equal(oku(it), sha(DATA));
+  const id = m.add({ url: s.url + '/a.zip' }), it = m.items.get(id); await until(() => s.busy >= 16); m.update(id, { connections: 2 }); await until(() => s.busy <= 2, 2500); let ust = 0; for (let i = 0; i < 50; i++) { await bekle(10); ust = Math.max(ust, s.busy); } assert.ok(ust <= 2 && it.status === 'downloading', `${ust} bağlantı, ${it.status}`);
+  m.update(id, { connections: 0 }); await until(() => s.busy >= 12, 5000); m.setSettings({ connections: 1 }); await until(() => s.busy <= 1, 2500); s.delay = 0; m.setSettings({ connections: 8 }); await settle(m, id); assert.equal(oku(it), sha(DATA));
 }));
 
 test('dosya açılamayınca sunucudaki istek açık kalmıyor', () => ile({ delay: 20 }, { connections: 4 }, async (s, m) => {

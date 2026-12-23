@@ -52,7 +52,7 @@ class HttpTask {
     this.peak = 0; // sunucunun aynı anda kabul ettiği en çok bağlantı
     this.cap = Infinity; // sunucu bağlantı reddettiyse geçerli üst sınır
     this.capAt = 0; this.capWait = 3000; this.capFails = 0; this.capStep = 0;
-    this.tail = false; this.before = null; // dağıtılacak iş kalmadı; o sırada gelen retten önceki sınır
+    this.limit = 0; // sitenin kanıtlanan bağlantı sınırı (bkz. refuse)
     this.safe = null; // diske indiği kesin olan ilerleme
     this.doubt = false; this.sure = false; // sunucudaki dosyanın aynı olduğu kuşkulu / içeriğine bakıldı, etiketi tutmasa da aynı
     this.via = null; // yönlendirme sonrası adres ve orada geçerli çerez
@@ -88,8 +88,8 @@ class HttpTask {
       clearInterval(watchdog); clearInterval(ticker); clearInterval(this.tuner);
       if (!--active) for (const s of spare) s.length = 0;
       // Sınır öğrenildiyse sonraki indirme baştan ona göre açılır.
-      const cap = this.before ?? this.cap;
-      if (cap < Infinity) this.ctx.learn(it, cap, true); else if (this.known && this.known.cap) this.ctx.learn(it, 0);
+      const old = this.known && this.known.cap ? this.known.n : 0;
+      if (this.limit && this.limit >= this.peak) this.ctx.learn(it, this.limit, true); else if (old && (this.cap === Infinity || this.peak > old)) this.ctx.learn(it, 0);
       this.stopWorkersQuietly();
       const fh = this.fh; this.fh = null;
       await this.marking;
@@ -338,13 +338,15 @@ class HttpTask {
     this.fill();
   }
 
-  /** Sunucu bu bağlantıyı istemedi: kalanlarla sürdür. Az önceki artış tutmadıysa sonraki deneme daha geç. */
+  /**
+   * Sunucu bu bağlantıyı istemedi: kalanlarla sürdür. Az önceki artış tutmadıysa sonraki deneme daha geç.
+   * Bu sayı ancak site daha çoğuna hiç izin vermediyse onun sınırı diye saklanır; vermişse ret geçicidir (yoğunluk, çok istek).
+   */
   refuse(w) {
     w.lost = true;
-    // İşin azaldığı sonlarda açık bağlantı da azdır: o an gelen ret sitenin sınırı diye saklanmaz.
-    if (this.tail) this.before ??= this.cap; else if (this.capStep) this.before = null;
     if (this.capStep) this.capFails++;
     this.cap = Math.max(1, [...this.workers].filter((x) => !x.lost).length);
+    if (this.cap >= this.peak) this.limit = this.cap;
     this.capAt = steady(); this.capStep = 0; this.capWait = Math.min(120000, 3000 * 2 ** this.capFails);
   }
   /** Sınırı ara ara yoklar: geçici yoğunluk bitince hız geri gelir. Her başarılı artış öncekinin iki katıdır. */
@@ -418,7 +420,6 @@ class HttpTask {
       const v = rateOf(w) || avg || 1, time = left / v;
       if (time > bestTime && (!avg || time > gain)) { best = g; bestTime = time; bestRate = v; }
     }
-    this.tail = !best;
     if (!best) return this.rescue(busy);
     const at = best.p + (busy.has(best) ? busy.get(best).held : 0), left = best.e - at + 1, mine = rate || avg || bestRate; // at: sıradaki alınacak bayt
     const share = Math.min(0.95, Math.max(0.05, mine / (mine + bestRate)));
@@ -482,11 +483,14 @@ class HttpTask {
     }
   }
 
-  /** Parçası biten bağlantının yanıtı sürüyorsa, ileride sahipsiz bir parça varsa aynı yanıtla ona geçer. */
+  /** Parçası biten bağlantının süren yanıtıyla alabileceği parça: ilerideki ilk bitmemiş parça, sahipsizse ya da sahibi bekliyorsa. */
+  ahead(w, busy = this.owners()) {
+    const at = w.seg.e + 1, g = this.item.segments.find((x) => x.s >= at && x.p <= x.e), o = busy.get(g);
+    return g && g.p <= w.end && (this.flat || g.p - at <= MAX_GAP) && (!o || o.resting || this.silent(o, STEAL_MS)) ? g : null;
+  }
   follow(w) {
-    const at = w.seg.e + 1, busy = this.owners();
-    const g = this.item.segments.find((x) => x.s >= at && x.p <= x.e);
-    if (!g || g.p > w.end || (!this.flat && g.p - at > MAX_GAP) || !this.take(g, busy.get(g), true)) return null;
+    const at = w.seg.e + 1, busy = this.owners(), g = this.ahead(w, busy);
+    if (!g || !this.take(g, busy.get(g), true)) return null;
     w.seg = g; w.skip = g.p - at;
     return g;
   }
@@ -629,7 +633,7 @@ class HttpTask {
    */
   async read(w, stream = w.res) {
     const it = this.item;
-    let rest = null, gate = null, wake = null, late = false, ended = stream.readableEnded, error = stream.errored || (stream.destroyed && !ended ? new LuError('network') : null);
+    let rest = null, gate = null, wake = null, late = false, cut = false, ended = stream.readableEnded, error = stream.errored || (stream.destroyed && !ended ? new LuError('network') : null);
     const poke = (w.poke = () => { if (wake) { wake(); wake = null; } }), full = () => w.buf && w.fill === w.buf.length;
     /** Veriyi bloğa koyar; sığmayan bölüm için akışı durdurur. */
     const take = (c) => {
@@ -647,6 +651,7 @@ class HttpTask {
     try {
       for (;;) {
         const g = w.seg, whole = g.p + w.held > g.e; // whole: parçanın tamamı alındı
+        if (whole && !cut && !ended && w.end > g.e && !this.ahead(w)) { cut = true; stream.destroy(); } // gerisi işe yaramaz: son blok diske yazılırken boşuna inmesin
         if (w.fill && (full() || w.age > 1 || whole || ended || error)) {
           const b = w.buf, n = w.fill;
           if (full()) w.step = Math.min(w.step + 1, SIZES.length - 1); else if (n < b.length / 4 && w.step) w.step--;
@@ -658,7 +663,7 @@ class HttpTask {
           } finally { giveBack(b); }
           const k = Math.min(n, g.e - g.p + 1); // yazarken bölünmüşse fazlası sonraki parçanındır
           g.p += k; w.held -= n; it.downloaded += k; this.ctx.onBytes(it, k);
-        } else if (whole && (error || late || (ended && !rest))) return;
+        } else if (whole && (cut || error || late || (ended && !rest))) return;
         else if (whole && w.end > g.e) { if (!this.follow(w)) return; }
         else if (whole && rest && !gate) return; // istenenden fazlası geliyor
         else if (error) throw error;

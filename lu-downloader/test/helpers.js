@@ -7,7 +7,7 @@ const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 
 /** Davranışı değiştirilebilen test sunucusu. */
 async function server(cfg = {}) {
-  const st = { hits: 0, sockets: 0, open: 0, peak: 0, ranges: [], headers: [], data: DATA, etag: '"v1"', ...cfg };
+  const st = { hits: 0, sockets: 0, open: 0, busy: 0, peak: 0, ranges: [], headers: [], data: DATA, etag: '"v1"', ...cfg };
   const srv = http.createServer((q, r) => {
     st.hits++; st.headers.push(q.headers);
     if (st.route && st.route(q, r, st)) return;
@@ -19,14 +19,14 @@ async function server(cfg = {}) {
     if (m && !st.noRange && !stale) { a = Number(m[1]); if (m[2]) b = Math.min(b, Number(m[2])); code = 206; h['Content-Range'] = `bytes ${a}-${b}/${st.data.length}`; }
     if (!st.chunked) h['Content-Length'] = b - a + 1;
     r.writeHead(code, { ...h, ...st.extra });
-    const size = st.chunk || 65536; let p = a;
+    const size = st.chunk || 65536; let p = a, busy = 1; st.busy++; const sent = () => { st.busy -= busy; busy = 0; }; r.on('close', sent); // busy: gönderecek verisi kalan yanıtlar
     const drop = st.dropEvery && st.hits % st.dropEvery === 0 ? a + 300000 : Infinity;
     const pump = () => {
       if (r.destroyed) return;
       if (p >= drop) return r.destroy();
       if (p > b) return r.end();
       if (st.left <= 0) return setTimeout(pump, 5); // left: sunucunun daha gönderebileceği bayt
-      const e = Math.min(p + size, b + 1); const c = st.data.subarray(p, e); p = e; if (st.left) st.left -= c.length;
+      const e = Math.min(p + size, b + 1); const c = st.data.subarray(p, e); p = e; if (st.left) st.left -= c.length; if (p > b) sent();
       if (st.delay) { r.write(c); setTimeout(pump, st.delay); } else if (r.write(c)) setImmediate(pump); else r.once('drain', pump);
     };
     pump();

@@ -98,9 +98,9 @@ async function complete(u, proxy) {
 }
 const completed = new Map(); // site -> eksik ara sertifikası arandı
 /** Sertifikası tanınmayan site için, tarayıcıların baktığı iki yere daha bakılır. */
-async function learn(u, proxy) {
+async function learn(u, proxy, code) {
   const seen = certs.round(); certs.trustSystem();
-  if (certs.round() !== seen) return;
+  if (certs.round() !== seen || !/^UNABLE/.test(code)) return; // kendi imzaladığı sertifikanın eksiği yoktur
   if (!completed.has(u.host)) {
     completed.set(u.host, complete(u, proxy));
     setTimeout(() => completed.delete(u.host), 60000).unref();
@@ -139,7 +139,7 @@ function once(url, o) {
         return resolve(once(url, o));
       }
       if (certs.UNTRUSTED.test(e.code)) {
-        return resolve((certs.round() === known ? learn(u, proxy) : Promise.resolve()).then(() => { if (certs.round() === known) throw e; return once(url, o); }));
+        return resolve((certs.round() === known ? learn(u, proxy, e.code) : Promise.resolve()).then(() => { if (certs.round() === known) throw e; return once(url, o); }));
       }
       reject(explainProxy(e, proxy));
     });
