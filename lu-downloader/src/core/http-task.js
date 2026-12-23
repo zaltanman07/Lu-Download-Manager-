@@ -177,12 +177,11 @@ class HttpTask {
   /** İlk bağlantıyı kurar; dosya bilgisini bu yanıttan öğrenir. */
   async first() {
     const it = this.item;
-    let attempt = 0, debt = 0; // debt: dinlenmenin kalanı (yoklama tutmazsa sürer)
+    let attempt = 0, debt = 0, best = it.downloaded; // debt: dinlenmenin kalanı (yoklama tutmazsa sürer); best: varılan en ileri yer, parçasız indirme her denemede sıfırdan başlar
     for (;;) {
       const resuming = it.segments.length > 0;
       const seg = resuming ? it.segments.find((g) => g.p <= g.e) : null;
       if (resuming && !seg) return markWeb(it.partPath); // hepsi inmiş, yalnızca adını almamış
-      const before = it.downloaded;
       let res = null;
       try {
         const o = this.opts({ timeout: 90000 }); // dosyayı o an hazırlayan sunucular geç yanıt verir
@@ -234,7 +233,7 @@ class HttpTask {
         if (res) res.destroy(); // dosya açılamadıysa istek sunucuda açık kalmasın
         if (this.abort.signal.aborted) throw new LuError('aborted');
         const err = normalize(e);
-        if (it.downloaded > before) attempt = debt = 0;
+        if (it.downloaded > best) { best = it.downloaded; attempt = debt = 0; }
         const soft = (resuming || it.behind) && ['http', 'webpage'].includes(err.code) && attempt < 2; // duraklatıp hemen sürdürünce ya da aynı sitedeki indirme yeni bitince sunucu eski bağlantıları henüz sayıyor olabilir
         if ((err.fatal && !soft) || (!debt && ++attempt > (err.code === 'badreply' ? 2 : this.ctx.retries))) throw err;
         const wait = debt || backoff(attempt, err), part = err.retryAfter ? wait : Math.min(wait, PROBE_MS);
@@ -277,7 +276,7 @@ class HttpTask {
     const ac = new AbortController();
     const w = {
       seg, res, ac, signal: AbortSignal.any([this.abort.signal, ac.signal]), since: 0, lost: false,
-      waitingSince: 0, killError: null, open: false, got: 0, end: seg.e, skip: 0,
+      waitingSince: 0, killError: null, open: false, got: 0, end: seg.e, skip: 0, // got: bu yanıttan işe yarayan bayt; end: yanıtın getireceği son bayt; skip: başından atılacak
       resting: false, restAt: 0, told: false, debt: 0, wake() {}, // dinleniyor, ne zamandır, süreyi sunucu mu söyledi, erken uyandırıldıysa kalanı
       buf: null, step: 0, fill: 0, held: 0, age: 0, poke() {}, // blok, boyu, dolu bölümü, alınıp henüz yazılmayan bayt, kaç turdur bekliyor
       sum: 0, seen: 0, v: 0, slow: false, // gelen bayt, son bakışta gelen, o anki hız (bayt/sn), işi elinden alındı
@@ -623,7 +622,7 @@ class HttpTask {
       if (rest || full() || w.seg.p + w.held > w.seg.e) poke();
     };
     stream.on('data', (c) => {
-      w.got += c.length; w.waitingSince = this.lastData = steady();
+      w.waitingSince = this.lastData = steady();
       if (!this.ctx.limiters.some((l) => l.rate)) return take(c);
       stream.pause(); w.waitingSince = 0; rest = c;
       gate = this.throttle(c.length).catch((e) => { error ||= e; }).then(() => { gate = null; poke(); });
@@ -667,7 +666,7 @@ class HttpTask {
       const n = Math.min(c.length, SIZES[w.step] - w.fill, w.seg.e - w.seg.p - w.held + 1);
       if (n <= 0) return c;
       w.buf ||= lend(w.step);
-      c.copy(w.buf, w.fill, 0, n); w.fill += n; w.held += n; w.sum += n; measure(w, n);
+      c.copy(w.buf, w.fill, 0, n); w.fill += n; w.held += n; w.got += n; w.sum += n; measure(w, n);
       c = c.subarray(n);
     }
     return null;

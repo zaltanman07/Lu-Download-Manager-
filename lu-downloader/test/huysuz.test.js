@@ -55,6 +55,17 @@ test('Range başlığını reddeden sunucudan düz istekle iniyor', () => Promis
   const it = await settle(m, m.add({ url: s.url + '/a.zip' })); assert.equal(it.status, 'completed', kod + ' ' + JSON.stringify(it.error)); assert.equal(oku(it), sha(DATA));
 }))));
 
+test('baştan başlayan indirme sonsuza dek yinelenmiyor: yanıt her seferinde başka yerde kesiliyor', () => ile({}, { connections: 4, retries: 2 }, async (s, m) => {
+  s.route = (q, r) => { const son = s.hits % 2 ? 4e6 : 2e6; r.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': S }); r.write(DATA.subarray(0, son), () => setTimeout(() => r.destroy(), 20)); return true; };
+  const id = m.add({ url: s.url + '/a.zip' }), it = m.items.get(id); it.autoRetry = 5; await until(() => ['error', 'completed'].includes(it.status), 12000); assert.equal(it.status, 'error'); assert.ok(s.hits <= 5, `${s.hits} istek`);
+}));
+
+test('sürdürürken dosyayı baştan gönderip inen yere varamadan kesen sunucuda deneme bitiyor', () => ile({ delay: 6 }, { connections: 2, retries: 2 }, async (s, m) => {
+  const { id, it, vardi } = await yarim(m, s.url + '/a.zip', 6e6); s.hits = 0; it.autoRetry = 20;
+  s.route = (q, r) => { r.writeHead(200, { 'Content-Type': 'application/zip', ETag: s.etag, 'Content-Length': S }); r.write(DATA.subarray(0, 2e6), () => setTimeout(() => r.destroy(), 20)); return true; };
+  m.resume(id); it.autoRetry = 20; await until(() => it.status === 'error', 12000); assert.equal(it.downloaded, vardi); assert.ok(s.hits <= 8, `${s.hits} istek`);
+}));
+
 test('durdurulan indirmenin hız sınırında ayırdığı süre arkadakini bekletmiyor', async () => {
   const l = new Limiter(1e5), ac = new AbortController(), sira = l.take(65536).then(() => 'geçti'); const dur = Array.from({ length: 16 }, () => l.take(65536, ac.signal).catch((e) => e.code)), arkada = l.take(65536);
   await bekle(50); ac.abort(); assert.deepEqual(await Promise.all(dur), Array(16).fill('aborted')); const t0 = Date.now(); assert.equal(await sira, 'geçti'); await arkada; assert.ok(Date.now() - t0 < 3000, `${Date.now() - t0} ms`); // 128 KB, 100 KB/sn
