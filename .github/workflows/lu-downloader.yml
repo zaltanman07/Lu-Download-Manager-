@@ -71,6 +71,14 @@ jobs:
           npx electron-builder --win nsis --publish never -c.extraMetadata.version=0.0.1 -c.directories.output=dist-eski -c.nsis.installerLanguages=tr_TR
           k=0; node test/sihirbaz.js dist-eski/Lu-Downloader-Kurulum-*.exe ekran || k=1
           node test/guncelleme.js dist-eski/Lu-Downloader-Kurulum-*.exe dist "$(node -p "require('./package.json').version")" || k=1; exit $k
+      - name: Herkes için kurulum, başka Windows kullanıcısında açıkken
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        timeout-minutes: 8
+        run: node test/herkes.js dist/Lu-Downloader-Kurulum-*.exe
+      - name: YouTube'un imza kodu
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        timeout-minutes: 5
+        run: node test/youtube.js
       # Bu makinenin İnternet seçeneklerini değiştirip geri alır, ağa çıkan denemelerden sonra
       - name: Sistemin proxy ayarı
         if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
