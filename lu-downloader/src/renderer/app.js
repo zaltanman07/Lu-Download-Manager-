@@ -170,6 +170,7 @@ document.addEventListener('contextmenu', (e) => {
   if (e.target.closest('.list') && S.sel.size && !e.button) { const b = (rows.get(S.cur) || $('.row.sel') || $('.list')).getBoundingClientRect(); return itemMenu(b.left + 60, b.top + 40); }
   const v = e.target.closest('[data-v^="q:"]'); if (v) { const q = S.meta.queues.find((x) => x.id === v.dataset.v.slice(2)); menu(e.clientX, e.clientY, [{ t: T(q.active ? 'Kuyruğu durdur' : 'Kuyruğu başlat'), run: () => call('setQueueActive', q.id, !q.active) }, { t: T('Kuyruğu düzenle'), run: () => queueDialog(q) }]); }
 });
+addEventListener('keydown', (e) => document.body.classList.toggle('tab', e.key === 'Tab'), true); // listenin çevresindeki halka yalnızca Tab ile gelince görünür
 document.addEventListener('keydown', (e) => {
   if ($('#layer').children.length || $('.menu')) return;
   const c = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), typing = /INPUT|TEXTAREA|SELECT/.test(e.target.tagName);

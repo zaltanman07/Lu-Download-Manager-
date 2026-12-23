@@ -23,7 +23,7 @@ main{grid-column:2;min-height:0;display:flex;flex-direction:column;background:va
 .ib{width:32px;height:32px;border-radius:8px;display:inline-grid;place-items:center;color:var(--mid);flex:none}.ib:hover{background:var(--hi);color:var(--ink)}
 .cols,.row{display:grid;grid-template-columns:34px minmax(120px,1fr) 128px 104px 92px 68px;gap:14px;align-items:center;padding:0 16px}
 .cols{height:28px;color:var(--dim);font-size:12px;border-bottom:1px solid var(--line)}.cols button{text-align:left}.cols button:hover,.cols .s{color:var(--ink)}
-.cols,.list{scrollbar-gutter:stable}.cols{overflow:hidden}.list{flex:1;overflow-y:auto;position:relative;outline:0}.pad{position:relative}
+.cols,.list{scrollbar-gutter:stable}.cols{overflow:hidden}.list{flex:1;overflow-y:auto;position:relative;outline:0}.tab .list:focus:not(:has(.sel)){outline:2px solid var(--red);outline-offset:-2px}.pad{position:relative}
 .row{position:absolute;left:0;right:0;height:60px}.row:hover{background:#171414}.row.sel{background:var(--hi)}
 .row .k{width:34px;height:34px;border-radius:9px;background:var(--card);display:grid;place-items:center;color:var(--mid)}.row.sel .k{background:#2e2727}
 .row .n{min-width:0}.row b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -64,7 +64,11 @@ details summary{cursor:pointer;color:var(--mid)}details[open]>*:not(summary){mar
 .mini{display:flex;align-items:center;gap:11px;padding:0 8px 0 14px;-webkit-app-region:drag;border:1px solid var(--line)}.mini div{flex:1;display:grid}.mini b{font-weight:600;white-space:nowrap}.mini span{color:var(--dim);font-size:11.5px;line-height:1.1}.mini button{-webkit-app-region:no-drag;width:20px;height:24px;color:var(--dim)}.mini button:hover{color:var(--ink)}
 @media(max-width:1000px){.cols,.row{grid-template-columns:34px minmax(110px,1fr) 118px 92px 68px}.c-eta{display:none}.det{grid-template-columns:minmax(0,1fr)}.det .gr{display:none}}
 @media(max-width:860px){:root{--side:196px}.nav{gap:10px}.cols,.row{gap:10px;grid-template-columns:34px minmax(110px,1fr) 112px 84px 66px}.stat:has([data-a=quota]) :is([data-a=watch],[data-a=ext]) span{display:none}}
-@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media(prefers-reduced-motion:reduce){*,:before,:after{transition:none!important}}
+/* Windows karşıtlık temaları arka plan renklerini siler: yalnızca renkle anlatılan seçim, anahtar, odak ve grafik sistem renkleriyle çizilir. */
+@media(forced-colors:active){.nav.on{border:2px solid Highlight;padding:0 8px}.row.sel{outline:2px solid Highlight;outline-offset:-2px}.btn,.search{border:1px solid ButtonText}.days input:checked+span{forced-color-adjust:none;background:Highlight;color:HighlightText}
+.sw i,.strip,.det .map{outline:1px solid CanvasText}.sw i:after{background:CanvasText}.sw input:checked+i{background:Highlight}.sw input:checked+i:after{background:HighlightText}.bars i,.hb i{background:Highlight}.bars i.z{background:GrayText}
+:is(input,select,textarea):focus-visible,.search:focus-within,.sw input:focus-visible+i{outline:2px solid Highlight;outline-offset:1px}[viewBox="0 0 64 64"] path:first-child{stroke:CanvasText}}
 .tbl.zip{max-height:200px}.tbl.zip div{display:grid;grid-template-columns:minmax(0,1fr) 90px;gap:12px;padding:6px 12px}.tbl.zip .sub{text-align:right}
 .proj{display:flex;align-items:center;gap:4px}.proj>div{flex:1;min-width:0}.proj b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .proj .btn{flex:none}.qr{display:flex;gap:20px;align-items:flex-start}.qr img{width:210px;height:210px;border-radius:10px;flex:none}.qr>div{display:grid;gap:12px;justify-items:start;min-width:0}
