@@ -2,13 +2,25 @@
 const { trimEnd, sanitizeName } = require('./util');
 const MAX_URL = 65536;
 
-const URL_RE = /\b(?:https?|ftps?):\/\/[^\s<>"'`\u0000-\u001f]+|magnet:\?[^\s<>"'`]+/gi;
+// Adresin bittiği yer: boşluk, her türlü tırnak ("dosya.zip’i indir"), Çince ve Japonca noktalama
+const URL_RE = /(?<![a-z\d])(?:(?:https?|ftps?):\/\/|magnet:\?)[^\s<>"'`“”„‘’‚«»‹›、。，；！？（）【】「」『』《》\u0000-\u001f]+/gi;
+const TAG = /\[(?=\/[a-z]{1,12}\]|(?:url|img|link|code|quote|spoiler|hide|video|media|attach)[=\]])/gi, NEXT = '(?=(?:https?|ftps?):\\/\\/|magnet:\\?)';
+const JOINED = new RegExp(`[,;|]${NEXT}|[\\p{L}\\p{N}](?=https?:\\/\\/)`, 'giu'), WRAPPED = new RegExp(`[([{]${NEXT}`, 'gi');
+/** Metni ayıklamaya hazırlar: görünmez işaretler silinir, JSON'daki \/ ve forumlardaki hxxp düzelir, boşluksuz yazılmış adresler ve [url] etiketleri ayrılır. */
+const tidy = (s) => s.replace(/[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, '').replace(/\\\//g, '/').replace(/\\[nrt](?=\W|https?:|$)/g, ' ')
+  .replace(/h(?:xx|\*\*)p(?=s?:\/\/)/gi, 'http').replace(TAG, '\n[').replace(WRAPPED, '\n$&').replace(JOINED, '$& ');
+/** Adresi saran işaretin kapandığı yerde keser: [url=ADRES]ad, (ADRES)metin, _ADRES_ */
+function inner(s, before) {
+  const pair = /\[\w{1,8}=$/.test(before) ? '[]' : { '(': '()', '[': '[]', '{': '{}' }[before.at(-1)];
+  if (pair) for (let i = 0, deep = 0; i < s.length; i++) { if (s[i] === pair[0]) deep++; else if (s[i] === pair[1] && !deep--) return s.slice(0, i); }
+  return before.endsWith('_') ? trimEnd(s, '_') : s;
+}
 
 const MEDIA_HOSTS = /(^|\.)(youtube(-nocookie)?\.com|youtu\.be|vimeo\.com|dailymotion\.com|twitch\.tv|tiktok\.com|instagram\.com|facebook\.com|fb\.watch|twitter\.com|x\.com|reddit\.com|soundcloud\.com|bilibili\.com|streamable\.com|izlesene\.com|rumble\.com|odysee\.com|bandcamp\.com|mixcloud\.com|ok\.ru|vk\.com)$/i;
 
 function cleanUrl(raw) {
   if (raw.length > MAX_URL) return null;
-  let s = trimEnd(raw.replace(/&amp;/g, '&'), '.,;:!?…');
+  let s = trimEnd(raw.replace(/&amp;/g, '&'), '.,;:!?…*|~\\');
   // Metin içinde "(https://...)" gibi sarılmış adreslerin sondaki parantezini at.
   for (const [o, c] of ['()', '[]', '{}']) {
     for (let extra = s.split(c).length - s.split(o).length; extra > 0 && s.endsWith(c); extra--) s = trimEnd(s.slice(0, -1), '.,;:!?');
@@ -26,7 +38,7 @@ function exactUrl(s) {
 function extractLinks(text = '', html = '') {
   const out = new Map();
   const add = (raw) => { const u = cleanUrl(raw); if (u) out.set(u.replace(/#.*$/, ''), u); };
-  for (const m of String(text).match(URL_RE) || []) add(m);
+  const all = tidy(String(text)); for (const m of all.matchAll(URL_RE)) add(inner(m[0], all.slice(Math.max(0, m.index - 10), m.index)));
   for (const m of String(html).matchAll(/(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
     const v = (m[1] || m[2] || '').trim();
     if (/^(https?|ftps?):\/\/|^magnet:/i.test(v)) add(v);

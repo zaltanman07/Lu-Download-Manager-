@@ -1,5 +1,5 @@
 'use strict';
-const { request, readBody } = require('./http');
+const { request, readBody, parseHead, decompress } = require('./http');
 const { LuError } = require('./util');
 const MAX_HTML = 5 * 1024 * 1024, MAX_LINKS = 20000;
 
@@ -49,6 +49,16 @@ function parsePage(html, base) {
   return { links: [...links], assets: [...assets] };
 }
 
+/** Sayfanın yazısı: sunucunun ya da sayfanın söylediği kodlamayla (eski Türkçe siteler windows-1254 kullanır), sıkıştırılmışsa açılarak. */
+async function pageText(res, url) {
+  const { decode: zip } = parseHead(res, url, url), body = zip.length ? decompress(res, zip) : res;
+  try {
+    const b = await readBody(body, { max: MAX_HTML, cut: true, idle: 15000, total: 60000 });
+    const name = (/charset\s*=\s*["']?([\w-]+)/i.exec(res.headers['content-type'] || '') || /<meta[^>]{0,200}charset\s*=\s*["']?([\w-]+)/i.exec(b.toString('latin1', 0, 4096)) || [])[1];
+    try { return new TextDecoder(name || 'utf-8').decode(b); } catch { return b.toString('utf8'); }
+  } finally { res.destroy(); }
+}
+
 /** Bir siteyi verilen derinliğe kadar gezip indirilebilir dosyaları toplar. */
 async function grab({ url, depth = 0, maxPages = 60 }, httpOptions, onProgress = () => {}, signal) {
   const start = new URL(url);
@@ -67,7 +77,7 @@ async function grab({ url, depth = 0, maxPages = 60 }, httpOptions, onProgress =
           const { res, url: final } = await request(page, { ...httpOptions, signal, headers: { ...httpOptions.headers, Accept: 'text/html,*/*' }, timeout: 15000 });
           if (res.statusCode >= 400 || final.length > 8192) { res.destroy(); throw new LuError('http', `HTTP ${res.statusCode}`, { status: res.statusCode, fatal: true }); }
           if (!/html|xml/.test(res.headers['content-type'] || 'html')) { files.add(final); res.destroy(); continue; }
-          const { links, assets } = parsePage((await readBody(res, { max: MAX_HTML, cut: true, idle: 15000, total: 60000 })).toString('utf8'), final);
+          const { links, assets } = parsePage(await pageText(res, final), final);
           assets.forEach((a) => files.add(a));
           for (const l of links) {
             if (l.startsWith('magnet:') || !isPage(l)) files.add(l);

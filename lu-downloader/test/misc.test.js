@@ -9,6 +9,16 @@ test('panodan bağlantı çıkarma', () => {
   assert.deepEqual(extractLinks('bak (https://a.com/x_(1).zip), https://a.com/x_(1).zip ve ftp://b.com/c.iso. son magnet:?xt=urn:btih:abc&dn=x', '<a href="https://c.com/d.pdf?a=1&amp;b=2">d</a>'),
     ['https://a.com/x_(1).zip', 'ftp://b.com/c.iso', 'magnet:?xt=urn:btih:abc&dn=x', 'https://c.com/d.pdf?a=1&b=2']);
 });
+test('gerçek hayattan metinler: forum etiketi, kıvrık tırnak, bitişik liste, Türkçe ek, JSON', () => {
+  const A = (n) => `https://a.com/${n}.zip`, D = {
+    'https://a.com/1.zip,https://a.com/2.zip;https://a.com/3.zip|https://a.com/4.ziphttps://a.com/5.zip': 5, '“https://a.com/1.zip” ve ‘https://a.com/2.zip’ «https://a.com/3.zip»': 3, "https://a.com/1.zip'i ve https://a.com/2.zip’den indir (https://a.com/3.zip)hemen": 3,
+    '**https://a.com/1.zip** ||https://a.com/2.zip|| ~~https://a.com/3.zip~~ _https://a.com/4.zip_': 4, 'hxxps://a.com/1.zip hXXps://a.com/2.zip h**ps://a.com/3.zip': 3, '下载：https://a.com/1.zip。另外（https://a.com/2.zip），https://a.com/3.zip、': 3,
+    '[url=https://a.com/1.zip]bir[/url][url="https://a.com/2.zip"]iki[/url] [url]https://a.com/3.zip[/url] [CODE]https://a.com/4.zip[/CODE]': 4, '["https:\\/\\/a.com\\/1.zip","x\\nhttps://a.com/2.zip\\nhttps://a.com/3.zip\\n"] \\"https://a.com/4.zip\\"': 4, 'https://a.com/1.zip\u200b https://a.com/2.zip\u200e\nhttps://a.com/3.zip\ufeff': 3 };
+  for (const [metin, n] of Object.entries(D)) assert.deepEqual(extractLinks(metin), Array.from({ length: n }, (_, i) => A(i + 1)), metin);
+  // Bunlar bölünmemeli, kırpılmamalı
+  for (const u of ['https://web.archive.org/web/2020/https://b.com/x.zip', 'https://r.com/?u=https://b.com/y.zip&k=1', 'https://a.com/x,1,2.jpg', 'https://a.com/[Grup]%20Dizi%20[1080p].mkv', 'https://youtu.be/abcdefghij_', 'https://tr.wikipedia.org/wiki/Java_(programlama_dili)', 'ftp://ad:par%40ola@a.com:2121/d/x.iso']) assert.deepEqual(extractLinks(`bak ${u} işte`), [u]);
+  assert.deepEqual(extractLinks('[https://a.com/x](https://a.com/1.zip) sftp://a.com/9.zip'), ['https://a.com/x', A(1)]);
+});
 test('magnet bağlantısının içindeki ad', () => {
   for (const [u, n] of [['magnet:?xt=urn:btih:a&dn=Bir+%C5%9Fey%20%281%29&tr=x', 'Bir şey (1)'], ['MAGNET:?DN=a/../b&xt=1', 'a_.._b'], ['magnet:?xt=1', ''], ['magnet:?dn=%E0%A4%A&xt=1', ''], ['magnet:?dn=&xt=1', ''], ['https://a.com/x.torrent?dn=b', '']]) assert.equal(magnetName(u), n, u);
 });
@@ -32,6 +42,11 @@ test('site tarama derinlikle gezer', async () => {
   const pages = { '/': '<a href="/iki">2</a><a href="/a.zip">', '/iki': '<a href="/b.pdf"><a href="https://dis.example/x">' };
   const s = await server({ route: (q, r) => { r.writeHead(pages[q.url] ? 200 : 404, { 'Content-Type': 'text/html' }); r.end(pages[q.url]); return true; } }); const m = manager();
   assert.equal((await m.grab({ url: s.url + '/', depth: 0 })).files.length, 1); assert.deepEqual((await m.grab({ url: s.url + '/', depth: 1 })).files.map((f) => f.url), [s.url + '/a.zip', s.url + '/b.pdf']); await m.close(); s.close();
+});
+test('site tarama: windows-1254 ve sıkıştırılmış sayfa', async () => {
+  const zlib = require('zlib'), eski = Buffer.from('<a href="\xfeubat \xf6dev\xfd.zip">', 'latin1'), S = { '/ust': [{ 'Content-Type': 'text/html; charset=windows-1254' }, eski], '/ic': [{ 'Content-Type': 'text/html' }, Buffer.concat([Buffer.from('<head><meta http-equiv="Content-Type" content="text/html; charset=iso-8859-9">'), eski])], '/gz': [{ 'Content-Type': 'text/html', 'Content-Encoding': 'gzip' }, zlib.gzipSync('<a href="şubat ödevı.zip">')] };
+  const s = await server({ route: (q, r) => { r.writeHead(200, S[q.url][0]); r.end(S[q.url][1]); return true; } }), m = manager();
+  for (const y of Object.keys(S)) assert.deepEqual((await m.grab({ url: s.url + y })).files.map((f) => decodeURI(f.url)), [s.url + '/şubat ödevı.zip'], y); await m.close(); s.close();
 });
 test('torrent iki istemci arasında iner', { timeout: 40000 }, async () => {
   const WebTorrent = require('webtorrent'); const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'seed-')); fs.writeFileSync(path.join(dir, 'veri.bin'), DATA);
