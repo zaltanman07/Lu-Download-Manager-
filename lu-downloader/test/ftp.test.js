@@ -4,7 +4,7 @@ const test = require('node:test'), assert = require('node:assert/strict'), fs = 
 const { manager, until, settle } = require('./helpers');
 const D = crypto.randomBytes(6e6), S = D.length;
 
-/** cfg: dosyalar { yol: Buffer }, hiz (bayt/sn), ev (girince açılan klasör), once(komut, değer, yanıtla, soket): doğruysa komutu o yanıtlamıştır */
+/** cfg: dosyalar { yol: Buffer }, hiz (bayt/sn), sus ("bitti" yanıtı gelmiyor), ev (girince açılan klasör), once(komut, değer, yanıtla, soket): doğruysa komutu o yanıtlamıştır */
 async function ftpd(cfg) {
   const st = { ev: '/', giden: 0, soketler: new Set(), komutlar: [], ...cfg }, tut = (k) => { st.soketler.add(k); k.on('close', () => st.soketler.delete(k)); k.on('error', () => {}); };
   const srv = net.createServer((k) => {
@@ -17,7 +17,7 @@ async function ftpd(cfg) {
       if (c === 'EPSV') { const v = net.createServer((x) => { tut(x); veri = x; v.close(); if (bekleyen) bekleyen(); }); return v.listen(0, '127.0.0.1', () => de(`229 (|||${v.address().port}|)`)); }
       if (c !== 'RETR') return de('502 bilinmiyor'); if (!dosya) return de('550 yok');
       de('150 geliyor'); const x0 = bas; bas = 0;
-      const gonder = () => { const x = veri, t0 = Date.now(); veri = bekleyen = null; let p = x0; const it = () => { while (!x.destroyed) { if (p >= dosya.length) { x.end(); return de('226 bitti'); } if (st.hiz && p - x0 > ((Date.now() - t0) / 1000) * st.hiz) return setTimeout(it, 10); const c = dosya.subarray(p, p + 32768); p += c.length; st.giden += c.length; if (!x.write(c)) return x.once('drain', it); } }; it(); };
+      const gonder = () => { const x = veri, t0 = Date.now(); veri = bekleyen = null; let p = x0; const it = () => { while (!x.destroyed) { if (p >= dosya.length) { x.end(); return st.sus || de('226 bitti'); } if (st.hiz && p - x0 > ((Date.now() - t0) / 1000) * st.hiz) return setTimeout(it, 10); const c = dosya.subarray(p, p + 32768); p += c.length; st.giden += c.length; if (!x.write(c)) return x.once('drain', it); } }; it(); };
       if (veri) gonder(); else bekleyen = gonder;
     };
     k.on('data', (b) => { kalan += b; for (let i; (i = kalan.indexOf('\r\n')) >= 0; ) { const s = kalan.slice(0, i); kalan = kalan.slice(i + 2); komut(s); } });
@@ -52,6 +52,10 @@ test('sunucuda büyümeyi sürdüren dosya sonsuza dek yeniden indirilmiyor', ()
 }));
 
 test('adres, girince açılan klasöre göre yazılmışsa dosya bulunuyor', () => ile({ ev: '/home/ali', dosyalar: { '/home/ali/a.zip': D } }, async (s, m) => dogru(await settle(m, m.add({ url: s.url + '/a.zip' })), D)));
+
+test('sunucunun "bitti" yanıtı yolda kaybolunca inmiş dosya bekletilmiyor', () => ile({ hiz: 0, sus: true }, async (s, m) => {
+  dogru(await son(m, m.items.get(m.add({ url: s.url + '/a.zip' })), 8000), D); assert.equal(s.komutlar.filter((k) => /^RETR/.test(k)).length, 1);
+}));
 
 test('disk yazmayı bölünce dosya bozulmuyor', () => ile({ hiz: 0 }, async (s, m) => {
   const { open } = fs.promises; let n = 0; fs.promises.open = async (...a) => { const f = await open(...a), { write } = f; if (/lupart$/.test(a[0])) f.write = (b, o, l, p) => write.call(f, b, o, ++n % 7 === 0 && l > 10 ? l >> 1 : l, p); return f; };

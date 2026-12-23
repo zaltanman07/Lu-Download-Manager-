@@ -105,6 +105,14 @@ const parts = {
       await w.waitForSelector('.tbl label:nth-child(2)'); await w.click('.modal .go'); for (const n of ['ozel-1', 'ozel-2']) await wait(async () => (await named(n))?.status === 'completed'); assert.ok(giren.includes('Eski/1.0')); s.route = null;
       await ice(Buffer.from(`${s.url}/\xf6dev \xfeubat.zip bitti\r\n${s.url}/i\xe7erik-\xfe\xfd.zip`, 'latin1')); await w.waitForSelector('.tbl label:nth-child(2)'); assert.match(decodeURI(await w.inputValue('[name=links]')), /\/içerik-şı\.zip/);
     });
+    await t(u, 'bin bağlantıda yalnızca görünen yer çiziliyor; kaydırınca, süzünce, işaret kalkınca doğru dosyalar ekleniyor', async () => {
+      const alt = (x) => w.waitForSelector(`.modal footer .sub:text-is("${x} / 1000 seçili")`), satir = (n) => w.locator(`.tbl label:has(span:text-is("cok-${n}.zip"))`), once = (await items()).length;
+      await w.keyboard.press('Escape'); await w.click('.bar [data-a=add]'); await w.fill('[name=links]', s.url + '/dizin/cok-[1-1000].zip'); await alt(1000); await satir(1).waitFor(); assert.ok(await w.locator('.tbl label').count() <= 200);
+      await w.locator('.tbl').evaluate((l) => { l.scrollTop = l.scrollHeight; }); await satir(1000).waitFor(); await satir(995).click(); await alt(999);
+      await w.locator('.tbl').evaluate((l) => { l.scrollTop = 0; }); await satir(2).click(); await alt(998); await w.locator('.tbl').evaluate((l) => { l.scrollTop = l.scrollHeight; }); eq(await satir(995).locator('input').isChecked(), false);
+      await w.fill('[name=filter]', 'cok-99'); await alt(11); eq(await w.locator('.tbl').evaluate((l) => l.scrollTop), 0); await satir(99).click(); await alt(10); await w.click('.modal .later');
+      await wait(async () => (await items()).length === once + 10); eq((await items()).map((i) => i.name).filter((n) => /^cok-/.test(n)).sort(), Array.from({ length: 10 }, (_, i) => `cok-99${i}.zip`));
+    });
     return u;
   },
   async ayar(s) {
@@ -118,6 +126,8 @@ const parts = {
       await tab('Kategoriler'); await w.click('.addc'); await w.waitForSelector('.cat[data-c]:nth-of-type(10)'); const r = w.locator('.cat[data-c]').last(); await r.locator('[data-f=name]').fill('Oyunlar'); await r.locator('[data-f=exts]').fill('PAK, .vpk'); await r.locator('[data-f=exts]').press('Tab'); await wait(async () => { const c = (await meta()).categories.find((x) => x.name === 'Oyunlar'); return c && c.dir === 'Oyunlar' && c.exts.join() === 'pak,vpk'; });
       const yer = path.join(root, 'oyun yeri'); fs.mkdirSync(yer); await u.pick(yer); await r.locator('[data-dir]').click(); await wait(async () => (await meta()).categories.find((x) => x.name === 'Oyunlar').dir === yer); await r.locator('[data-f=name]').fill('  '); await r.locator('[data-f=name]').press('Tab'); await wait(async () => (await r.locator('[data-f=name]').inputValue()) === 'Oyunlar'); await u.esc(); s.delay = 0; await u.add(s.url + '/x.pak'); await wait(async () => { const i = await u.named('x.pak'); return i && i.status === 'completed' && i.path === path.join(yer, 'x.pak'); });
       await tab('Kategoriler'); await w.locator('.cat[data-c]').last().locator('[data-del]').click(); await wait(async () => !(await meta()).categories.some((x) => x.name === 'Oyunlar')); await wait(async () => (await u.named('x.pak')).category === 'other');
+      const oyun = async () => (await meta()).categories.findIndex((x) => x.name === 'Oyunlar'); await w.click('.toast:has-text("“Oyunlar” silindi") button:text-is("Geri al")'); await wait(async () => (await oyun()) >= 0 && (await u.named('x.pak')).category === (await meta()).categories[await oyun()].id); eq((await meta()).categories[await oyun()].dir, yer);
+      await wait(async () => (await w.locator('.cat[data-c]').last().locator('[data-f=name]').inputValue()) === 'Oyunlar'); await w.locator('.cat[data-c]').last().locator('[data-del]').click(); await wait(async () => (await oyun()) < 0); await w.click('.toast .ib');
     });
     await t(u, 'kategorinin adını boşaltıp hemen silmek hata vermiyor', async () => {
       const once = u.errs.length, n = (await meta()).categories.length; await tab('Kategoriler'); await w.click('.addc'); await wait(async () => (await w.locator('.cat[data-c]').count()) === n + 1); const r = w.locator('.cat[data-c]').last();

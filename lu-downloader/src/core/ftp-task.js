@@ -87,7 +87,7 @@ class FtpTask {
     const known = start ? await tail(it.partPath, start) : Buffer.alloc(0);
     this.from = start - known.length;
     const fh = (this.fh = await fs.promises.open(it.partPath, start ? 'r+' : 'w'));
-    let pos = start, back = known.length;
+    let pos = start, back = known.length, late;
     try {
       const sink = new Writable({
         highWaterMark: 1 << 20,
@@ -106,8 +106,11 @@ class FtpTask {
           })().then(() => cb(), cb);
         },
       });
-      await c.downloadTo(sink, remote, this.from);
+      // Uzun indirmede boş duran komut bağlantısını ağ sessizce düşürebilir: arada yoklanır, dosya tamamsa "bitti" yanıtı da uzun beklenmez.
+      c.ftp.socket.setKeepAlive(true, 30000);
+      await Promise.race([c.downloadTo(sink, remote, this.from), new Promise((ok) => sink.once('finish', () => { if (size > 0 && pos >= size) late = setTimeout(ok, 3000); }))]);
     } finally {
+      clearTimeout(late);
       this.fh = null;
       if (pos !== size) await fh.datasync().catch(() => {});
       await fh.close();

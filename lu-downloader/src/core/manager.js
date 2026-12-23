@@ -166,6 +166,7 @@ class Manager extends EventEmitter {
       this.items.set(it.id, it);
     }
     this.tasks = new Map();
+    this.orphans = new Map(); // silinen kategorideki indirmeler: { indirme, eski kategorisi }
     this.early = null; this.earlyNo = 0; this.chasing = 0; this.dropping = Promise.resolve(); // ekleme penceresi açıkken arkada inen dosya; silinmekte olan öncekiler
     if (typeof st.early === 'string' && st.early.endsWith('.lupart')) fs.promises.rm(st.early, { force: true }).catch(() => {}); // o sırada uygulama kapanmış
     this.settling = new Map(); // yeni biten, hâlâ diske işlenen dosyalar
@@ -318,8 +319,13 @@ class Manager extends EventEmitter {
   }
 
   setCategories(list) {
-    const out = (this.categories = cleanCategories(list, this.categories));
-    for (const it of this.items.values()) if (!out.some((c) => c.id === it.category)) { it.category = 'other'; this.changed(it); }
+    const out = (this.categories = cleanCategories(list, this.categories)), has = (id) => out.some((c) => c.id === id);
+    for (const it of this.items.values()) { // silinen kategorinin dosyaları Diğer'de görünür, silme geri alınırsa yerlerine döner
+      const old = this.orphans.get(it.id), to = !has(it.category) ? 'other' : it.category === 'other' && has(old) ? old : it.category;
+      if (to === it.category) continue;
+      if (to === 'other') this.orphans.set(it.id, it.category); else this.orphans.delete(it.id);
+      it.category = to; this.changed(it);
+    }
     this.touch(); this.emit('meta');
   }
   setLogins(list) {

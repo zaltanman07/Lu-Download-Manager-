@@ -99,14 +99,19 @@ function addDialog({ links = [], headers = {}, name = '', kind } = {}) {
     wire(); const f = $('[name=filter]', res), tbl = $('.tbl', res);
     const shown = () => { const w = fold(f.value).split(/[\s,]+/).filter(Boolean); return rows.map((r, i) => [r, i]).filter(([r]) => !w.length || w.some((x) => fold(r.name + ' ' + r.url).includes(x))); };
     const count = () => { const n = rows.filter((r) => r.on).length; note.textContent = `${n} / ${rows.length} ${T('seçili')}${title ? ' · ' + title : ''}`; note.title = title; setGo(n > 0, 'Seçilenleri indir'); };
-    const draw = () => { tbl.innerHTML = shown().map(([r, i]) => `<label title="${esc(r.url)}"><input type="checkbox" data-i="${i}" ${r.on ? 'checked' : ''}><span>${esc(r.name || decodeURIComponent2(r.url))}</span><span class="sub">${esc(r.type || (r.kind === 'media' ? T('Video') : r.kind))}</span><span class="sub" data-s="${i}">${esc(r.size || '')}</span></label>`).join('') || `<div class="body sub">${T('Dosya bulunamadı')}</div>`; count(); };
-    f.oninput = () => { const s = new Set(shown().map(([, i]) => i)); rows.forEach((r, i) => { r.on = s.has(i); }); draw(); };
+    const row = ([r, i]) => `<label title="${esc(r.url)}"><input type="checkbox" data-i="${i}" ${r.on ? 'checked' : ''}><span>${esc(r.name || shortUrl(r.url))}</span><span class="sub">${esc(r.type || (r.kind === 'media' ? T('Video') : r.kind))}</span><span class="sub${r.bad ? ' bad' : ''}" title="${esc(r.bad || '')}" data-s="${i}">${esc(r.size || '')}</span></label>`;
+    // Binlerce satır her tuşta baştan çizilirse pencere takılır: liste yüzer satırlık bölümlere ayrılır, yalnızca görünen yerin yakınındakiler doldurulur.
+    let seen = [];
+    const fill = () => { const y = tbl.scrollTop, end = y + tbl.clientHeight; for (const d of $$('[data-p]', tbl).filter((x) => x.offsetTop < end + 600 && x.offsetTop + x.offsetHeight > y - 600)) { const p = d.dataset.p * 100; d.innerHTML = seen.slice(p, p + 100).map(row).join(''); d.style.height = ''; d.removeAttribute('data-p'); } };
+    const draw = () => { seen = shown(); tbl.innerHTML = Array.from({ length: Math.ceil(seen.length / 100) }, (_, p) => `<div data-p="${p}" style="height:${Math.min(100, seen.length - p * 100) * 34}px"></div>`).join('') || `<div class="body sub">${T('Dosya bulunamadı')}</div>`; fill(); count(); };
+    tbl.onscroll = fill;
+    f.oninput = () => { const s = new Set(shown().map(([, i]) => i)); rows.forEach((r, i) => { r.on = s.has(i); }); tbl.scrollTop = 0; draw(); };
     tbl.onchange = (e) => { rows[e.target.dataset.i].on = e.target.checked; count(); };
     $('.tog', res).onclick = () => { const s = shown(), all = s.every(([r]) => r.on); s.forEach(([r]) => { r.on = !all; }); draw(); };
     draw();
     // Ad ve boyutları arka planda, altışar altışar öğren.
     const my = seq, todo = rows.map((r, i) => [r, i]).filter(([r]) => r.kind === 'http').slice(0, 300); let k = 0;
-    const work = async () => { while (k < todo.length && my === seq && el.isConnected) { const [r, i] = todo[k++]; const p = await lu.call('probe', r.url, from(r.url), r.kind).catch(() => null); if (!p || my !== seq) continue; if (p.error) r.size = '!'; else { r.name = p.name; r.size = p.size >= 0 ? fmtSize(p.size) : '—'; } const c = $(`[data-s="${i}"]`, tbl); if (c) { c.textContent = r.size; c.classList.toggle('bad', !!p.error); if (p.error) c.title = errText({ code: p.error, message: p.message }); if (r.name) c.parentElement.children[1].textContent = r.name; } } };
+    const work = async () => { while (k < todo.length && my === seq && el.isConnected) { const [r, i] = todo[k++]; const p = await lu.call('probe', r.url, from(r.url), r.kind).catch(() => null); if (!p || my !== seq) continue; if (p.error) { r.size = '!'; r.bad = errText({ code: p.error, message: p.message }); } else { r.name = p.name; r.size = p.size >= 0 ? fmtSize(p.size) : '—'; } const c = $(`[data-s="${i}"]`, tbl); if (c) { c.textContent = r.size; c.classList.toggle('bad', !!r.bad); c.title = r.bad || ''; if (r.name) c.parentElement.children[1].textContent = r.name; } } };
     for (let n = 0; n < 6; n++) work();
   }
 
@@ -135,6 +140,8 @@ function addDialog({ links = [], headers = {}, name = '', kind } = {}) {
   if (links.length) { parse(); go.focus(); }
 }
 function decodeURIComponent2(u) { try { return decodeURIComponent(u); } catch { return u; } }
+/** Adresin sonunda dosya adı varsa yalnızca o: uzun adreste asıl gereken kısım sığmayıp kesilmesin. */
+function shortUrl(u) { const t = decodeURIComponent2(u), n = t.replace(/[?#].*/s, '').split('/').pop(); return /\.\w{1,8}$/.test(n) ? n : t; }
 
 const EVERY = () => [[0, T('Kapalı')], [1, T('Her saat')], [6, T('6 saatte bir')], [24, T('Her gün')], [168, T('Her hafta')]];
 function grabDialog() {
@@ -288,6 +295,7 @@ function settingsDialog(tab = settingsTab) {
     for (const x of $$('.sw input', b)) { const y = $(`[data-k="${x.dataset.k}"]`, n); if (y) x.checked = y.checked; }
   };
   const fresh = async () => { S.meta = await lu.call('meta'); if (LANG !== S.meta.locale) { LANG = S.meta.locale; renderShell(); } else { renderRail(); renderStat(); draw2(); } draw(); };
+  live.fresh = fresh;
   const words = (x) => x.split(/[\s,;]+/).filter(Boolean);
   const cats = () => $$('[data-c]', b).map((r) => { const o = S.meta.categories.find((c) => c.id === r.dataset.c), n = $('[data-f=name]', r).value; return { ...o, name: n === T(o.name) ? o.name : n, dir: o.dir === o.name && n.trim() ? n.trim() : o.dir, exts: words($('[data-f=exts]', r).value), hosts: words($('[data-f=hosts]', r).value) }; });
   const logins = () => $$('[data-l]', b).map((r) => ({ id: r.dataset.l || undefined, host: $('[data-f=host]', r).value, user: $('[data-f=user]', r).value, pass: $('[data-f=pass]', r).value })).filter((l) => l.host && l.user);
@@ -305,7 +313,10 @@ function settingsDialog(tab = settingsTab) {
     else if (q('.base')) { const p = await call('pickDir'); if (p) { await call('setSettings', { baseDir: p }); fresh(); } }
     else if (q('.addc')) { await call('setCategories', [...cats(), { name: T('Yeni kategori'), dir: T('Yeni kategori'), exts: [], hosts: [] }]); fresh(); }
     else if (q('[data-dir]')) { const id = q('[data-c]').dataset.c, p = await call('pickDir', q('[data-dir]').title); if (p) { await call('setCategories', cats().map((x) => (x.id === id ? { ...x, dir: p } : x))); fresh(); } }
-    else if (q('[data-del]')) { const c = q('[data-c]'), l = q('[data-l]'); if (c) { const list = cats().filter((x) => x.id !== c.dataset.c); await call('setCategories', list); } else await call('setLogins', logins().filter((x) => x.id !== l.dataset.l)); fresh(); }
+    else if (q('[data-del]')) { const c = q('[data-c]'), l = q('[data-l]'); if (c) {
+      const list = cats(), i = list.findIndex((x) => x.id === c.dataset.c), [old] = list.splice(i, 1); await call('setCategories', list);
+      toast(T('“#” silindi').replace('#', () => T(old.name)), { tag: 'geri', ms: 10000, action: T('Geri al'), run: async () => { const now = (await lu.call('meta')).categories; await call('setCategories', [...now.slice(0, i), old, ...now.slice(i)]); (live?.fresh || fresh)(); } });
+    } else await call('setLogins', logins().filter((x) => x.id !== l.dataset.l)); fresh(); }
     else if (q('.addl')) { const r = $$('[data-l=""] input', b), no = r.slice(0, 2).find((x) => !x.value.trim()); if (no) return no.focus(); await call('setLogins', logins()); await fresh(); $('[data-l=""] input', b).focus(); }
     else if (q('.qrn')) { await call('phoneReset'); await qr(); $('.qrn', b)?.focus(); }
     else if (q('.upch')) call('checkUpdate'); else if (q('.upin')) call('installUpdate');
