@@ -27,7 +27,7 @@ const PAGE_START = /^\s*(<!--|<\?xml|<!doctype|<(html|head|body|script|meta|titl
 const TEXT_EXTS = new Set(['txt', 'csv', 'md', 'srt', 'ass', 'rtf']);
 const copy = (segs) => segs.map((g) => ({ ...g }));
 /** Dosya yerine hata yazısı mı geldi? Süresi dolan bağlantı 200 ile web sayfası, JSON, XML ya da düz yazı verebilir. */
-const apology = (it, head) => !head.partial && head.type !== it.type && (isPage(head.type) || (!head.attachment && /^(text\/(plain|xml)|application\/(problem\+)?(json|xml))$/.test(head.type))) && !isPage(it.type);
+const apology = (it, head) => !head.partial && head.status < 400 && head.type !== it.type && (isPage(head.type) || (!head.attachment && /^(text\/(plain|xml)|application\/(problem\+)?(json|xml))$/.test(head.type))) && !isPage(it.type);
 
 /**
  * Tek bir HTTP indirmesi. Dosya önce tek bağlantıyla başlar (ayrı bir yoklama

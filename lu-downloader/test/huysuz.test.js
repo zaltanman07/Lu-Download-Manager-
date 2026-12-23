@@ -119,3 +119,9 @@ test('önceki indirmeden kalan bağlantılar sessizce ölmüşse yenisi bir buç
     const t0 = Date.now(), it = await settle(m, m.add({ url: url + '/b.zip' })).catch(() => null); assert.ok(it && Date.now() - t0 < 15000, `${Date.now() - t0} ms`); assert.equal(oku(it), sha(DATA));
   } finally { for (const x of hat) x.kapat(); srv.close(); }
 }));
+
+test('duraklatınca küçülen dosya: 416 ile gelen web sayfası hata sayılmıyor, yenisi iniyor', () => ile({}, { connections: 1, retries: 1 }, async (s, m) => {
+  let data = DATA; s.route = (q, r) => { const [a, e] = aralik(q), n = data.length; if (a >= n) { r.writeHead(416, { 'Content-Type': 'text/html', 'Content-Range': `bytes */${n}` }); return r.end('<html>416</html>'); } return ver(s, r, a, Math.min(e, n - 1), { data, hiz: 6, bas: { ETag: `W/"${n}"`, 'Content-Range': `bytes ${a}-${Math.min(e, n - 1)}/${n}` } }); };
+  const { id, it } = await yarim(m, s.url + '/a.zip'); data = crypto.randomBytes(1e6); m.resume(id); await settle(m, id); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(oku(it), sha(data));
+}));
+
