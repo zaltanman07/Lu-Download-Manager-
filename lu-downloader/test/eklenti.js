@@ -1,6 +1,6 @@
 'use strict';
 // Tarayıcı eklentisi tek başına: gerçek Chromium + uygulamanın yerine geçen, gelen istekleri yazan küçük bir sunucu.
-// Çalıştır: xvfb-run -a node test/eklenti.js yakala|video|yayin|dugme|menu
+// Çalıştır: xvfb-run -a node test/eklenti.js yakala|video|yayin|dugme|menu|telefon
 const { chromium } = require('playwright'); const assert = require('assert'); const fs = require('fs'); const os = require('os'); const path = require('path'); const http = require('http'); const https = require('https');
 const { DATA, eklentiHazir } = require('./helpers'); const { execFileSync } = require('child_process');
 const part = process.argv[2], root = fs.mkdtempSync(path.join(os.tmpdir(), 'lu-ekl-')), ext = path.join(root, 'eklenti'), prof = path.join(root, 'profil'), dl = path.join(root, 'inen');
@@ -238,6 +238,14 @@ const wait = async (f, ms = 8000) => { const t0 = Date.now(); for (;;) { const v
       lu.got.length = 0; await click(p, { menuItemId: 'media', mediaType: 'video', srcUrl: S + '/klip/v.mp4' }); await wait(() => count('/add')); eq([lu.got[0][1].url, tr(lu.got[0][1])], [S + '/klip/v.mp4', [['/alt/tr.vtt', 'tr', 'Türkçe']]]); lu.got.length = 0; await click(p, { menuItemId: 'media', mediaType: 'image', srcUrl: S + '/r.png' }); await wait(() => count('/add')); eq(lu.got[0][1].tracks, []);
     });
     await t('dil uygulamadan geliyor', async () => { lu.ping.lang = 'en'; const p = await page(S + '/v'), w = await popup(p); await w.waitForSelector('#page:has-text("Download the video on this page")'); eq(await w.locator('label').allInnerTexts(), ['Catch downloads', 'Show a button on videos']); if (process.argv[3]) await w.screenshot({ path: path.join(process.argv[3], 'pencere-en.png') }); lu.ping.lang = 'tr'; });
+  }
+  if (part === 'telefon') { // telefon sayfası, telefon ölçüsünde
+    const { Phone } = require('../src/core/phone'), tel = new Phone({ token: 'ilk', lang: () => 'tr', onLinks: () => ({ added: 1 }), status: () => [{ name: 'film.mkv', done: 0.4 }] }); await tel.listen(0, '127.0.0.1'); const port = tel.port;
+    const ac = async () => { if (!tel.server) await tel.listen(port, '127.0.0.1'); const p = await page(tel.url('127.0.0.1')); await p.setViewportSize({ width: 320, height: 568 }); await p.waitForSelector('li'); return p; }, yolla = async (p) => { await p.fill('#x', 'https://a.test/b.zip'); await p.click('button'); }, not = (p, x, ms = 8000) => p.waitForSelector(`#m:has-text("${x}")`, { timeout: ms });
+    await t('telefon: yeni karekod aynı sekmede açılınca da geçiyor, yazılan duruyor', async () => { const p = await ac(); eq(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true); tel.token = 'ikinci'; await yolla(p); await not(p, 'Anahtar geçersiz'); await p.goto(tel.url('127.0.0.1')); await wait(async () => !(await p.innerText('#m'))); eq(await p.inputValue('#x'), 'https://a.test/b.zip'); await p.click('button'); await not(p, '1 gönderildi'); });
+    await t('telefon: uygulama kapanınca eski liste kalmıyor, açılınca geri geliyor', async () => { const p = await ac(); tel.close(); await wait(async () => !(await p.isVisible('section'))); await tel.listen(port, '127.0.0.1'); await p.waitForSelector('li'); });
+    await t('telefon: bilgisayar hiç yanıt vermiyorsa söyleniyor, düğme açılıyor', async () => { const p = await ac(), kara = http.createServer(() => {}); tel.close(); await new Promise((r) => kara.listen(port, '127.0.0.1', r)); await yolla(p); await not(p, 'Bilgisayara ulaşılamadı', 14000); eq(await p.isDisabled('button'), false); kara.close(); kara.closeAllConnections(); await tel.listen(port, '127.0.0.1'); await p.click('button'); await not(p, '1 gönderildi'); });
+    tel.close();
   }
   await b.close(); srv.close(); tls?.close(); await shut(); console.log(`${part}: ${good} deneme geçti, ${bad} sorun`); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); process.exit(bad ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

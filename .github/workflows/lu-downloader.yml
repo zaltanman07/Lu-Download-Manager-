@@ -42,7 +42,7 @@ jobs:
         run: k=0; for s in 1 2 3; do node test/maymun.js $RANDOM 30 $([ $s = 2 ] && echo en || echo tr) || k=1; done; exit $k
       - name: Tarayıcı eklentisi
         if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
-        run: k=0; for p in yakala video yayin dugme menu; do echo "== $p"; node test/eklenti.js $p ekran || k=1; done; exit $k
+        run: k=0; for p in yakala video yayin dugme menu telefon; do echo "== $p"; node test/eklenti.js $p ekran || k=1; done; exit $k
       - name: Görsel denetim
         if: ${{ !cancelled() }}
         run: node test/gorsel.js tr ekran & a=$!; node test/gorsel.js en ekran; b=$?; wait $a && exit $b
