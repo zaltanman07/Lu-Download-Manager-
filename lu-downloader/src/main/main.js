@@ -107,6 +107,7 @@ function createWindow() {
     if (!quitting && m.settings.closeToTray && tray) { e.preventDefault(); win.hide(); }
   });
   win.on('session-end', () => m.hurry());
+  for (const e of ['show', 'restore', 'maximize', 'focus']) win.on(e, soon); // gizliyken birikenler hemen görünsün, yarım saniye eski liste durmasın
   win.on('closed', () => { win = null; uiReady = false; if (!quitting && !(m.settings.closeToTray && tray)) app.quit(); });
   lockDown(win);
 }
