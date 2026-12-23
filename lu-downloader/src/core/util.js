@@ -90,6 +90,12 @@ function exists(p) {
   return fs.promises.lstat(p).then(() => true, () => false);
 }
 
+/** Yarım dosyanın boyu; silinmişse -1. Diski çıkarılmış ya da okunamıyorsa hata: inen kısım silinmiş sanılıp baştan indirilmesin. */
+async function partSize(file) {
+  try { return (await fs.promises.stat(file)).size; }
+  catch (e) { if (e.code !== 'ENOENT' || !(await exists(path.parse(file).root))) throw new LuError('disk', e.message, { fatal: true }); return -1; }
+}
+
 /**
  * Boş ad dağıtır: dosya.zip, dosya (2).zip, ... Verilen ad bırakılana kadar başkasına verilmez;
  * yoksa aynı anda başlayan ya da biten iki indirme birbirinin üstüne yazar.
@@ -195,4 +201,4 @@ const sparse = {
   clear(file) { return this.run(file, false); },
 };
 
-module.exports = { sparse, LuError, sleep, Limiter, steady, trimEnd, sanitizeName, fitName, splitExt, Names, Unique, markWeb, moveFile, exists, writeJsonAtomic, writeJsonSafe, readJson };
+module.exports = { sparse, LuError, sleep, Limiter, steady, trimEnd, sanitizeName, fitName, splitExt, Names, Unique, markWeb, moveFile, exists, partSize, writeJsonAtomic, writeJsonSafe, readJson };

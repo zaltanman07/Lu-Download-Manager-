@@ -25,6 +25,19 @@ test('durdurulan indirmenin hız sınırında ayırdığı süre arkadakini bekl
   const son = l.take(65536).then(() => Date.now()), t1 = Date.now(); assert.ok((await son) - t1 > 400, 'sınır aşıldı');
 });
 
+test('diski çıkarılmış yarım dosya silinmiş sanılmıyor, disk gelince kaldığı yerden sürüyor', () => ile({ delay: 6 }, { connections: 4, retries: 1 }, async (s, m) => {
+  const { id, it, vardi } = await yarim(m, s.url + '/a.zip'), parcalar = JSON.stringify(it.segments), { stat } = fs.promises;
+  // Linux'ta çıkarılan disk EIO verir; Windows'ta sürücü harfi kaybolur.
+  fs.promises.stat = (f, ...a) => (f === it.partPath ? Promise.reject(Object.assign(new Error('EIO'), { code: 'EIO' })) : stat(f, ...a));
+  try { m.resume(id); await until(() => it.status === 'error'); assert.equal(it.error.code, 'disk'); assert.deepEqual([it.downloaded, JSON.stringify(it.segments)], [vardi, parcalar], 'inen kısım silindi'); } finally { fs.promises.stat = stat; }
+  m.resume(id); await settle(m, id); assert.equal(oku(it), sha(DATA));
+}));
+
+test('inerken silinen yarım dosyaya boşuna indirilmiyor', { skip: process.platform === 'win32' }, () => ile({ delay: 120 }, { connections: 2, retries: 1 }, async (s, m) => {
+  const id = m.add({ url: s.url + '/a.zip' }), it = m.items.get(id); await until(() => it.downloaded > 3e5); fs.rmSync(it.partPath); await until(() => it.status === 'error', 9000); assert.equal(it.error.code, 'disk'); assert.ok(it.downloaded < S);
+  s.delay = 0; m.resume(id); await settle(m, id); assert.equal(oku(it), sha(DATA));
+}));
+
 test('önceki indirmeden kalan bağlantılar sessizce ölmüşse yenisi bir buçuk dakika beklemiyor', () => ile({}, { connections: 4 }, async (s, m) => {
   // Ağ değişince eski bağlantılar kapanmadan susar: aradaki hat onların verisini yutar.
   const hat = new Set(), srv = net.createServer((a) => { const x = { olu: false }, b = net.connect(new URL(s.url).port, '127.0.0.1'); hat.add(x); for (const k of [a, b]) k.on('error', () => {}); a.on('data', (d) => x.olu || b.write(d)); b.on('data', (d) => x.olu || a.write(d)); a.on('close', () => b.destroy()); b.on('close', () => x.olu || a.destroy()); x.kapat = () => { a.destroy(); b.destroy(); }; });

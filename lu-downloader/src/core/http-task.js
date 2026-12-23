@@ -2,7 +2,7 @@
 const fs = require('fs');
 const { request, readBody, parseHead, httpError, decompress, isPage } = require('./http');
 const { FILE_EXTS, extOf } = require('./categories');
-const { LuError, sleep, sparse, markWeb, steady } = require('./util');
+const { LuError, sleep, sparse, markWeb, steady, partSize } = require('./util');
 
 const MIN_SPLIT = 128 * 1024; // bundan küçük parça bölünmez
 const RESCUE_MS = 250, RETRY_MS = 150; // sonlarda, susan bağlantının kalanı / yanıtsız istek en erken bu kadar sonra boştakine geçer
@@ -46,7 +46,7 @@ class HttpTask {
     this.error = null;
     this.badMirrors = new Set();
     this.turn = 0;
-    this.lastData = 0;
+    this.lastData = 0; this.looks = 0;
     this.peak = 0; // sunucunun aynı anda kabul ettiği en çok bağlantı
     this.cap = Infinity; // sunucu bağlantı reddettiyse geçerli üst sınır
     this.capAt = 0; this.capWait = 3000; this.capFails = 0; this.capStep = 0;
@@ -72,8 +72,7 @@ class HttpTask {
     active++;
     try {
       if (it.segments && it.segments.length && it.size > 0 && it.partPath && it.resumable) {
-        const st = await fs.promises.stat(it.partPath).catch(() => null);
-        if (!st || st.size !== it.size) this.reset();
+        if ((await partSize(it.partPath)) !== it.size) this.reset();
         else this.safe = { segments: copy(it.segments), downloaded: it.downloaded };
       } else this.reset();
 
@@ -102,6 +101,7 @@ class HttpTask {
   /** Takılan bağlantıyı koparır; bağlantı kaldığı yerden yeniden kurulur. */
   watch() {
     const now = steady(), pooled = !!this.finish, others = now - this.lastData < 1500 || this.running < this.maxWorkers;
+    if (this.fh && !(this.looks = (this.looks + 1) % 5)) partSize(this.item.partPath).then((n) => { if (n < 0) throw new LuError('disk', 'yarım dosya silinmiş', { fatal: true }); }).catch((e) => { for (const w of this.workers) w.kill(e); }); // silinen dosyaya boşuna indirilmesin
     if (pooled && this.live) this.drop(SILENT_MS);
     for (const w of this.workers) {
       if (!w.waitingSince) continue;
