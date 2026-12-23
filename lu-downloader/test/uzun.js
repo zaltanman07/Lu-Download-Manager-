@@ -46,7 +46,7 @@ const minutes = Number(process.argv[2]) || 10, port = 17992, WIN = process.platf
       for (let i = 0; i < 2; i++) { await call('pauseAll'); await sleep(250); await call('resumeAll'); await sleep(300); }
       for (const i of await done(4)) assert.equal(sha(fs.readFileSync(i.path)), sha(DATA), i.path);
     },
-    async arşiv(k) { await call('addMany', [1, 2, 3].map((i) => ({ url: `${s.url}/a/${k}-${i}.zip` }))); for (const i of await done(3)) { await wait(async () => (await items()).find((x) => x.id === i.id).extracted); const to = (await items()).find((x) => x.id === i.id).extracted; assert.equal(fs.readdirSync(to, { recursive: true }).filter((x) => x.endsWith('.txt')).length, 24, to); } },
+    async arşiv(k) { await call('addMany', [1, 2, 3].map((i) => ({ url: `${s.url}/a/${k}-${i}.zip` }))); for (const i of await done(3)) { await wait(async () => (await items()).find((x) => x.id === i.id).extracted); const to = (await items()).find((x) => x.id === i.id).extracted; assert.equal(fs.readdirSync(to, { recursive: true }).filter((x) => x.endsWith('.txt')).length, 24, to); fs.rmSync(to, { recursive: true }); } }, // indirme silinince açılmış klasör bilerek kalır, içindekiler kullanıcınındır
     async video(k) { await call('add', { url: `${s.url}/v/film.m3u8?${k}`, kind: 'media', name: `Film ${k}` }); const [i] = await done(1); assert.ok(fs.statSync(i.path).size > 50000, i.path); },
     async kesilen(k) { await call('add', { url: `${s.url}/v/film.m3u8?kes${k}`, kind: 'media', name: `Kesilen ${k}` }); await call('add', { url: `${s.url}/b/kes-${k}.zip` }); await sleep(900); }, // inerken silinir
     async torrent(k) { await call('add', { url: `magnet:?xt=urn:btih:${(k + 4096).toString(16).padStart(40, 'a')}&dn=Deneme&tr=http%3A%2F%2F127.0.0.1%3A9%2Fannounce` }); await sleep(900); },
@@ -74,6 +74,7 @@ const minutes = Number(process.argv[2]) || 10, port = 17992, WIN = process.platf
   console.log(`${total} indirme, ${k} tur, ${((Date.now() - t0) / 60000).toFixed(1)} dakika. Değişim:`, Object.keys(room).map((n) => `${n} ${mean(a, n).toFixed(1)} → ${mean(b, n).toFixed(1)}`).join(', ')); if (temps().length) console.log('geçici klasörde:', temps().join(', '));
   const gone = new Promise((r) => app.process().once('exit', r)); await app.evaluate(({ app: x }) => x.quit()).catch(() => {}); await gone; await sleep(1500);
   const left = helpers() - idle, folders = fs.readdirSync(dl, { recursive: true }).filter((f) => fs.statSync(path.join(dl, f)).isFile()), wrote = path.join(data, 'hatalar.txt');
-  assert.deepEqual([grown, left, folders, errs.slice(0, 3), fs.existsSync(wrote) ? fs.readFileSync(wrote, 'utf8').slice(0, 900) : ''], [[], 0, [], [], ''], 'biriken, açık kalan program, silinmeyen dosya, arayüz hatası, hata kaydı');
+  const found = { biriken: grown, 'açık kalan program': left, 'silinmeyen dosya': folders.length ? [folders.length, ...folders.slice(0, 6)] : [], 'arayüz hatası': errs.slice(0, 3), 'hata kaydı': fs.existsSync(wrote) ? fs.readFileSync(wrote, 'utf8').slice(0, 900) : '' };
+  assert.deepEqual(found, { biriken: [], 'açık kalan program': 0, 'silinmeyen dosya': [], 'arayüz hatası': [], 'hata kaydı': '' });
   s.close(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); console.log('uzun: hiçbir şey birikmiyor'); process.exit();
 })().catch((e) => { console.log('✗', String(e.stack || e).slice(0, 2500)); process.exit(1); });
