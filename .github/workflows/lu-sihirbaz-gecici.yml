@@ -22,6 +22,18 @@ jobs:
       - run: node node_modules/electron/install.js
       - run: npx electron-builder --win nsis --publish never -c.extraMetadata.version=0.0.1 -c.directories.output=dist-eski -c.nsis.installerLanguages=tr_TR
       - run: node test/sihirbaz.js dist-eski/Lu-Downloader-Kurulum-*.exe ekran
+      - if: ${{ !cancelled() }}
+        shell: powershell
+        run: |
+          Add-Type -A UIAutomationClient,UIAutomationTypes,System.Windows.Forms,System.Drawing
+          Add-Type -Name W -Namespace L -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, string l, uint f, uint t, out IntPtr r);'
+          function cek($n) { $s=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $b=New-Object Drawing.Bitmap $s.Width,$s.Height; [Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$b.Size); $b.Save("$PWD\ekran\$n.png") }
+          function ac() { $E=[Windows.Automation.AutomationElement]; $b=$E::RootElement.FindFirst('Descendants',(New-Object Windows.Automation.PropertyCondition($E::NameProperty,'Show Hidden Icons'))); if ($b) { $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() } else { 'ok dugmesi yok' }; Start-Sleep 2 }
+          $env:LU_DATA="$env:RUNNER_TEMP\veri"; Start-Process "dist-eski\win-unpacked\Lu Downloader.exe"; Start-Sleep 8
+          ac; cek 'tepsi-acik'
+          Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize SystemUsesLightTheme 0
+          $r=[IntPtr]::Zero; [void][L.W]::SendMessageTimeout([IntPtr]0xffff,0x1A,[IntPtr]::Zero,'ImmersiveColorSet',2,3000,[ref]$r); Start-Sleep 4
+          cek 'tepsi-koyu-1'; ac; cek 'tepsi-koyu-2'
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: sihirbaz, path: lu-downloader/ekran, if-no-files-found: ignore, retention-days: 1 }
