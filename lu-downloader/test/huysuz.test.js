@@ -1,0 +1,30 @@
+'use strict';
+// Kurallara uymayan sunucular ve kötü giden ortam: dosya karışmamalı, indirme takılmamalı, inen boşa gitmemeli.
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), path = require('path'), net = require('net'), zlib = require('zlib'), crypto = require('crypto');
+const { DATA, sha, server, manager, until, settle } = require('./helpers');
+const { Limiter } = require('../src/core/util');
+const S = DATA.length, bekle = (ms) => new Promise((r) => setTimeout(r, ms)), oku = (it) => sha(fs.readFileSync(it.path));
+
+/** İşi sunucu ve yöneticiyle çalıştırır, sonra ikisini de kapatır. */
+async function ile(cfg, ayar, run) {
+  const s = await server(cfg), m = manager(ayar);
+  try { await run(s, m); } finally { await m.close(); s.close(); fs.rmSync(m.root, { recursive: true, force: true, maxRetries: 5 }); }
+}
+const aralik = (q) => { const g = /bytes=(\d+)-(\d*)/.exec(q.headers.range || ''); return g ? [Number(g[1]), g[2] ? Number(g[2]) : S - 1] : null; };
+/** İstenen aralığı elle yanıtlar. son: gönderilecek son bayt, bitir: yanıtı kapat */
+function ver(st, r, a, e, { data = DATA, son = e, bas = {}, bitir = true, uzunluk = true, kod = 206, hiz = 0 } = {}) {
+  r.writeHead(kod, { 'Content-Type': 'application/zip', ...(kod === 206 ? { 'Content-Range': `bytes ${a}-${son}/${S}` } : {}), ...(uzunluk ? { 'Content-Length': son - a + 1 } : {}), ...bas });
+  let p = a; const pump = () => { if (r.destroyed) return; if (p > son) return bitir && r.end(); const c = data.subarray(p, Math.min(p + 65536, son + 1)); p += c.length; st.giden = (st.giden || 0) + c.length; const ok = r.write(c); if (hiz) setTimeout(pump, hiz); else if (ok) setImmediate(pump); else r.once('drain', pump); }; pump(); return true;
+}
+/** Yarıda duraklatılmış indirme */
+async function yarim(m, url, inen = 3e6) { const id = m.add({ url }), it = m.items.get(id); await until(() => it.downloaded > inen); m.pause(id); await until(() => !m.tasks.size); return { id, it, vardi: it.downloaded }; }
+
+test('önceki indirmeden kalan bağlantılar sessizce ölmüşse yenisi bir buçuk dakika beklemiyor', () => ile({}, { connections: 4 }, async (s, m) => {
+  // Ağ değişince eski bağlantılar kapanmadan susar: aradaki hat onların verisini yutar.
+  const hat = new Set(), srv = net.createServer((a) => { const x = { olu: false }, b = net.connect(new URL(s.url).port, '127.0.0.1'); hat.add(x); for (const k of [a, b]) k.on('error', () => {}); a.on('data', (d) => x.olu || b.write(d)); b.on('data', (d) => x.olu || a.write(d)); a.on('close', () => b.destroy()); b.on('close', () => x.olu || a.destroy()); x.kapat = () => { a.destroy(); b.destroy(); }; });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const url = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    await settle(m, m.add({ url: url + '/a.zip' })); for (const x of hat) x.olu = true;
+    const t0 = Date.now(), it = await settle(m, m.add({ url: url + '/b.zip' })).catch(() => null); assert.ok(it && Date.now() - t0 < 15000, `${Date.now() - t0} ms`); assert.equal(oku(it), sha(DATA));
+  } finally { for (const x of hat) x.kapat(); srv.close(); }
+}));
