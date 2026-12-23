@@ -1,31 +1,81 @@
-name: Geçici Windows 11 ölçümü
+name: Geçici Windows 11 kurulum denemesi
 on:
   push:
     paths: ['.github/workflows/lu-gecici.yml']
 permissions:
   contents: read
+defaults:
+  run: { shell: bash, working-directory: lu-downloader }
 jobs:
   olcum:
     runs-on: windows-11-arm
-    timeout-minutes: 12
+    timeout-minutes: 8
     concurrency: { group: lu-gecici-olcum, cancel-in-progress: true }
     steps:
-      - shell: powershell
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, architecture: x64 }
+      - run: npm ci --ignore-scripts
+      - run: |
+          cat > olc.js <<'J'
+          const { spawnSync } = require('child_process');
+          const ps = (ad, s) => { const t = Date.now(), r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from('$ProgressPreference="SilentlyContinue";' + s, 'utf16le').toString('base64')], { encoding: 'utf8', timeout: 100000 }); console.log(ad.padEnd(34), String(Date.now() - t).padStart(7), 'ms', r.stdout.trim().slice(0, 200), r.stderr.trim().slice(0, 200)); };
+          console.log(process.arch, process.version);
+          ps('bos', '1'); ps('bos', '1'); ps('mimari', '"$([Environment]::Is64BitProcess) $env:PROCESSOR_ARCHITECTURE"');
+          ps('masaustu', '"[" + [Environment]::GetFolderPath("Desktop") + "] [" + [Environment]::GetFolderPath("Programs") + "] " + $env:USERPROFILE + " " + (Test-Path "$env:USERPROFILE\\Desktop")');
+          ps('bos yolla Get-ChildItem', '@("" | % { Get-ChildItem $_ -Recurse -Filter "Lu Downloader*.lnk" -EA 0 }).Count');
+          ps('bos yolla Get-ChildItem (filtresiz)', '@("" | % { Get-ChildItem $_ -Recurse -EA 0 }).Count');
+          ps('WScript.Shell', '(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath("Programs") + "\\Lu Downloader.lnk").TargetPath');
+          J
+          node olc.js
+  kur:
+    strategy: { fail-fast: false, matrix: { is: [kurulum, sihirbaz] } }
+    name: ${{ matrix.is }}
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    concurrency: { group: 'lu-gecici-${{ matrix.is }}', cancel-in-progress: true }
+    env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, architecture: x64 }
+      - run: npm ci
+      - run: node node_modules/electron/install.js
+      - run: npm i --no-save --no-package-lock playwright@1.63.0
+      - run: |
+          npx electron-builder --win --x64 --publish never
+          echo "LU_EXE=$(cygpath -m "$PWD")/dist/win-unpacked/Lu Downloader.exe" >> "$GITHUB_ENV"
+      - name: Kurulum, kaldırma, magnet, taşınabilir sürüm
+        if: ${{ !cancelled() && matrix.is == 'kurulum' }}
+        timeout-minutes: 9
+        run: node test/kurulum.js dist/Lu-Downloader-Kurulum-*.exe dist/Lu-Downloader-Tasinabilir-*.exe ekran
+      - name: Yönetici olmayan hesapta kurulum, arayüz, indirme
+        if: ${{ !cancelled() && matrix.is == 'kurulum' }}
+        timeout-minutes: 9
+        shell: pwsh
+        run: ./test/kullanici.ps1 (Get-Item dist/Lu-Downloader-Kurulum-*.exe).FullName (Get-Item dist/Lu-Downloader-Tasinabilir-*.exe).FullName (Get-Item 'dist/win-unpacked/Lu Downloader.exe').FullName
+      - name: Taşınabilir sürümün açılışı
+        if: ${{ !cancelled() && matrix.is == 'kurulum' }}
+        timeout-minutes: 9
+        shell: pwsh
+        run: node test/tasinabilir.js (Get-Item dist/Lu-Downloader-Tasinabilir-*.exe).FullName
+      - name: Sihirbaz ve kendi kendine güncelleme
+        if: ${{ !cancelled() && matrix.is == 'sihirbaz' }}
+        timeout-minutes: 14
+        env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          $ProgressPreference = 'SilentlyContinue'
-          Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, OSArchitecture | Format-List
-          function sure($ad, $f) { $t = [Diagnostics.Stopwatch]::StartNew(); $r = & $f; '{0,-34} {1,8:n0} ms   {2}' -f $ad, $t.ElapsedMilliseconds, $r }
-          foreach ($tur in 1, 2) {
-            "== tur $tur"
-            sure 'bos powershell' { powershell -NoProfile -NonInteractive -Command 1 }
-            sure 'CLSID sayisi' { @(Get-ChildItem 'HKCU:\Software\Classes\CLSID' -EA 0).Count }
-            sure 'Uninstall' { @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -EA 0).Count }
-            sure 'WScript.Shell kisayol' { (New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Programs') + '\Lu Downloader.lnk').TargetPath }
-            sure 'Programs klasoru' { @(Get-ChildItem ([Environment]::GetFolderPath('Programs')) -Recurse -Filter 'Lu Downloader*.lnk' -EA 0).Count }
-            sure 'Desktop klasoru' { @(Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Recurse -Filter 'Lu Downloader*.lnk' -EA 0).Count }
-            sure 'Get-NetFirewallRule sayisi' { @(Get-NetFirewallRule -EA 0).Count }
-            sure 'netsh show rule' { (netsh advfirewall firewall show rule name=all dir=in | Measure-Object -Line).Lines }
-            sure 'ConvertTo-Json' { @{ a = 1 } | ConvertTo-Json -Compress }
-            sure 'Forms + Drawing' { Add-Type -A System.Windows.Forms, System.Drawing; [Windows.Forms.Screen]::PrimaryScreen.Bounds.Width }
-            sure 'Add-Type derleme' { Add-Type -TypeDefinition "public class A$tur { public static int B() { return 1; } }"; Invoke-Expression "[A$tur]::B()" }
-          }
+          npx electron-builder --win nsis --x64 --publish never -c.extraMetadata.version=0.0.1 -c.directories.output=dist-eski -c.nsis.installerLanguages=tr_TR
+          k=0; node test/sihirbaz.js dist-eski/Lu-Downloader-Kurulum-*.exe ekran || k=1
+          node test/guncelleme.js dist-eski/Lu-Downloader-Kurulum-*.exe dist "$(node -p "require('./package.json').version")" || k=1; exit $k
+      - name: Sistemin proxy ayarı
+        if: ${{ !cancelled() && matrix.is == 'sihirbaz' }}
+        timeout-minutes: 5
+        run: node test/proxy.js
+      - name: Güvenlik duvarı telefonu engelleyince
+        if: ${{ !cancelled() && matrix.is == 'sihirbaz' }}
+        timeout-minutes: 5
+        shell: pwsh
+        run: node test/duvar.js
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: 'ekran-${{ matrix.is }}', path: lu-downloader/ekran, if-no-files-found: ignore, retention-days: 1 }
