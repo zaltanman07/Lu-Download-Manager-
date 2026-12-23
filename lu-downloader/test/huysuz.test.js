@@ -71,6 +71,19 @@ test('aralığın sonunu yok sayıp dosyanın sonuna dek gönderen sunucuda veri
   const it = await settle(m, m.add({ url: s.url + '/a.zip' })); assert.equal(oku(it), sha(DATA)); assert.ok(s.giden < S * 1.6, `${(s.giden / S).toFixed(2)} kat veri`);
 }));
 
+test('bütünü istenince 200, ortasından istenince 206 veren sunucuda çok bağlantı açılıyor, duraklatılan kaldığı yerden sürüyor', () => ile({}, { connections: 8 }, async (s, m) => {
+  const bas = { ETag: '"v1"', 'Accept-Ranges': 'bytes' }, istek = []; let acik = 0, ust = 0; s.route = (q, r) => { const [a, e] = aralik(q) || [0, S - 1]; istek.push([a, e]); ust = Math.max(ust, ++acik); r.on('close', () => acik--); return ver(s, r, a, e, { kod: !a && e === S - 1 ? 200 : 206, bas, hiz: 12 }); };
+  const hemen = m.add({ url: s.url + '/hemen.zip' }); await until(() => m.items.get(hemen).segments?.length); m.pause(hemen); await until(() => !m.tasks.size); Object.assign(m.items.get(hemen), { downloaded: 0, segments: [{ s: 0, e: S - 1, p: 0 }] }); ust = 0; m.resume(hemen); assert.equal(oku(await settle(m, hemen)), sha(DATA)); assert.ok(ust >= 7, `veri gelmeden duraklatılan: ${ust} bağlantı`);
+  ust = 0; const { id, it, vardi } = await yarim(m, s.url + '/a.zip', 4e6); assert.ok(ust >= 7, `${ust} bağlantı`); await until(() => !acik); s.giden = 0; m.resume(id); await settle(m, id); assert.equal(oku(it), sha(DATA)); assert.ok(s.giden < S - vardi + 2e6, `${vardi} inmişti, ${s.giden} bayt daha indi`);
+}));
+
+test('parça verdiğini yazıp vermeyen sunucu: bir fazla istekle iniyor; ikinci isteği görünce ilkini kesen de', async () => {
+  for (const kes of [false, true]) await ile({}, { connections: 8 }, async (s, m) => {
+    let once = null; s.route = (q, r) => { if (kes && once) once.destroy(); once = r; return ver(s, r, 0, S - 1, { kod: 200, bas: { ETag: '"v1"', 'Accept-Ranges': 'bytes' }, hiz: 3 }); };
+    const it = await settle(m, m.add({ url: s.url + '/a.zip' })); assert.equal(it.status, 'completed'); assert.equal(oku(it), sha(DATA)); assert.ok(s.hits <= (kes ? 3 : 2), `${s.hits} istek`); assert.ok(s.giden < S * 1.3, `${(s.giden / S).toFixed(2)} kat veri`);
+  });
+});
+
 test('son baytı gönderip yanıtı kapatmayan sunucuda bitiş beklenmiyor', () => ile({}, { connections: 4 }, async (s, m) => {
   s.route = (q, r) => ver(s, r, ...aralik(q), { uzunluk: false, bitir: false }); const id = m.add({ url: s.url + '/a.zip' }), it = m.items.get(id);
   await until(() => it.downloaded >= S); const t0 = Date.now(); await settle(m, id); assert.equal(oku(it), sha(DATA)); assert.ok(Date.now() - t0 < 3000, `hepsi indikten sonra ${Date.now() - t0} ms beklendi`);

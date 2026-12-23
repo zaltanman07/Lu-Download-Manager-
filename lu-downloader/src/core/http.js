@@ -340,6 +340,7 @@ function parseHead(res, finalUrl, originalUrl) {
     partial, encoded, decode, size, type, name,
     rangeStart: cr ? Number(cr[1]) : 0, rangeEnd: cr ? Number(cr[2]) : Infinity,
     resumable: partial && size > 0 && !encoded,
+    ranges: !partial && size > 0 && !encoded && /^bytes$/i.test((h['accept-ranges'] || '').trim()), // bütününü gönderdi ama parça da verebildiğini söylüyor
     etag: h.etag || null,
     lastModified: h['last-modified'] || null,
     attachment: !!parseDisposition(h['content-disposition']),

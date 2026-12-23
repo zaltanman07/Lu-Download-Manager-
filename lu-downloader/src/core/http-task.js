@@ -175,6 +175,12 @@ class HttpTask {
     throw new LuError('webpage', null, { fatal: true });
   }
 
+  /** "Baştan sona" isteğine dosyanın bütünüyle (200) yanıt veren sunucu, bir bölümü istenince yalnızca onu veriyor mu? */
+  async splits(head) {
+    const c = await compare(this.item, this.item.url, this.opts({ timeout: Math.max(1500, this.ttfb * 4) })).catch(() => null);
+    return !!c && !c.flat && c.size === head.size;
+  }
+
   /** İlk bağlantıyı kurar; dosya bilgisini bu yanıttan öğrenir. */
   async first() {
     const it = this.item;
@@ -205,19 +211,21 @@ class HttpTask {
         this.via = url !== it.url ? { url, cookie } : null;
         if (refusal(res) && !(res.statusCode === 416 && seg)) { res.destroy(); throw httpError(res); }
         const head = parseHead(res, url, it.url);
+        const all = seg && !seg.p && seg.e === it.size - 1 && this.sameFile(head); // bütünü istendi, bütünü geldi
         let skip = 0;
-        if (seg && !(head.partial && head.size === it.size && head.rangeStart === seg.p)) {
+        if (seg && !all && !(head.partial && head.size === it.size && head.rangeStart === seg.p)) {
           if (this.sameFile(head)) {
             if (this.validator) { this.loose = true; res.destroy(); continue; } // denetim başlığı olmadan bir daha sor
             skip = seg.p; this.flat = true;
           }
           else if (apology(it, head)) { res.destroy(); throw new LuError('webpage', null, { fatal: true }); }
           else { res.destroy(); await this.afresh(); continue; }
-        } else if (seg && !this.sure && !this.like(head)) { this.doubt = true; res.destroy(); continue; } // If-Range'i yok sayan sunucu değişmiş dosyayı da 206 ile verir: içeriğe bak
+        } else if (seg && !all && !this.sure && !this.like(head)) { this.doubt = true; res.destroy(); continue; } // If-Range'i yok sayan sunucu değişmiş dosyayı da 206 ile verir: içeriğe bak
         if (!seg) {
           await this.refusePage(res, head);
           if (this.fh) { await this.fh.close(); this.fh = null; } // yarım kalan önceki deneme
-          Object.assign(it, { size: head.size, resumable: head.resumable, etag: head.etag, lastModified: head.lastModified, type: head.type });
+          const resumable = head.resumable || (!attempt && head.ranges && await this.splits(head));
+          Object.assign(it, { size: head.size, resumable, etag: head.etag, lastModified: head.lastModified, type: head.type });
           it.finalUrl = url;
           await this.ctx.onMeta(it, head);
         } else it.finalUrl = url;
