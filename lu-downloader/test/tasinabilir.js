@@ -24,24 +24,27 @@ function copy(name) {
     async visible(w) { return (await w.evaluate(() => document.visibilityState)) === 'visible'; },
     /** Ana süreçte kod çalıştırır. */
     async main(code) { const [t] = await until(async () => (await fetch(`http://127.0.0.1:${node}/json/list`)).json()), s = new WebSocket(t.webSocketDebuggerUrl); await new Promise((r, j) => { s.onopen = r; s.onerror = j; }); try { return await new Promise((r) => { s.onmessage = (m) => r(JSON.parse(m.data).result); s.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: code, awaitPromise: true, returnByValue: true, includeCommandLineAPI: true } })); }); } finally { s.close(); } },
-    async quit(w) { await w.evaluate(() => lu.call('setSettings', { closeToTray: false })); const m = mains().map(([p]) => p); await w.evaluate(() => { setTimeout(() => window.close(), 50); }); await c.browser.close().catch(() => {}); return m; },
+    /** Penceredeki × düğmesi. */
+    x: () => c.main("setTimeout(() => require('electron').BrowserWindow.getAllWindows()[0].close(), 50); 0"),
+    async hide(w) { await c.x(); await until(async () => !(await c.visible(w)), 15000); },
+    async quit(w) { await w.evaluate(() => lu.call('setSettings', { closeToTray: false })); const m = mains().map(([p]) => p); await c.x(); await c.browser.close().catch(() => {}); return m; },
     async over(ms = 30000) { await until(() => c.runs.every((r) => r.done), ms); },
   };
   return c;
 }
-async function t(name, f) { try { const x = await f(); good++; console.log('✓', name, x || ''); } catch (e) { bad++; console.log('✗', name, '\n   ', String(e.stack || e).split('\n').slice(0, 9).join('\n    ')); } }
+async function t(name, f) { const t0 = Date.now(); try { const x = await f(); good++; console.log('✓', name, x || ''); } catch (e) { bad++; console.log('✗', name, `(${sn(Date.now() - t0)})`, '\n   ', String(e.stack || e).split('\n').slice(0, 9).join('\n    ')); } }
 const sn = (ms) => (ms / 1000).toFixed(1) + ' sn';
 
 (async () => {
   const a = copy('Çanta ğ'); let w, dir, files, at;
   await t('ilk açılış', async () => { at = Date.now(); a.run(); w = await a.page(); const ms = Date.now() - at; [[, dir]] = mains(); files = list(dir); assert.ok(files.length > 50); return `(${sn(ms)}, ${files.length} dosya)`; });
   await t('saatin yanındayken yeniden tıklanınca pencere hemen geliyor, açık olanın dosyalarına dokunulmuyor', async () => {
-    await w.evaluate(() => { setTimeout(() => window.close(), 50); }); await until(async () => !(await a.visible(w))); at = Date.now(); const r = a.run(['https://ornek.test/verilen.zip']); await until(() => a.visible(w), 90000); const ms = Date.now() - at;
+    await a.hide(w); at = Date.now(); const r = a.run(['https://ornek.test/verilen.zip']); await until(() => a.visible(w), 90000); const ms = Date.now() - at;
     await w.waitForSelector('.modal:has-text("verilen.zip")', { timeout: 20000 }); await w.keyboard.press('Escape'); await until(() => r.done, 60000); eq(list(dir), files); eq(mains().length, 1); assert.ok(ms < 6000, `${sn(ms)} sürdü`); return `(${sn(ms)})`;
   });
   await t('göreli yoldaki .torrent başka klasörden verilince bulunuyor', async () => { const b = path.join(root, 'başka'); fs.mkdirSync(b); fs.writeFileSync(path.join(b, 'bozuk.torrent'), 'x'); a.run(['bozuk.torrent'], b); await w.waitForSelector('.toast:has-text("Torrent açılamadı")', { timeout: 60000 }); });
   await t('açılış betiği öldürülse de uygulama sürüyor, yeniden tıklanınca o geliyor', async () => {
-    kill('/IM', 'Lu.exe'); await sleep(500); await w.evaluate(() => { setTimeout(() => window.close(), 50); }); await until(async () => !(await a.visible(w))); a.run(); await until(() => a.visible(w), 60000); await a.over(); eq(list(dir), files); eq(mains().length, 1);
+    kill('/IM', 'Lu.exe'); await sleep(500); await a.hide(w); a.run(); await until(() => a.visible(w), 60000); await a.over(); eq(list(dir), files); eq(mains().length, 1);
   });
   await t('kapanınca geçici klasör siliniyor', async () => { await a.quit(w); await until(() => !mains().length); a.run(); w = await a.page(); await a.quit(w); await a.over(); await until(() => !leftovers().length, 15000); });
   await t('art arda üç tıklama: tek uygulama açılıyor, dosyaları eksiksiz', async () => { for (let i = 0; i < 3; i++) { a.run(); await sleep(350); } w = await a.page(); await until(() => a.runs.filter((r) => !r.done).length === 1, 60000); await sleep(1500); const m = mains(); eq(m.length, 1); eq(list(m[0][1]), files); eq(await a.visible(w), true); });
