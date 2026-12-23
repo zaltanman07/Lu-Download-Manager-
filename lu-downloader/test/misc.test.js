@@ -1,6 +1,6 @@
 'use strict';
 const test = require('node:test'); const assert = require('node:assert'); const http = require('http'); const fs = require('fs'); const os = require('os'); const path = require('path');
-const { extractLinks, expandPattern, kindOf, magnetName } = require('../src/core/links'); const { sanitizeName } = require('../src/core/util');
+const { extractLinks, readEf2, expandPattern, kindOf, magnetName } = require('../src/core/links'); const { sanitizeName } = require('../src/core/util');
 const { categorize, DEFAULT_CATEGORIES } = require('../src/core/categories'); const { parsePage } = require('../src/core/grabber'); const { Bridge } = require('../src/core/bridge');
 const { manager, server, until, sha, settle, DATA } = require('./helpers');
 const crypto = require('crypto');
@@ -18,6 +18,11 @@ test('gerçek hayattan metinler: forum etiketi, kıvrık tırnak, bitişik liste
   // Bunlar bölünmemeli, kırpılmamalı
   for (const u of ['https://web.archive.org/web/2020/https://b.com/x.zip', 'https://r.com/?u=https://b.com/y.zip&k=1', 'https://a.com/x,1,2.jpg', 'https://a.com/[Grup]%20Dizi%20[1080p].mkv', 'https://youtu.be/abcdefghij_', 'https://tr.wikipedia.org/wiki/Java_(programlama_dili)', 'ftp://ad:par%40ola@a.com:2121/d/x.iso']) assert.deepEqual(extractLinks(`bak ${u} işte`), [u]);
   assert.deepEqual(extractLinks('[https://a.com/x](https://a.com/1.zip) sftp://a.com/9.zip'), ['https://a.com/x', A(1)]);
+});
+test("IDM'in EF2 listesi", () => {
+  assert.deepEqual(readEf2('<\r\nhttps://a.com/1.zip\r\nreferer: https://a.com/p\r\ncookie: a=1; b=2\r\nUser-Agent: M/5\r\n>\r\n<\r\n  ftp://b.com/2.iso  \r\nreferer:\r\n>\r\n<\r\nyanlış\r\n>\r\n<\r\nhttps://a.com/yarım'),
+    [{ url: 'https://a.com/1.zip', referer: 'https://a.com/p', cookie: 'a=1; b=2', 'user-agent': 'M/5' }, { url: 'ftp://b.com/2.iso' }]);
+  assert.deepEqual(readEf2('<html>\n<a href="https://a.com/1.zip">\n</html>'), []);
 });
 test('magnet bağlantısının içindeki ad', () => {
   for (const [u, n] of [['magnet:?xt=urn:btih:a&dn=Bir+%C5%9Fey%20%281%29&tr=x', 'Bir şey (1)'], ['MAGNET:?DN=a/../b&xt=1', 'a_.._b'], ['magnet:?xt=1', ''], ['magnet:?dn=%E0%A4%A&xt=1', ''], ['magnet:?dn=&xt=1', ''], ['https://a.com/x.torrent?dn=b', '']]) assert.equal(magnetName(u), n, u);

@@ -10,9 +10,9 @@ const { Bridge } = require('../core/bridge');
 const { Phone, lanAddresses } = require('../core/phone');
 const { Updater } = require('./updater');
 const QR = require('qrcode');
-const { extractLinks, kindOf, patternIn, withScheme } = require('../core/links');
+const { extractLinks, readEf2, kindOf, patternIn, withScheme } = require('../core/links');
 const { extOf } = require('../core/categories');
-const { CODES } = require('../core/subs');
+const { CODES, decode } = require('../core/subs');
 const { readJson, writeJsonAtomic, steady } = require('../core/util');
 
 app.setName('Lu Downloader');
@@ -220,14 +220,14 @@ function writeExtension() {
 /** Tarayıcıdan gelen bilgi: url -> { cookie, jar, title, tracks (sayfadaki altyazılar), at }. Yalnızca geldiği adrese gönderilir, arayüze hiç verilmez. */
 const tickets = new Map(), kindIn = (url) => (tickets.get(url)?.file ? 'http' : kindOf(url));
 const PLAIN = /[\x00-\x08\x0a-\x1f\x7f]/;
-function keepTicket(url, { cookie, jar, title, file, tracks } = {}) {
+function keepTicket(url, { cookie, jar, title, file, tracks, head } = {}) {
   tickets.delete(url);
-  tickets.set(url, { file, tracks: Array.isArray(tracks) ? tracks : [], cookie: typeof cookie === 'string' && !PLAIN.test(cookie) ? cookie : '', jar: Array.isArray(jar) ? jar.slice(0, 300) : [], title: String(title || '').replace(/^\(\d+\+?\)\s*/, '').trim().slice(0, 200), at: steady() });
+  tickets.set(url, { file, head: Object.fromEntries(Object.entries(head || {}).filter(([, v]) => typeof v === 'string' && v.length < 8192 && !PLAIN.test(v))), tracks: Array.isArray(tracks) ? tracks : [], cookie: typeof cookie === 'string' && !PLAIN.test(cookie) ? cookie : '', jar: Array.isArray(jar) ? jar.slice(0, 300) : [], title: String(title || '').replace(/^\(\d+\+?\)\s*/, '').trim().slice(0, 200), at: steady() });
   for (const [k, t] of tickets) { if (tickets.size <= 20000 && steady() - t.at < 72e5) break; tickets.delete(k); }
 }
 function withTicket(o) {
   const t = tickets.get(o.url); if (!t) return o;
-  return { ...o, headers: { ...o.headers, ...(t.cookie ? { Cookie: t.cookie } : {}) }, jar: t.jar, tracks: t.tracks };
+  return { ...o, headers: { ...t.head, ...Object.fromEntries(Object.entries(o.headers || {}).filter(([, v]) => v)), ...(t.cookie ? { Cookie: t.cookie } : {}) }, jar: t.jar, tracks: t.tracks };
 }
 /** Çıplak yayın adresinin adı "master" ya da "index" olur; onun yerine sayfanın başlığı kullanılır. */
 const stream = (u) => { try { return /\.(m3u8|mpd)$/i.test(new URL(u).pathname); } catch { return false; } };
@@ -354,7 +354,16 @@ const api = {
   copy: (t) => { ownClip = String(t); return clipboard.writeText(ownClip); },
   pickDir: async (d) => { const r = await dialog.showOpenDialog(win, { defaultPath: d || m.settings.baseDir, properties: ['openDirectory', 'createDirectory'] }); return r.canceled ? null : r.filePaths[0]; },
   exportList: async () => { const r = await dialog.showSaveDialog(win, { defaultPath: 'lu-liste.txt' }); if (r.canceled) return false; await fs.promises.writeFile(r.filePath, m.exportList()); return true; },
-  importList: async () => { const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'TXT, EF2, HTML', extensions: ['txt', 'ef2', 'html', 'htm', 'csv', 'md'] }] }); if (r.canceled) return null; const st = await fs.promises.stat(r.filePaths[0]); if (st.size > 2e7) throw Object.assign(new Error(), { code: 'big' }); const s = await fs.promises.readFile(r.filePaths[0], 'utf8'); return m.extract(s, s); },
+  importList: async () => {
+    const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'TXT, EF2, HTML', extensions: ['txt', 'ef2', 'html', 'htm', 'csv', 'md'] }] }); if (r.canceled) return null;
+    if ((await fs.promises.stat(r.filePaths[0])).size > 2e7) throw Object.assign(new Error(), { code: 'big' });
+    return api.readList(await fs.promises.readFile(r.filePaths[0]));
+  },
+  /** Liste dosyasının içeriği: düz metin, HTML ya da IDM'in listesi (oturum bilgisiyle), her kodlamada. */
+  readList: (bytes) => {
+    const s = decode(Buffer.from(bytes)), ef2 = readEf2(s); if (!ef2.length) return m.extract(s, s);
+    return ef2.map((x) => { keepTicket(x.url, { cookie: x.cookie, head: { Referer: x.referer, 'User-Agent': x['user-agent'] } }); return { url: x.url, kind: kindOf(x.url) }; });
+  },
   extension: () => { const p = writeExtension(); shell.openPath(p); return p; },
   drop: (t) => ui('add', { links: extractLinks(t, t) }), show: () => showWindow(),
   hideMini: () => { m.setSettings({ miniWindow: false }); toggleMini(false); },

@@ -46,6 +46,17 @@ function extractLinks(text = '', html = '') {
   return [...out.values()];
 }
 
+/** IDM'in dışa aktardığı liste (.ef2): "<" ile ">" arasında adres, geldiği sayfa, çerez ve tarayıcı. */
+function readEf2(text) {
+  const out = []; let it = null;
+  for (const raw of text.split(/\r?\n/)) {
+    const l = raw.trim(), m = /^(referer|cookie|user-agent)\s*:\s*(\S.*)$/i.exec(l);
+    if (l === '<') it = {}; else if (l === '>') { if (it && it.url) out.push(it); it = null; }
+    else if (it && m) it[m[1].toLowerCase()] = m[2]; else if (it && !it.url && /^(https?|ftps?):\/\//i.test(l)) it.url = exactUrl(l);
+  }
+  return out;
+}
+
 const STEP = /\[(\d+)-(\d+)(?::(\d+))?\]|\[([a-z])-([a-z])\]|\[([A-Z])-([A-Z])\]|\{([^{}]*)\}/g;
 /** Metindeki ilk kalıp: dosya[01-20].zip, [a-e], {bir,iki} */
 function patternIn(s) {
@@ -96,4 +107,4 @@ function withScheme(line) {
   return !m ? line : (m[2] || /^(localhost|[\d.]+)$/i.test(m[1]) ? 'http://' : 'https://') + line;
 }
 
-module.exports = { exactUrl, withScheme, extractLinks, patternIn, expandPattern, kindOf, magnetName, cleanUrl, MEDIA_HOSTS };
+module.exports = { readEf2, exactUrl, withScheme, extractLinks, patternIn, expandPattern, kindOf, magnetName, cleanUrl, MEDIA_HOSTS };

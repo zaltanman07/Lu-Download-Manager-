@@ -180,9 +180,9 @@ let dz = null; const dropOff = () => { dz?.remove(); dz = null; };
 addEventListener('dragover', (e) => { e.preventDefault(); if (dragOut) return; if (!dz) { dz = document.createElement('div'); dz.className = 'dropz'; dz.textContent = T('Bağlantıları buraya bırak'); document.body.append(dz); } });
 addEventListener('dragleave', (e) => { if (!e.relatedTarget) dropOff(); });
 addEventListener('drop', async (e) => {
-  e.preventDefault(); dropOff(); if (dragOut) { dragOut = false; return; } let text = [e.dataTransfer.getData('text/uri-list'), e.dataTransfer.getData('text/plain')].join('\n');
-  for (const f of e.dataTransfer.files) { if (/\.torrent$/i.test(f.name)) await call('addTorrentFile', lu.pathOf(f)); else if (/\.(txt|ef2|html?|csv|md)$/i.test(f.name) && f.size < 2e7) text += '\n' + await f.text(); }
-  if (!text.trim()) return; const l = await call('parse', text); if (l && l.length) addDialog({ links: l.map((x) => x.url) });
+  e.preventDefault(); dropOff(); if (dragOut) { dragOut = false; return; } let text = [e.dataTransfer.getData('text/uri-list'), e.dataTransfer.getData('text/plain')].join('\n'); const list = [];
+  for (const f of e.dataTransfer.files) { if (/\.torrent$/i.test(f.name)) await call('addTorrentFile', lu.pathOf(f)); else if (/\.(txt|ef2|html?|csv|md)$/i.test(f.name) && f.size < 2e7) list.push(...(await call('readList', await f.arrayBuffer()) || [])); }
+  if (!text.trim() && !list.length) return; const l = list.concat(text.trim() ? await call('parse', text) || [] : []); if (l && l.length) addDialog({ links: l.map((x) => x.url) });
 });
 addEventListener('resize', () => { drawRows(); drawDetail(); });
 
