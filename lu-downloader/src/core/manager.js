@@ -657,10 +657,10 @@ class Manager extends EventEmitter {
   resumeAll() { this.batch(() => { for (const i of this.items.values()) if (['paused', 'error'].includes(i.status)) this.resume(i.id); }); }
 
   async redownload(id) {
-    const it = this.items.get(id);
-    if (!it || this.tasks.has(id) || this.renewing.has(id)) return;
+    const it = this.items.get(id), t = this.tasks.get(id);
+    if (!it || (t && ACTIVE.has(it.status)) || this.renewing.has(id)) return;
     this.renewing.add(id);
-    try { await this.turns.get(id); await this.dropPart(it); } finally { this.renewing.delete(id); }
+    try { if (t) await t.finished; /* daha yeni durdurulmuş */ await this.turns.get(id); await this.dropPart(it); } finally { this.renewing.delete(id); }
     if (!this.items.has(id)) return;
     Object.assign(it, { status: 'queued', downloaded: 0, segments: [], size: -1, resumable: null, path: null, error: null, finished: 0, autoRetry: 0, retryAt: 0, extracted: null, checksumOk: null });
     delete it.subs; delete it.extras;

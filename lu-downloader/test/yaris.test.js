@@ -28,3 +28,8 @@ test('bitmekte olan indirmenin aldığı ad başka dosyaya verilmiyor, üstüne 
   const f = path.join(it.dir, 'eski.zip'); fs.writeFileSync(f, 'kullanıcının dosyası'); const o = { ...it, id: 'x', status: 'completed', path: f, partPath: null, name: 'eski.zip', phase: null }; m.items.set('x', o);
   await assert.rejects(m.rename('x', 'a.zip'), (e) => e.code === 'exists'); await settle(m, it.id); assert.equal(oku(it.path), sha(DATA)); assert.equal(fs.readFileSync(f, 'utf8'), 'kullanıcının dosyası'); assert.notEqual(o.path, it.path);
 }));
+
+test('duraklatmanın hemen ardından gelen yeniden indir yutulmuyor', () => ile({ delay: 6 }, { connections: 4 }, async (s, m) => {
+  const id = m.add({ url: s.url + '/a.zip' }), it = m.items.get(id); await until(() => it.downloaded > 2e6); m.pause(id); assert.ok(m.tasks.has(id)); await m.redownload(id);
+  await until(() => it.status !== 'paused', 2000); await settle(m, id); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(oku(it.path), sha(DATA)); assert.deepEqual(fs.readdirSync(it.dir), ['a.zip']);
+}));
