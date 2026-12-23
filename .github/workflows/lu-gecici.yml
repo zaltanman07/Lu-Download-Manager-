@@ -1,4 +1,4 @@
-name: Geçici deneme 9
+name: Geçici deneme 10
 on:
   push:
     paths: ['.github/workflows/lu-gecici.yml']
@@ -32,19 +32,5 @@ jobs:
       - run: npm i --no-save --no-package-lock playwright@1.63.0
       - run: npx electron-builder --win portable --publish never
       - shell: pwsh
+        env: { SEC: 'yazmaya|yazılamıyorsa|bildirim' }
         run: node test/tasinabilir.js (Get-Item dist/Lu-Downloader-Tasinabilir-*.exe).FullName
-  kurulum:
-    runs-on: windows-latest
-    timeout-minutes: 40
-    concurrency: { group: 'lu-gecici-kurulum', cancel-in-progress: true }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
-      - run: npm ci
-      - run: npm i --no-save --no-package-lock playwright@1.63.0
-      - run: npx electron-builder --win --publish never -c.nsis.installerLanguages=tr_TR
-      - run: node test/kurulum.js dist/Lu-Downloader-Kurulum-*.exe dist/Lu-Downloader-Tasinabilir-*.exe
-      - if: ${{ !cancelled() }}
-        shell: pwsh
-        run: ./test/kullanici.ps1 (Get-Item dist/Lu-Downloader-Kurulum-*.exe).FullName (Get-Item dist/Lu-Downloader-Tasinabilir-*.exe).FullName (Get-Item 'dist/win-unpacked/Lu Downloader.exe').FullName
