@@ -132,3 +132,18 @@ test('bütünüyle inen dosya yerine konamadıysa sürdürünce yeniden inmiyor'
     m.resume(id); await settle(m, id); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(oku(it), sha(DATA)); assert.equal(s.hits, n, 'dosya baştan indi');
   } finally { fs.promises.rename = rename; }
 }));
+
+test('bütün boyu bildirmeyen 206 yanıtında dosyanın yalnızca başı inip tamamlandı sayılmıyor', () => Promise.all(['yıldız', 'aralıksız', 'çok parçalı'].map((tur) => ile({}, { connections: 4, retries: 1 }, async (s, m) => {
+  s.route = (q, r) => {
+    const g = aralik(q); if (!g) return false; const a = g[0], e = Math.min(g[1], a + 1048575);
+    if (tur === 'çok parçalı') { r.writeHead(206, { 'Content-Type': 'multipart/byteranges; boundary=S' }); r.write(`--S\r\nContent-Range: bytes ${a}-${e}/${S}\r\n\r\n`); r.write(DATA.subarray(a, e + 1)); return r.end('\r\n--S--\r\n'); }
+    r.writeHead(206, { 'Content-Type': 'application/zip', 'Content-Length': e - a + 1, ...(tur === 'yıldız' ? { 'Content-Range': `bytes ${a}-${e}/*` } : {}) }); return r.end(DATA.subarray(a, e + 1));
+  };
+  const it = await settle(m, m.add({ url: s.url + '/a.zip' })); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(it.size, S, tur); assert.equal(oku(it), sha(DATA), tur);
+}))));
+
+test('gövdesiz 202 ve 204 yanıtı boş dosya sayılmıyor, inen kısım duruyor', () => Promise.all([[202, { 'Content-Length': 0 }], [204, {}]].map(([kod, bas]) => ile({ delay: 6 }, { connections: 4, retries: 1 }, async (s, m) => {
+  const bos = (q, r) => { r.writeHead(kod, bas); r.end(); return true; }, { id, it, vardi } = await yarim(m, s.url + '/a.zip'); s.route = bos;
+  const yeni = await settle(m, m.add({ url: s.url + '/b.zip' })); assert.deepEqual([yeni.status, yeni.error && yeni.error.status], ['error', kod], 'boş dosya tamamlandı sayıldı');
+  m.resume(id); await settle(m, id); assert.deepEqual([it.status, it.downloaded], ['error', vardi], 'inen kısım gitti'); s.route = null; m.resume(id); await settle(m, id); assert.equal(oku(it), sha(DATA));
+}))));

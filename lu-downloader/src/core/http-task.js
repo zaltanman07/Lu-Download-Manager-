@@ -1,6 +1,6 @@
 'use strict';
 const fs = require('fs');
-const { request, readBody, parseHead, httpError, decompress, isPage } = require('./http');
+const { request, readBody, parseHead, refusal, httpError, decompress, isPage } = require('./http');
 const { FILE_EXTS, extOf } = require('./categories');
 const { LuError, sleep, sparse, markWeb, steady, partSize } = require('./util');
 
@@ -197,13 +197,13 @@ class HttpTask {
         if (seg && this.validator) o.headers['If-Range'] = this.validator;
         const asked = steady(); let url, cookie; ({ res, url, cookie } = await request(it.url, o));
         this.ttfb ||= steady() - asked;
-        if (!seg && NO_RANGE.has(res.statusCode)) {
-          // Boş dosya ya da Range başlığını reddeden sunucu: eski güvenlik duvarları "bytes=0-" ile başlayan isteği 403 ile çevirir.
+        if (!seg && (NO_RANGE.has(res.statusCode) || (res.statusCode === 206 && !/^bytes .+\/\d+$/i.test(res.headers['content-range'] || '')))) {
+          // Boş dosya ya da Range başlığını reddeden sunucu: eski güvenlik duvarları "bytes=0-" ile başlayan isteği 403 ile çevirir. Bütün boyu bildirmeyen 206 ise dosyanın yalnızca başı olabilir.
           res.destroy();
           ({ res, url, cookie } = await request(it.url, this.opts({ timeout: 90000 })));
         }
         this.via = url !== it.url ? { url, cookie } : null;
-        if (res.statusCode >= 400 && !(res.statusCode === 416 && seg)) { res.destroy(); throw httpError(res); }
+        if (refusal(res) && !(res.statusCode === 416 && seg)) { res.destroy(); throw httpError(res); }
         const head = parseHead(res, url, it.url);
         let skip = 0;
         if (seg && !(head.partial && head.size === it.size && head.rangeStart === seg.p)) {
@@ -546,7 +546,7 @@ class HttpTask {
     }
     if (!got) got = { ...(await request(it.url, o)), fresh: true };
     const { res, url, cookie } = got;
-    if (res.statusCode >= 400) { res.destroy(); throw httpError(res); }
+    if (refusal(res)) { res.destroy(); throw httpError(res); }
     const head = parseHead(res, url, it.url);
     if (fits(head)) {
       if (!this.sure && it.downloaded && this.like(head) === false) {
@@ -714,7 +714,7 @@ async function compare(it, url, opts) {
   const { res, url: at } = await request(url, { ...opts, headers: { ...opts.headers, Range: s ? `bytes=${s.from}-${s.from + s.data.length - 1}` : 'bytes=0-0' } });
   try {
     if (res.statusCode === 416) return { size: Number((/\/(\d+)/.exec(res.headers['content-range'] || '') || [0, -1])[1]), differ: 'size', flat: false };
-    if (res.statusCode >= 400) throw httpError(res);
+    if (refusal(res)) throw httpError(res);
     const head = parseHead(res, at, url), out = { name: head.name, size: head.size, differ: '', flat: !head.partial };
     if (apology(it, head)) throw new LuError('webpage', null, { fatal: true });
     if (it.size > 0 && head.size !== it.size) return { ...out, differ: 'size' };
