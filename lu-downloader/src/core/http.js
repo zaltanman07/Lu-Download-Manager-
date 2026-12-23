@@ -147,12 +147,16 @@ function once(url, o) {
   });
 }
 
-/** Chromium'un "PROXY a:1; DIRECT" biçimindeki yanıtını adrese çevirir. */
+/** Chromium'un "PROXY a:1; DIRECT" biçimindeki yanıtı: sırayla denenecek adresler. Boş yazı, doğrudan bağlanmak demek. */
 function parsePac(s) {
-  const m = /^\s*(PROXY|HTTPS|SOCKS5?|SOCKS4)\s+([^;\s]+)/i.exec(s || '');
-  if (!m) return '';
-  return { PROXY: 'http', HTTPS: 'https', SOCKS: 'socks4', SOCKS4: 'socks4', SOCKS5: 'socks5' }[m[1].toUpperCase()] + '://' + m[2];
+  const kinds = { PROXY: 'http', HTTPS: 'https', SOCKS: 'socks4', SOCKS4: 'socks4', SOCKS5: 'socks5' };
+  return String(s || '').split(';').map((x) => { const [k, at] = x.trim().split(/\s+/), t = k.toUpperCase(); return t === 'DIRECT' ? '' : Object.hasOwn(kinds, t) && at ? `${kinds[t]}://${at}` : null; }).filter((x) => x !== null);
 }
+/** Proxy yerinde mi? */
+const answers = (proxy) => new Promise((ok) => {
+  const u = new URL(proxy), s = net.connect({ host: u.hostname.replace(/^\[|\]$/g, ''), port: Number(u.port) || { 'http:': 80, 'https:': 443 }[u.protocol] || 1080 }), end = (v) => { s.destroy(); ok(v); };
+  s.setTimeout(3000, () => end(false)); s.once('connect', () => end(true)); s.once('error', () => end(false));
+}).catch(() => false);
 
 // Sunucunun istediği kimlik doğrulama türü (kaynak başına). Parola, sunucu istemeden gönderilmez.
 const challenges = new Map();
@@ -236,8 +240,15 @@ async function request(url, opts = {}) {
       u.username = ''; u.password = '';
     }
     if (!cred && authFor) cred = authFor(u.host);
-    const proxy = typeof opts.proxy === 'function' ? await opts.proxy(u.href) : opts.proxy;
-    const ask = (ch) => once(u.href, { ...opts, proxy, headers: ch ? { ...h, Authorization: authorize(ch, cred, opts.method || 'GET', u.pathname + u.search) } : h });
+    let proxy = typeof opts.proxy === 'function' ? await opts.proxy(u.href) : opts.proxy;
+    const ask = async (ch) => {
+      const go = () => once(u.href, { ...opts, proxy, headers: ch ? { ...h, Authorization: authorize(ch, cred, opts.method || 'GET', u.pathname + u.search) } : h });
+      try { return await go(); } catch (e) {
+        if (e.code !== 'proxyDown' || !opts.proxy.lost) throw e;
+        opts.proxy.lost(proxy); const next = await opts.proxy(u.href); if (next === proxy) throw e; // ortadan kalkan proxy'nin yedeği varsa beklemeden ona geçilir
+        proxy = next; return go();
+      }
+    };
     const login = cred && !h.Authorization;
     let res = await ask(login ? challenges.get(u.origin) : null);
     if (res.statusCode === 401 && login) {
@@ -371,4 +382,4 @@ async function probe(url, opts = {}) {
   } finally { res.destroy(); }
 }
 
-module.exports = { parsePac, request, readBody, probe, parseHead, parseDisposition, refusal, httpError, pickName, decompress, isPage, DEFAULT_UA };
+module.exports = { parsePac, answers, request, readBody, probe, parseHead, parseDisposition, refusal, httpError, pickName, decompress, isPage, DEFAULT_UA };

@@ -11,7 +11,7 @@ const { CODES, cleanTracks, fetchTracks } = require('./subs');
 const { TorrentTask, shutdownTorrents, readTorrent, MAX_FILE } = require('./torrent');
 const { toMagnetURI } = require('parse-torrent');
 const { Tools } = require('./tools');
-const { probe, parsePac, isPage } = require('./http');
+const { probe, parsePac, answers, isPage } = require('./http');
 const { listZip } = require('./zipview');
 const { unzip } = require('./archive');
 const { grab } = require('./grabber');
@@ -134,6 +134,7 @@ class Manager extends EventEmitter {
     this.dataDir = dataDir;
     this.systemProxy = systemProxy || null; // async (url) -> PAC yanıtı
     this.proxyCache = new Map();
+    this.proxy = Object.assign((u) => this.proxyFor(u), { lost: (p) => { const hit = this.proxyCache.get(p); if (!hit || steady() - hit.at > 1000) this.proxyCache.clear(); } }); // lost: bu proxy'ye bağlanılamadı, sistem ayarı ya da ağ değişmiş olabilir
     this.crypt = crypt || null; // { encrypt(str) -> str, decrypt(str) -> str }
     this.file = path.join(dataDir, 'state.json');
     const st = this.load();
@@ -181,7 +182,7 @@ class Manager extends EventEmitter {
     this.history = new Array(120).fill(0);
     this.speed = 0;
     this.windows = new Map();
-    this.tools = new Tools({ dir: path.join(dataDir, 'araclar'), proxy: (u) => this.proxyFor(u), onProgress: (p) => this.emit('tools', p) });
+    this.tools = new Tools({ dir: path.join(dataDir, 'araclar'), proxy: this.proxy, onProgress: (p) => this.emit('tools', p) });
     this.notes = new Set(); const back = this.recover(same, Array.isArray(st.notes) ? st.notes : []);
     for (const [id, was] of [...this.unsure]) { const it = this.items.get(id); if (same) this.land(it, was); else this.undo(it, was, true); }
     for (const it of back) if (this.zipped(it)) this.aside(it);
@@ -565,16 +566,21 @@ class Manager extends EventEmitter {
     return { added: ids.length, duplicates, failed, ids };
   }
 
-  /** Sistem ayarı PAC dosyası ve VPN proxy'lerini de kapsar; adres başına sorulur. */
+  /** Sistem ayarı PAC dosyası ve VPN proxy'lerini de kapsar; adres başına sorulur. Yedeği olan proxy yanıt vermiyorsa sıradakine geçilir: kurumun proxy'si evde yoktur, tarayıcı da öyle yapar. */
   async proxyFor(url) {
     const { proxyMode, proxy } = this.settings;
     if (proxyMode === 'manual') return proxy;
     if (proxyMode === 'none' || !this.systemProxy) return '';
-    const key = new URL(url).origin, hit = this.proxyCache.get(key);
-    if (hit && steady() - hit.at < 30000) return hit.v;
-    const v = parsePac(await this.systemProxy(url).catch(() => ''));
-    this.proxyCache.set(key, { v, at: steady() });
-    return v;
+    const key = new URL(url).origin, hit = this.proxyCache.get(key); let list = hit && steady() - hit.at < 30000 ? hit.v : null;
+    if (!list) { list = parsePac(await this.systemProxy(url).catch(() => '')); this.proxyCache.set(key, { v: list, at: steady() }); }
+    for (const p of list.slice(0, -1)) if (!p || await this.alive(p)) return p;
+    return list.at(-1) || '';
+  }
+  /** Proxy yanıt veriyor mu? Vermeyene arada arkada yeniden bakılır, indirme onu bir kezden fazla beklemez. */
+  alive(proxy) {
+    const c = this.proxyCache, hit = c.get(proxy); if (hit && steady() - hit.at < 30000) return hit.v;
+    const v = answers(proxy).then((x) => { c.set(proxy, { v: x, at: steady() }); return x; }), known = hit && hit.v === false;
+    c.set(proxy, { v: known ? false : v, at: steady() }); return known ? false : v;
   }
   async zipList(url, headers = {}) {
     const o = this.httpOptions({ headers });
@@ -583,7 +589,7 @@ class Manager extends EventEmitter {
 
   httpOptions(it = {}) {
     const h = it.headers || {};
-    return { headers: h, proxy: (u) => this.proxyFor(u), userAgent: h['User-Agent'] || this.settings.userAgent, authFor: (x) => this.authFor(x) };
+    return { headers: h, proxy: this.proxy, userAgent: h['User-Agent'] || this.settings.userAgent, authFor: (x) => this.authFor(x) };
   }
 
   async probe(url, headers = {}, as) {
@@ -625,7 +631,7 @@ class Manager extends EventEmitter {
         this.touch();
       },
       limiters: [this.global, own], retries: this.settings.retries, tools: this.tools,
-      settings: () => this.settings, proxy: (u) => this.proxyFor(u),
+      settings: () => this.settings, proxy: this.proxy,
       httpOptions: (i) => this.httpOptions(i), keep: () => this.touch(),
       onMeta: (i, head) => this.onMeta(i, head),
       workDir: (i) => this.workDir(i), boot: BOOT,

@@ -99,9 +99,24 @@ test('ZIP içeriği indirmeden okunur', async () => {
   s.data = DATA; await assert.rejects(m.zipList(s.url + '/b.zip'), { code: 'ziplist' }); await m.close(); s.close();
 });
 test('sistem proxy ayarı uygulanır', async () => {
-  const { parsePac } = require('../src/core/http'); assert.equal(parsePac('SOCKS5 a:1; DIRECT'), 'socks5://a:1'); assert.equal(parsePac('DIRECT'), '');
+  const { parsePac } = require('../src/core/http'); assert.deepEqual(['SOCKS5 a:1; DIRECT', 'DIRECT', '', 'proxy b:2;HTTPS c:3 ; SOCKS d:4;;saçma e:5; PROXY'].map(parsePac), [['socks5://a:1', ''], [''], [], ['http://b:2', 'https://c:3', 'socks4://d:4']]);
   const px = await server({ route: (q, r) => { assert.equal(q.url, 'http://ornek.test/a.txt'); r.end('proxyden'); return true; } }), m = manager(); m.systemProxy = async () => 'PROXY ' + px.url.slice(7); m.proxyCache.clear();
   const it = await settle(m, m.add({ url: 'http://ornek.test/a.txt' })); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.equal(fs.readFileSync(it.path, 'utf8'), 'proxyden'); await m.close(); px.close();
+});
+test('yanıt vermeyen proxy yerine listede sıradaki kullanılıyor; ona bir kez bakılıyor', async () => {
+  const net = require('net'), { steady } = require('../src/core/util'), px = await server({ route: (q, r) => { r.end(q.url.startsWith('http') ? 'proxyden' : 'doğrudan'); return true; } }), at = px.url.slice(7), m = manager({ connections: 4 }); let list, dene = 0;
+  const olu = net.createServer(); await new Promise((r) => olu.listen(0, '127.0.0.1', r)); const kapali = '127.0.0.1:' + olu.address().port; await new Promise((r) => olu.close(r)); // kimsenin dinlemediği kapı
+  const asil = net.connect; net.connect = (o, ...a) => { if (o && String(o.port) === kapali.split(':')[1]) dene++; return asil(o, ...a); };
+  try {
+    m.systemProxy = async () => list; const indir = async (l, url) => { list = l; m.proxyCache.clear(); const it = await settle(m, m.add({ url })); assert.equal(it.status, 'completed', l + JSON.stringify(it.error)); return fs.readFileSync(it.path, 'utf8'); };
+    assert.equal(await indir(`PROXY ${kapali}; DIRECT`, px.url + '/ev.txt'), 'doğrudan'); assert.equal(await indir(`PROXY ${kapali}; PROXY ${at}`, 'http://ornek.test/yedek.txt'), 'proxyden'); assert.equal(await indir(`PROXY ${at}; DIRECT`, 'http://ornek.test/is.txt'), 'proxyden'); assert.equal(dene, 2);
+    // Ölü olduğu bilinen proxy'ye yeniden arkada bakılır; gelince de ona dönülür
+    list = `PROXY ${kapali}; PROXY ${at}`; m.proxyCache.clear(); assert.equal(await m.proxyFor('http://a.test/'), 'http://' + at); assert.equal(dene, 3); const eski = () => { for (const e of m.proxyCache.values()) e.at -= 31000; };
+    const don = net.createServer((k) => k.destroy()); await new Promise((r) => don.listen(Number(kapali.split(':')[1]), '127.0.0.1', r)); eski(); assert.equal(await m.proxyFor('http://a.test/'), 'http://' + at); await until(() => m.proxyCache.get('http://' + kapali).v === true); assert.equal(await m.proxyFor('http://a.test/'), 'http://' + kapali); assert.equal(dene, 4);
+    // Çalışan proxy ortadan kalkınca indirme beklemeden doğrudan yola geçer
+    await new Promise((r) => don.close(r)); list = `PROXY ${kapali}; DIRECT`; const at2 = steady() - 5000; m.proxyCache.set(px.url, { v: ['http://' + kapali, ''], at: at2 }); m.proxyCache.set('http://' + kapali, { v: true, at: at2 });
+    const t0 = Date.now(), it = await settle(m, m.add({ url: px.url + '/kalkti.txt' })); assert.deepEqual([it.status, fs.readFileSync(it.path, 'utf8')], ['completed', 'doğrudan']); assert.ok(Date.now() - t0 < 3000, 'geçiş ' + (Date.now() - t0) + ' ms');
+  } finally { net.connect = asil; await m.close(); px.close(); }
 });
 test('telefon sunucusu: anahtar, ağ ve ad denetimi', async () => {
   const { Phone, lanAddresses, isPrivate } = require('../src/core/phone'); const got = [];
