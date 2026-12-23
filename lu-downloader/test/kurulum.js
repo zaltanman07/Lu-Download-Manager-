@@ -14,13 +14,13 @@ const ps = (s, e = env) => {
   if (r.status) throw new Error('powershell: ' + r.stderr.slice(0, 600)); return r.stdout.trim();
 };
 const C = 'HKCU:\\Software\\Classes', RUN = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion';
-/** Kurulumun Windows'ta bıraktığı bütün izler tek seferde okunur. clsid: yalnızca buraya kurulan kopyanınki, makinede daha önce başka kopya çalışmış olabilir. */
+/** Kurulumun Windows'ta bıraktığı bütün izler tek seferde okunur. clsid: yalnızca buraya kurulan kopyanınki, makinede daha önce başka kopya çalışmış olabilir. Masaüstü klasörü olmayan hesapta yolu boş gelir; boş yol çalışma klasörünü baştan sona taratırdı. */
 const state = () => JSON.parse(ps(`function g($k,$n=''){ $v=$null; if(Test-Path -LiteralPath $k){ $v=(Get-Item -LiteralPath $k).GetValue($n); if($v -is [byte[]]){ $v='ikili' } }; $v }
 @{ magnet=g '${C}\\magnet\\shell\\open\\command'; proto=g '${C}\\magnet' 'URL Protocol'; torrent=g '${C}\\.torrent'; with=[bool]((Get-Item -LiteralPath '${C}\\.torrent\\OpenWithProgids' -EA 0).Property -contains 'LuDownloader.Torrent');
  cls=g '${C}\\LuDownloader.Torrent\\shell\\open\\command'; cls2=g '${C}\\LuDownloader.Magnet\\shell\\open\\command'; cap=g 'HKCU:\\Software\\LuDownloader\\Capabilities\\UrlAssociations' 'magnet'; reg=g 'HKCU:\\Software\\RegisteredApplications' 'Lu Downloader'; run=g '${RUN}\\Run' 'com.lu.downloader';
  apps=@(Get-ChildItem '${RUN}\\Uninstall' -EA 0 | % { $_.GetValue('DisplayName') + '|' + $_.GetValue('DisplayVersion') } | ? { $_ -like 'Lu Downloader*' });
  clsid=@(Get-ChildItem '${C}\\CLSID' -EA 0 | % { g "$($_.PSPath)\\LocalServer32" } | ? { $_ -like '*\\${path.basename(root)}\\*Lu Downloader.exe' }); hedef=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Programs') + '\\Lu Downloader.lnk').TargetPath;
- links=@(@([Environment]::GetFolderPath('Programs'),[Environment]::GetFolderPath('Desktop')) | % { Get-ChildItem $_ -Recurse -Filter 'Lu Downloader*.lnk' -EA 0 } | % { $_.Name }) } | ConvertTo-Json -Compress`));
+ links=@(@([Environment]::GetFolderPath('Programs'),[Environment]::GetFolderPath('Desktop')) | ? { $_ } | % { Get-ChildItem $_ -Recurse -Filter 'Lu Downloader*.lnk' -EA 0 } | % { $_.Name }) } | ConvertTo-Json -Compress`));
 const running = () => /Lu Downloader\.exe/i.test(spawnSync('tasklist', ['/FI', 'IMAGENAME eq Lu Downloader.exe'], { encoding: 'utf8' }).stdout);
 const install = () => { const t = Date.now(), r = spawnSync(setup, ['/S', '/D=' + home], { windowsVerbatimArguments: true, env }); eq(r.status, 0); return ((Date.now() - t) / 1000).toFixed(1); };
 const uninstall = async () => { spawnSync(path.join(home, 'Uninstall Lu Downloader.exe'), ['/S'], { env }); await until(() => !fs.existsSync(exe) && !state().apps.length); await sleep(500); };
