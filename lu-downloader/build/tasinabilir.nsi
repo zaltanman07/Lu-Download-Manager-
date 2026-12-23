@@ -36,7 +36,7 @@ Section
   System::Call 'kernel32::GetCurrentDirectory(i ${NSIS_MAX_STRLEN}, t .R7)' ; "Lu.exe film.torrent" gibi göreli yol doğru klasöre baksın
   ${StdUtils.GetAllParameters} $R0 0
   ${StdUtils.TestParameter} $R1 "yeniden"
-  ${StdUtils.HashText} $R2 "MD5" "$EXEDIR" ; veriler .exe'nin yanında durduğu için her klasör ayrı bir uygulamadır
+  ${StdUtils.HashText} $R2 "MD5-128" "$EXEDIR" ; veriler .exe'nin yanında durduğu için her klasör ayrı bir uygulamadır
   StrCpy $INSTDIR "$TEMP\LuDownloader-$R2"
   System::Call 'kernel32::SetEnvironmentVariable(t "PORTABLE_EXECUTABLE_DIR", t "$EXEDIR")'
   System::Call 'kernel32::SetEnvironmentVariable(t "PORTABLE_EXECUTABLE_FILE", t "$EXEPATH")'
