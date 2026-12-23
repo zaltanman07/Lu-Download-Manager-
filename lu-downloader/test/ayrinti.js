@@ -321,6 +321,7 @@ const parts = {
     await t(u, 'komut arama: ok tuşuyla inilen satır kutuda görünüyor, yazı kutusu kaybolmuyor, sonuç yoksa yazıyor', async () => {
       await boy(760, 480); try { await u.key('Control+k'); await asagi(11); await ms(60); eq(await w.evaluate(() => { const k = $('.pal .body').getBoundingClientRect(), ic = (e) => { const r = e.getBoundingClientRect(); return r.top >= k.top && r.bottom <= k.bottom + 1; }; return [ic($('.pal .on')), ic($('.pal input'))]; }), [true, true]); await w.keyboard.type('zzzz'); eq(await w.innerText('.pal .l'), 'Sonuç yok'); } finally { await boy(1180, 760); }
     });
+    await t(u, 'komut arama açılınca komutların hepsi listede', async () => { await u.key('Control+k'); const l = await w.locator('.pal .nav').allInnerTexts(); await u.clear(); for (const x of ['Yeni indirme', 'İstatistik', 'Ayarlar', 'Yeni kuyruk']) assert.ok(l.includes(x), `${x} yok: ${l}`); });
     await t(u, 'komut aramadan seçilen indirme listede görünüyor, açık arama onu saklamıyor', async () => {
       await tepe(); await ara('windows'); await u.key('Control+k'); await w.keyboard.type('kayıt 15'); await u.key('Enter'); await ms(150); eq(await w.evaluate(() => { const r = $('.row.sel')?.getBoundingClientRect(), l = $('.list').getBoundingClientRect(); return [$('.row.sel b')?.textContent, !!r && r.top >= l.top - 1 && r.bottom <= l.bottom + 1, $('#q').value]; }), ['kayıt 15.zip', true, '']);
     });
