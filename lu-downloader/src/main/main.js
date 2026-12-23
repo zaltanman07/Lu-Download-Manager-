@@ -17,17 +17,27 @@ const { CODES, decode } = require('../core/subs');
 const { readJson, writeJsonAtomic, steady } = require('../core/util');
 
 app.setName('Lu Downloader');
-if (process.env.PORTABLE_EXECUTABLE_DIR) app.setPath('userData', path.join(process.env.PORTABLE_EXECUTABLE_DIR, 'Lu Downloader Veri')); // taşınabilir sürüm
+// Taşınabilir sürümün açılış betiğinden gelenler (build/tasinabilir.nsi): .exe'nin yeri, tıklandığı klasör, açık olana haber vermek için mi başlatıldığı. Lu'nun açtığı programlara geçmesin.
+const PORTABLE = process.env.LU_TASINABILIR, telling = PORTABLE && process.env.LU_HABER, FROM = process.env.LU_KLASOR || process.cwd();
+for (const k of ['LU_TASINABILIR', 'LU_HABER', 'LU_KLASOR']) delete process.env[k];
+let locked = false; // taşınabilir sürümün klasörüne yazılamıyor (Program Files, yazmaya kapalı disk): veriler Windows'un olağan yerinde durur
+if (PORTABLE) {
+  const own = path.join(path.dirname(PORTABLE), 'Lu Downloader Veri'), probe = path.join(own, `yaz-${process.pid}`);
+  try { fs.mkdirSync(own, { recursive: true }); fs.writeFileSync(probe, ''); fs.rmSync(probe, { force: true }); } catch (e) { locked = ['EPERM', 'EACCES', 'EROFS'].includes(e.code); }
+  if (!locked) app.setPath('userData', own);
+}
 if (process.env.LU_DATA) app.setPath('userData', process.env.LU_DATA); // testler için
 if (process.platform === 'win32') app.setAppUserModelId('com.lu.downloader');
 app.commandLine.appendSwitch('enable-blink-features', 'LangAttributeAwareFormControlUI'); // saat kutuları Windows'un değil uygulamanın dilini izlesin (Türkçede "02:00 AM" yazmasın)
 // Açık olan kopyaya haber verilir; ikincisi aynı kayıtlara dokunmadan hemen kapanır. Taşınabilir sürümde ikinci kopya açık olanın klasöründen çalışır (build/tasinabilir.nsi):
 // haber verilecek kopya tam o an kapandıysa dosyaları siliniyordur, uygulama baştan açılır.
-const PORTABLE = process.env.PORTABLE_EXECUTABLE_FILE, telling = PORTABLE && process.env.LU_HABER;
-const startPortable = (args) => { const env = { ...process.env }; delete env.LU_HABER; spawn(PORTABLE, ['--yeniden', ...args], { detached: true, stdio: 'ignore', env }).unref(); };
+const startPortable = (args) => spawn(PORTABLE, ['--yeniden', ...args], { detached: true, stdio: 'ignore' }).unref();
 if (!app.requestSingleInstanceLock()) app.exit(0);
 else if (telling) { startPortable(process.argv.slice(1)); app.exit(0); }
 else if (PORTABLE) try { fs.writeFileSync(path.join(path.dirname(process.execPath), 'acik'), ''); } catch {}
+/** Çalışma klasörü bırakılır: Windows, içinden Lu'nun açıldığı klasörü (tıklanan .torrent'inkini) Lu kapanana dek sildirmez, adını da değiştirtmezdi. */
+const leave = () => { if (process.platform === 'win32' && app.isPackaged) try { process.chdir(process.env.SystemRoot || 'C:\\'); } catch {} };
+leave();
 // Beklenmeyen bir hata indirmeleri durdurmasın: günlüğe yaz, çalışmayı sürdür.
 const report = (e) => {
   try {
@@ -40,7 +50,7 @@ process.on('uncaughtException', report); process.on('unhandledRejection', report
 
 let win, mini, tray, m, bridge, phone, updater, secret = {}, blocker = null, quitting = false, again = null; // again: kapanırken yeniden açılması istendi, verilen bağlantılar burada birikir
 let renewing = null; // yeni bağlantı bekleyen penceredeki indirme
-let whenDone = 'none', countdown = null, lastClip = '', ownClip = '', clipSkip = 0, pendingUi = [], uiReady = false, wanted = false;
+let whenDone = 'none', countdown = null, lastClip = '', ownClip = '', clipSkip = 0, pendingUi = locked ? [['toast', { error: 'homeLocked' }]] : [], uiReady = false, wanted = false;
 const RENDERER = path.join(__dirname, '../renderer');
 const dirty = new Set(), removed = new Set();
 let metaDirty = true;
@@ -341,6 +351,7 @@ function take(list) {
 // ── Arayüzün çağırabildiği işlemler ──────────────────────
 const item = (id) => { const it = m.items.get(id); if (!it) throw Object.assign(new Error(), { code: 'notfound' }); return it; };
 const each = (ids, f) => { for (const id of [].concat(ids)) f(id); };
+const choose = async (kind, o) => { try { return await dialog[kind](win, o); } finally { leave(); } }; // Windows'un dosya penceresi çalışma klasörünü seçilen yere çevirir
 const api = {
   meta: () => meta(),
   dim: (on) => dim(on), snapshot: () => { uiReady = true; renewing = null; dim(false); m.dropEarly(); const q = pendingUi; pendingUi = []; setTimeout(() => q.forEach(([a, b]) => send(a, b)), 50); dirty.clear(); return { items: [...m.items.values()].map(view), meta: meta(), history: m.history }; },
@@ -385,10 +396,10 @@ const api = {
   openBase: () => { fs.mkdirSync(m.settings.baseDir, { recursive: true }); return shell.openPath(m.settings.baseDir); },
   copy: (t) => { ownClip = String(t); return clipboard.writeText(ownClip); },
   edit: (n) => { if (win && ['cut', 'copy', 'paste', 'selectAll'].includes(n)) win.webContents[n](); }, // yazı kutusunun sağ tık menüsü
-  pickDir: async (d) => { const r = await dialog.showOpenDialog(win, { defaultPath: d || m.settings.baseDir, properties: ['openDirectory', 'createDirectory'] }); return r.canceled ? null : r.filePaths[0]; },
-  exportList: async () => { const r = await dialog.showSaveDialog(win, { defaultPath: 'lu-liste.txt' }); if (r.canceled) return false; await fs.promises.writeFile(r.filePath, m.exportList()); return true; },
+  pickDir: async (d) => { const r = await choose('showOpenDialog', { defaultPath: d || m.settings.baseDir, properties: ['openDirectory', 'createDirectory'] }); return r.canceled ? null : r.filePaths[0]; },
+  exportList: async () => { const r = await choose('showSaveDialog', { defaultPath: 'lu-liste.txt' }); if (r.canceled) return false; await fs.promises.writeFile(r.filePath, m.exportList()); return true; },
   importList: async () => {
-    const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'TXT, EF2, HTML', extensions: ['txt', 'ef2', 'html', 'htm', 'csv', 'md'] }] }); if (r.canceled) return null;
+    const r = await choose('showOpenDialog', { properties: ['openFile'], filters: [{ name: 'TXT, EF2, HTML', extensions: ['txt', 'ef2', 'html', 'htm', 'csv', 'md'] }] }); if (r.canceled) return null;
     if ((await fs.promises.stat(r.filePaths[0])).size > 2e7) throw Object.assign(new Error(), { code: 'big' });
     return api.readList(await fs.promises.readFile(r.filePaths[0]));
   },
@@ -428,8 +439,8 @@ async function shut(install) {
   await m.close().catch(report);
   if (again && again.length) try { writeJsonAtomic(KEPT(), again); } catch (e) { report(e); }
   if (install || (again && updater.state.status === 'ready')) { updater.install(); setTimeout(() => app.exit(0), 5000); return; }
-  if (again && PORTABLE) startPortable([]);
-  else if (again) app.relaunch({ args: process.argv.slice(1).filter((a) => a !== '--hidden' && !LINK.test(a) && !TORRENT.test(a)) });
+  const args = process.argv.slice(1).filter((a) => !['--hidden', '--yeniden'].includes(a) && !LINK.test(a) && !TORRENT.test(a));
+  if (again && PORTABLE) startPortable(args); else if (again) app.relaunch({ args });
   app.exit(0);
 }
 
@@ -447,7 +458,7 @@ app.whenReady().then(async () => {
   m.on('idle', startCountdown);
   loadSecrets();
   phone = new Phone({ token: secret.phone, lang: () => (tr() ? 'tr' : 'en'), onLinks: fromPhone, status: () => [...m.tasks.keys()].map((id) => m.items.get(id)).filter(Boolean).slice(0, 20).map((i) => ({ name: i.name, done: i.size > 0 ? Math.min(1, i.downloaded / i.size) : null })) });
-  updater = new Updater({ token: updateToken, onChange: (s) => { metaDirty = true; send('update', s); if (s.status === 'ready' && m.settings.notifications && !(win && win.isFocused())) notify(L('Yeni sürüm hazır', 'Update ready'), `Lu Downloader ${s.version}`, showWindow); } });
+  updater = new Updater({ token: updateToken, portable: !!PORTABLE, onChange: (s) => { metaDirty = true; send('update', s); if (s.status === 'ready' && m.settings.notifications && !(win && win.isFocused())) notify(L('Yeni sürüm hazır', 'Update ready'), `Lu Downloader ${s.version}`, showWindow); } });
   bridge = new Bridge({ token: secret.token, handler: fromBrowser });
   await bridge.listen(m.settings.bridgePort);
   try { writeExtension(); } catch {}
@@ -457,5 +468,5 @@ app.whenReady().then(async () => {
   setInterval(tick, 500); setInterval(watchClipboard, 1000); setInterval(() => { metaDirty = true; }, 15000);
   setTimeout(() => updater.check(), 15000); setInterval(() => updater.check(), 6 * 36e5);
   const kept = readJson(KEPT(), []); fs.rm(KEPT(), { force: true }, () => {});
-  take([...given(process.argv, process.cwd()), ...(Array.isArray(kept) ? kept.filter((a) => typeof a === 'string') : [])]);
+  take([...given(process.argv, FROM), ...(Array.isArray(kept) ? kept.filter((a) => typeof a === 'string') : [])]);
 });

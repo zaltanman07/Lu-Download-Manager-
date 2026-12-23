@@ -16,3 +16,10 @@ test('bozulmuş kayıtla da açılıyor, kaydediyor ve indiriyor', async () => {
   const tur = JSON.parse(ana); Object.defineProperty(tur.items[0], 'kind', { value: '__proto__', enumerable: true }); await dene(JSON.stringify(tur), true);
   for (let i = 0; i < 300; i++) { const st = JSON.parse(ana); if (i % 2) st.boot = 1; await dene(JSON.stringify(boz(st)), i % 30 === 0); } s.close();
 });
+
+test('olağan indirme klasörü kayda yazılmıyor: başka bilgisayarda ya da İndirilenler taşınınca oradaki kullanılıyor, seçilen klasör aynen kalıyor', async () => {
+  const { Manager } = require('../src/core/manager'), root = fs.mkdtempSync(path.join(os.tmpdir(), 'lu-')), ac = (user) => new Manager({ dataDir: path.join(root, 'veri'), downloadsDir: path.join(root, user) }), saved = (m) => JSON.parse(fs.readFileSync(m.file)).settings.baseDir;
+  let m = ac('ali'); assert.equal(m.settings.baseDir, path.join(root, 'ali', 'Lu Downloader')); m.setSettings({ retries: 3 }); m.save(); assert.equal(saved(m), ''); await m.close();
+  m = ac('veli'); assert.deepEqual([m.settings.baseDir, m.settings.retries], [path.join(root, 'veli', 'Lu Downloader'), 3]); assert.equal(m.dirFor('programs', 'http://a.b/c.exe'), path.join(root, 'veli', 'Lu Downloader', 'Programlar'));
+  m.setSettings({ baseDir: path.join(root, 'benim') }); await m.close(); assert.equal(saved(m), path.join(root, 'benim')); m = ac('ali'); assert.equal(m.settings.baseDir, path.join(root, 'benim')); await m.close();
+});

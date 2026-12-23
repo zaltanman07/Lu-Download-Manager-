@@ -10,9 +10,9 @@ const FEED = { provider: 'github', owner: 'zaltanman07', repo: 'Lu-Download-Mana
  * Durum: off | idle | checking | none | downloading | ready | manual | error
  */
 class Updater {
-  constructor({ token, onChange }) {
+  constructor({ token, portable, onChange }) {
     this.token = token; this.onChange = onChange; this.state = { status: 'off' };
-    this.portable = !!process.env.PORTABLE_EXECUTABLE_DIR;
+    this.portable = !!portable;
     const test = process.env.LU_UPDATE_URL;
     this.testUrl = /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(test || '') ? test : '';
     autoUpdater.logger = null;

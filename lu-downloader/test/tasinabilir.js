@@ -1,6 +1,6 @@
 'use strict';
 // Taşınabilir sürüm, gerçek Windows'ta: node test/tasinabilir.js TASINABILIR.exe [ekran görüntüsü klasörü]
-// Açıkken yeniden tıklama, art arda tıklama, kapanırken tıklama, iki ayrı klasördeki kopya, öldürülen kopyanın artığı.
+// Açıkken yeniden tıklama, art arda tıklama, kapanırken tıklama, iki ayrı klasördeki kopya, öldürülen kopyanın artığı, yazılamayan klasör.
 const { chromium } = require('playwright'); const { spawn, spawnSync } = require('child_process'); const assert = require('assert'); const fs = require('fs'); const os = require('os'); const path = require('path');
 const file = path.resolve(process.argv[2]), root = fs.mkdtempSync(path.join(os.tmpdir(), 'lu-tas-')), eq = assert.deepEqual, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let bad = 0, good = 0, port = 18100;
@@ -15,10 +15,10 @@ const leftovers = () => fs.readdirSync(os.tmpdir()).filter((x) => /^LuDownloader
 function copy(name) {
   const dir = path.join(root, name), own = path.join(dir, 'Lu Downloader Veri'), exe = path.join(dir, 'Lu.exe'), [cdp, node, bridge] = [port++, port++, port++]; port += 3; fs.mkdirSync(own, { recursive: true }); fs.copyFileSync(file, exe);
   fs.writeFileSync(path.join(own, 'state.json'), JSON.stringify({ settings: { language: 'tr', bridgePort: bridge, closeToTray: true, baseDir: path.join(dir, 'inen'), clipboardWatch: false, notifications: false } }));
-  const env = { ...process.env }; delete env.LU_DATA; delete env.LU_DOWNLOADS; for (const k of Object.keys(env)) if (/^PORTABLE_/.test(k)) delete env[k];
+  const env = { ...process.env }; for (const k of Object.keys(env)) if (/^(PORTABLE_|LU_)/.test(k)) delete env[k];
   const c = {
     dir, own, exe, runs: [],
-    run(args = [], cwd = dir) { const p = spawn(exe, [...args, '--remote-debugging-port=' + cdp, '--inspect=' + node], { env, cwd, stdio: 'ignore' }), r = { p, done: false }; p.on('exit', () => { r.done = true; }); c.runs.push(r); return r; },
+    run(args = [], cwd = dir, file = exe) { const p = spawn(file, [...args, '--remote-debugging-port=' + cdp, '--inspect=' + node], { env, cwd, stdio: 'ignore' }), r = { p, done: false }; p.on('exit', () => { r.done = true; }); c.runs.push(r); return r; },
     /** Açık olanın penceresi. */
     async page(ms = 90000) { await c.browser?.close().catch(() => {}); c.browser = await until(() => chromium.connectOverCDP('http://127.0.0.1:' + cdp), ms); const w = await until(() => c.browser.contexts()[0].pages().find((p) => /index\.html/.test(p.url())), 20000); await w.waitForSelector('.rail'); return w; },
     visible: () => c.main("require('electron').BrowserWindow.getAllWindows()[0].isVisible()"),
@@ -29,6 +29,8 @@ function copy(name) {
     async hide() { await c.x(); await until(async () => (await c.visible()) === false, 15000); },
     async quit(w) { await w.evaluate(() => lu.call('setSettings', { closeToTray: false })); const m = mains().map(([p]) => p); await c.x(); await c.browser.close().catch(() => {}); return m; },
     async over(ms = 30000) { await until(() => c.runs.every((r) => r.done), ms); },
+    /** Yalnızca ilk açan betik sürüyor. */
+    async first() { await until(() => c.runs.slice(1).every((r) => r.done), 60000); eq(c.runs[0].done, false); },
   };
   return c;
 }
@@ -37,12 +39,17 @@ const sn = (ms) => (ms / 1000).toFixed(1) + ' sn';
 
 (async () => {
   const a = copy('Çanta ğ'); let w, dir, files, at;
-  await t('ilk açılış', async () => { at = Date.now(); a.run(); w = await a.page(); const ms = Date.now() - at; [[, dir]] = mains(); files = list(dir); assert.ok(files.length > 50); return `(${sn(ms)}, ${files.length} dosya)`; });
+  const folder = (name) => { const b = path.join(root, name); fs.mkdirSync(b); fs.writeFileSync(path.join(b, 'bozuk.torrent'), 'x'); return b; }, broken = () => w.waitForSelector('.toast:has-text("Torrent açılamadı")', { timeout: 60000 });
+  await t('ilk açılış, tıklanan .torrent ile', async () => { at = Date.now(); a.run(['bozuk.torrent'], folder('ilk')); w = await a.page(); const ms = Date.now() - at; await broken(); [[, dir]] = mains(); files = list(dir); assert.ok(files.length > 50); return `(${sn(ms)}, ${files.length} dosya)`; });
+  await t('tıklanan dosyanın klasörü kilitli kalmıyor; açılış bilgileri Lu\'nun açacağı programlara geçmiyor', async () => {
+    fs.renameSync(path.join(root, 'ilk'), path.join(root, 'ilk 2')); eq(await a.main("Object.keys(process.env).filter((k) => /^(PORTABLE_|LU_)/.test(k)).join()"), ''); eq(await a.main("require('electron').app.getPath('userData')"), path.join(fs.realpathSync.native(a.dir), 'Lu Downloader Veri'));
+  });
   await t('saatin yanındayken yeniden tıklanınca pencere hemen geliyor, açık olanın dosyalarına dokunulmuyor', async () => {
     await a.hide(); at = Date.now(); const r = a.run(['https://ornek.test/verilen.zip']); await until(() => a.visible(), 90000); const ms = Date.now() - at;
     await w.waitForSelector('.modal:has-text("verilen.zip")', { timeout: 20000 }); await w.keyboard.press('Escape'); await until(() => r.done, 60000); eq(list(dir), files); eq(mains().length, 1); assert.ok(ms < 6000, `${sn(ms)} sürdü`); return `(${sn(ms)})`;
   });
-  await t('göreli yoldaki .torrent başka klasörden verilince bulunuyor', async () => { const b = path.join(root, 'başka'); fs.mkdirSync(b); fs.writeFileSync(path.join(b, 'bozuk.torrent'), 'x'); a.run(['bozuk.torrent'], b); await w.waitForSelector('.toast:has-text("Torrent açılamadı")', { timeout: 60000 }); });
+  await t('göreli yoldaki .torrent başka klasörden verilince bulunuyor', async () => { await w.waitForSelector('.toast', { state: 'detached' }); a.run(['bozuk.torrent'], folder('başka')); await broken(); await a.first(); fs.renameSync(path.join(root, 'başka'), path.join(root, 'başka 2')); });
+  await t('aynı dosyaya başka yazılışla (uzun ad, büyük harf) tıklanınca da açık olan geliyor', async () => { const file = fs.realpathSync.native(a.exe).toUpperCase(); assert.notEqual(file, a.exe); await a.hide(); at = Date.now(); a.run([], a.dir, file); await until(() => a.visible(), 90000); const ms = Date.now() - at; await a.first(); eq(list(dir), files); eq(mains().length, 1); assert.ok(ms < 6000, `${sn(ms)} sürdü`); return `(${sn(ms)})`; });
   await t('açılış betiği öldürülse de uygulama sürüyor, yeniden tıklanınca o geliyor', async () => {
     kill('/IM', 'Lu.exe'); await sleep(500); await a.hide(); a.run(); await until(() => a.visible(), 60000); await a.over(); eq(list(dir), files); eq(mains().length, 1);
   });
@@ -56,5 +63,10 @@ const sn = (ms) => (ms / 1000).toFixed(1) + ' sn';
     const b = copy('İkinci'); b.run(); const v = await b.page(); await until(() => mains().length === 2, 20000); const all = mains().map(([, d]) => d); assert.notEqual(all[0], all[1]); await a.quit(w); await until(() => mains().length === 1); await sleep(4000); eq(list(mains()[0][1]), files); await v.click('.bar [data-a=add]'); await v.waitForSelector('.modal'); await v.keyboard.press('Escape'); await b.quit(v); await b.over();
   });
   await t('öldürülen kopyanın artığı bir sonraki açılışta temizleniyor', async () => { a.run(); w = await a.page(); kill('/IM', 'Lu.exe'); kill('/T', '/IM', 'Lu Downloader.exe'); await until(() => !mains().length); await sleep(1000); eq(leftovers().length, 1); a.run(); w = await a.page(); eq(list(mains()[0][1]), files); await a.quit(w); await a.over(); await until(() => !leftovers().length, 15000); });
+  await t('klasörüne yazılamıyorsa verileri Windows\'un olağan yerinde tutuyor ve bunu söylüyor', async () => {
+    const c = copy('Kilitli'), usual = path.join(process.env.APPDATA, 'Lu Downloader'); fs.rmSync(c.own, { recursive: true }); eq(fs.existsSync(path.join(usual, 'state.json')), false); eq(spawnSync('icacls', [c.dir, '/deny', '*S-1-1-0:(OI)(CI)(WD,AD)']).status, 0); assert.throws(() => fs.writeFileSync(path.join(c.dir, 'x'), ''));
+    try { c.run(); const v = await c.page(); await v.waitForSelector('.toast:has-text("klasöre yazılamıyor"), .toast:has-text("folder is not writable")'); eq(await c.main("require('electron').app.getPath('userData')"), usual); await c.quit(v); await c.over(); eq([fs.existsSync(path.join(usual, 'state.json')), fs.existsSync(c.own)], [true, false]); }
+    finally { spawnSync('icacls', [c.dir, '/remove:d', '*S-1-1-0']); fs.rmSync(usual, { recursive: true, force: true }); }
+  });
   console.log(`taşınabilir: ${good} deneme geçti, ${bad} sorun`); kill('/T', '/IM', 'Lu.exe'); kill('/T', '/IM', 'Lu Downloader.exe'); process.exit(bad ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

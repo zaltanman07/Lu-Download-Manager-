@@ -4,6 +4,8 @@
 ;  - Art arda tıklanınca ikinci kopya ilkinin açılmasını bekler.
 ;  - Kapanırken kendini "--yeniden" ile açtıran uygulamanın önce bitmesi beklenir.
 ;  - Paket doğrudan yerine açılır; asıl betik önce başka klasöre açıp sonra kopyalıyordu.
+;  - Uygulamaya kendi değişkenleri verilir (src/main/main.js okuyup siler). Asıl betiğin PORTABLE_EXECUTABLE_* değişkenleri uygulamanın açtığı başka programlara da
+;    geçiyor, Electron'la yazılmış olanlar kendini taşınabilir sanıyordu.
 !include "common.nsh"
 
 CRCCheck off
@@ -33,20 +35,25 @@ FunctionEnd
 
 Section
   InitPluginsDir
-  System::Call 'kernel32::GetCurrentDirectory(i ${NSIS_MAX_STRLEN}, t .R7)' ; "Lu.exe film.torrent" gibi göreli yol doğru klasöre baksın
+  System::Call 'kernel32::GetCurrentDirectory(i ${NSIS_MAX_STRLEN}, t .R7)' ; "Lu.exe film.torrent" gibi göreli yollar buna göre
   ${StdUtils.GetAllParameters} $R0 0
   ${StdUtils.TestParameter} $R1 "yeniden"
-  ${StdUtils.HashText} $R2 "MD5-128" "$EXEDIR" ; veriler .exe'nin yanında durduğu için her klasör ayrı bir uygulamadır
+  ; Veriler .exe'nin yanında durduğu için her klasör ayrı bir uygulamadır. Aynı klasöre kısa adıyla (BELGEL~1) ya da başka harf büyüklüğüyle de girilmiş olabilir.
+  System::Call 'kernel32::GetLongPathName(t "$EXEDIR", t .R6, i ${NSIS_MAX_STRLEN})'
+  ${If} $R6 == ""
+    StrCpy $R6 $EXEDIR
+  ${EndIf}
+  System::Call 'kernel32::SetEnvironmentVariable(t "LU_TASINABILIR", t "$R6\$EXEFILE")'
+  System::Call 'user32::CharLower(t R6 R6)'
+  ${StdUtils.HashText} $R2 "MD5-128" "$R6"
   StrCpy $INSTDIR "$TEMP\LuDownloader-$R2"
-  System::Call 'kernel32::SetEnvironmentVariable(t "PORTABLE_EXECUTABLE_DIR", t "$EXEDIR")'
-  System::Call 'kernel32::SetEnvironmentVariable(t "PORTABLE_EXECUTABLE_FILE", t "$EXEPATH")'
-  System::Call 'kernel32::SetEnvironmentVariable(t "PORTABLE_EXECUTABLE_APP_FILENAME", t "${APP_FILENAME}")'
 
   StrCpy $R3 0
   ${Do}
     System::Call 'kernel32::CreateMutex(p 0, i 0, t "LuDownloader-$R2") p .R4 ?e'
     Pop $R5
     ${If} $R5 <> 183 ; ERROR_ALREADY_EXISTS: bu klasörden açılmış ya da açılmakta olan başka kopya var
+    ${AndIf} $R5 <> 5 ; ERROR_ACCESS_DENIED: o kopya yönetici olarak açılmış
       ${ExitDo}
     ${EndIf}
     System::Call 'kernel32::CloseHandle(p R4)'
@@ -79,7 +86,8 @@ Section
   SetCompress auto
   Nsis7z::Extract "$PLUGINSDIR\paket.7z"
   Delete "$PLUGINSDIR\paket.7z"
-  SetOutPath $R7
+  System::Call 'kernel32::SetEnvironmentVariable(t "LU_KLASOR", t R7)'
+  SetOutPath $EXEDIR ; bu betik uygulama kapanana dek sürer; tıklanan .torrent dosyasının klasöründe dursa Windows orayı sildirmezdi
   ${If} ${FileExists} "${LU_EXE}"
     ExecWait '"${LU_EXE}" $R0' $0
     SetErrorLevel $0

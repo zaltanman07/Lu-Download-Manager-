@@ -137,7 +137,7 @@ class Manager extends EventEmitter {
     this.crypt = crypt || null; // { encrypt(str) -> str, decrypt(str) -> str }
     this.file = path.join(dataDir, 'state.json');
     const st = this.load();
-    this.settings = cleanSettings(obj(st.settings), path.join(downloadsDir, 'Lu Downloader'));
+    this.usual = path.join(downloadsDir, 'Lu Downloader'); this.settings = cleanSettings(obj(st.settings), this.usual);
     if (this.settings.proxy && !obj(st.settings).proxyMode) this.settings.proxyMode = 'manual';
     if (!proxyOk(this.settings.proxy)) this.settings.proxy = '';
     this.categories = rows(st.categories).length ? cleanCategories(st.categories) : structuredClone(DEFAULT_CATEGORIES);
@@ -222,7 +222,7 @@ class Manager extends EventEmitter {
       return { ...plain, headers: open, ...(secret ? { secret } : {}), ...(unsure ? { unsure } : {}) };
     });
     return {
-      v: 2, boot: BOOT, settings: this.settings, categories: this.categories, queues: this.queues, stats: this.stats, items, quotaUse: this.quotaUse, projects: this.projects, hostConns: this.hostConns,
+      v: 2, boot: BOOT, settings: { ...this.settings, ...(this.settings.baseDir === this.usual ? { baseDir: '' } : {}) }, categories: this.categories, queues: this.queues, stats: this.stats, items, quotaUse: this.quotaUse, projects: this.projects, hostConns: this.hostConns,
       notes: [this.noteNo || 0, ...[...this.notes].filter((n) => !n.done).map((n) => n.no)], // yer defterinin son satırı ve o sırada bitmemiş olanlar
       logins: this.logins.map((l) => ({ ...l, pass: this.seal(l.pass) })), ...(this.early && this.early.it.partPath ? { early: this.early.it.partPath } : {}),
     };

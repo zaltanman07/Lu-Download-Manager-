@@ -4,7 +4,7 @@ Siyah-kırmızı, sade ve hızlı indirme yöneticisi. Windows öncelikli; Linux
 
 ## Kurulum
 
-[Son sürüm](https://github.com/zaltanman07/Lu-Download-Manager-/releases/latest) sayfasından `Lu-Downloader-Kurulum-….exe` dosyasını indirip çalıştır. Kurmadan denemek için `Lu-Downloader-Tasinabilir-….exe` yeter; ayarlarını yanındaki klasörde tutar. Her açılışta kendini geçici klasöre açtığı için kurulu sürümden birkaç saniye geç gelir.
+[Son sürüm](https://github.com/zaltanman07/Lu-Download-Manager-/releases/latest) sayfasından `Lu-Downloader-Kurulum-….exe` dosyasını indirip çalıştır. Kurmadan denemek için `Lu-Downloader-Tasinabilir-….exe` yeter; listesini ve ayarlarını yanındaki klasörde tutar (oraya yazılamıyorsa bilgisayarın kendi ayar klasöründe). Her açılışta kendini geçici klasöre açtığı için kurulu sürümden birkaç saniye geç gelir.
 
 Kurulum dosyası imzasız olduğundan Windows "bilgisayarınızı korudu" diyebilir: **Ek bilgi > Yine de çalıştır**. Kaldırınca indirdiğin dosyalar, indirme listesi ve ayarlar kalır.
 
