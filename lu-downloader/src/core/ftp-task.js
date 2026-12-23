@@ -5,6 +5,7 @@ const { Writable } = require('stream');
 const ftp = require('basic-ftp');
 const { LuError, sleep, sanitizeName, partSize } = require('./util');
 const { normalize, writeAll } = require('./http-task');
+const certs = require('./certs');
 
 const plain = (s) => { try { return decodeURIComponent(s); } catch { return s; } }; // "100%.zip" gibi kaçışsız yazılmış adlar
 
@@ -23,9 +24,11 @@ class FtpTask {
   async run() {
     const it = this.item;
     for (let attempt = 1, best = it.downloaded; ; attempt++) {
+      const known = certs.round();
       try { return await this.once(); }
       catch (e) {
         if (this.abort.signal.aborted) throw new LuError('aborted');
+        if (certs.UNTRUSTED.test(e.code)) { certs.trustSystem(); if (certs.round() !== known) { attempt--; continue; } }
         // Sunucu şifreli bağlantı istiyor: hemen TLS ile yeniden bağlan.
         if (e instanceof ftp.FTPError && !this.tls && !/^ftps:/i.test(it.url) && /\b(tls|ssl)\b|encrypt|secure/i.test(e.message)) { this.tls = true; attempt = 0; continue; }
         // Sunucu ortadan başlatamıyor ya da dosya bu arada değişmiş: karıştırma, baştan indir.

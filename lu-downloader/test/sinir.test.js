@@ -15,6 +15,10 @@ test('hız sınırının payları: toplam sınırı aşmıyor, artan dağılıyo
   hiz({ c: 5000 }); yakin(23, 11, 11, 'sınırı tek başına aşan kayıt ötekileri durdurmaz'); m.cap = 0; m.items.get('v').limitKB = 100; yakin(0, 100, 0, 'sınır kapalı'); assert.equal(torrent.r, -1);
   m.tasks.clear(); m.items.clear(); m.torrentClient = null; await m.close();
 });
+test('video seçeneği verilmeden eklenen video (toplu ekleme) hız paylaşımını düşürmüyor', async () => {
+  const m = manager({ limitOn: true, limitKB: 500 }); m.pump = () => {}; const it = m.items.get(m.add({ url: 'http://127.0.0.1:9/film.mp4', kind: 'media' })); assert.equal(it.media, null);
+  const t = Object.assign(Object.create(MediaTask.prototype), { limit(r) { this.rate = r; } }); m.tasks.set(it.id, t); m.deal(); assert.equal(t.rate, 500 * 1024); m.tasks.clear(); await m.close();
+});
 test('sınır sık sık değişirken toplam tutuyor ve bekleyenler salınmıyor', async () => {
   const l = new Limiter(1e6), t0 = performance.now(), son = t0 + 2000; let n = 0, izin = 0, once = t0;
   const oran = setInterval(() => { const s = performance.now(); izin += (l.rate * (s - once)) / 1000; once = s; l.setRate(l.rate === 1e6 ? 6e5 : 1e6); }, 50);

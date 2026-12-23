@@ -92,6 +92,7 @@ t('V29 hız sınırı: çok parçalı videoda ve birkaç videonun toplamında tu
   m.setSettings({ limitKB: 5000 }); m.pause(d.id); await hiz([a], 2000); arasi(await hiz([a, b], 3000), 3500, 5800, 'sınır yükselince'); m.setSettings({ limitOn: false }); await bitti(m, a.id); ok(a); assert.equal(m.tasks.size && m.tasks.get(a.id), undefined); kareler(a.path, 1500); void pid;
 }, 120000);
 // ── Canlı yayın ──
+const say = (s, x) => s.parca.filter((p) => p.startsWith(x)).length;
 const suruyor = async (s) => { const n = s.hits.length; await new Promise((r) => setTimeout(r, 1500)); return s.hits.length > n; };
 t('V25 canlı yayın: ilerleme görünüyor, ayar değişince baştan başlamıyor, durdurunca o ana kadarki kayıt dosya oluyor', async (c) => {
   const s = await canli(c), m = mgr(c), url = s.url + '/canli.m3u8'; assert.equal((await m.inspectMedia({ url, headers: {} })).live, true); s.t0 = 0;
@@ -109,7 +110,7 @@ t('V26 canlı yayın kendiliğinden bitince kayıt eksiksiz, yeni kayıt başlam
 t('V27 canlı yayının bağlantısı koparsa ya da yayın donarsa kayıt kalıyor, devamı yeni dosyaya alınıyor', async (c) => {
   for (const nasil of ['kop', 'dur']) {
     const s = await canli(c, { ses: true }), m = mgr(c), ctx = m.ctx; m.ctx = (i) => ({ ...ctx.call(m, i), idle: 4000 }); let bos = 0; m.on('idle', () => { bos++; }); const id = m.add({ url: s.url + '/canli.m3u8', media: { quality: 'best' }, name: 'Maç', keepName: true }), it = m.items.get(id);
-    await until(() => it.downloaded > 2e6, 60000); const say = (x) => s.parca.filter((p) => p.startsWith(x)).length, n = Math.min(say('cok'), say('cos')); s[nasil] = true; await bitti(m, id); ok(it); s[nasil] = false; assert.deepEqual(bak(it.path).tur.sort(), ['audio', 'video']); const k = kareler(it.path); assert.ok(n > 10 && k >= (n - 3) * 3, `${nasil}: sesi de görüntüsü de gelen ${n} parça vardı (parça başına 3 kare), kayıtta ${k} kare var`);
+    await until(() => it.downloaded > 2e6, 60000); const n = Math.min(say(s, 'cok'), say(s, 'cos')); s[nasil] = true; await bitti(m, id); ok(it); s[nasil] = false; assert.deepEqual(bak(it.path).tur.sort(), ['audio', 'video']); const k = kareler(it.path); assert.ok(n > 10 && k >= (n - 3) * 3, `${nasil}: sesi de görüntüsü de gelen ${n} parça vardı (parça başına 3 kare), kayıtta ${k} kare var`);
     await until(() => m.items.size === 2, 40000); assert.equal(bos, 0, 'devamı beklenirken hepsi bitti sayılmış'); const y = [...m.items.values()][1]; await until(() => y.downloaded > 1e6, 40000); m.pause(y.id); await bitti(m, y.id); ok(y); assert.deepEqual([it.name, y.name], ['Maç.mp4', 'Maç (2).mp4']); assert.ok(kareler(y.path) > 30); assert.deepEqual(bak(y.path).tur.sort(), ['audio', 'video']);
   }
 }, 150000);
@@ -118,6 +119,7 @@ t('V28 uygulama canlı yayın kaydederken çökerse kayıt kaybolmuyor, arkada t
   const kod = `const h=require(${JSON.stringify(require.resolve('../helpers'))}),m=h.manager({},${JSON.stringify(root)}),id=m.add({url:${JSON.stringify(s.url + '/canli.m3u8')},media:{}});setInterval(()=>{const i=m.items.get(id);if(i.downloaded>3e6){m.save();console.log('TAMAM');}},100)`;
   const x = require('child_process').spawn(process.execPath, ['-e', kod], { stdio: ['ignore', 'pipe', 'inherit'] }); let o = ''; x.stdout.on('data', (d) => { o += d; }); await until(() => /TAMAM/.test(o), 60000); x.kill('SIGKILL');
   for (let n = 0; await suruyor(s); n++) assert.ok(n < 8, 'uygulama kapandı ama kayıt arkada sürüyor');
-  const once = s.hits.length, m = mgr(c, {}, root), id = [...m.items.keys()][0], it = await bitti(m, id); ok(it); assert.equal(s.hits.length, once, 'yayına yeniden bağlanmış'); assert.ok(kareler(it.path) > 100); assert.deepEqual(bak(it.path).tur.sort(), ['audio', 'video']); assert.deepEqual(dosya(m), ['Video/' + it.name]);
+  const once = s.hits.length, m = mgr(c, {}, root), id = [...m.items.keys()][0], yol = m.items.get(id).partPath, ham = fs.readdirSync(yol).find((f) => f.startsWith('v-')), var_ = say(s, 'cok') * 3; fs.copyFileSync(path.join(yol, ham), path.join(root, ham)); const n = kareler(path.join(root, ham)), it = await bitti(m, id); ok(it); assert.equal(s.hits.length, once, 'yayına yeniden bağlanmış');
+  assert.ok(n > 50 && n >= var_ - 45, `istenen ${var_} kareden ${n} tanesi diske ulaşmış`); assert.ok(Math.abs(kareler(it.path) - n) < 2, `diskteki ${n} kareden ${kareler(it.path)} tanesi kurtarıldı`); assert.deepEqual(bak(it.path).tur.sort(), ['audio', 'video']); assert.deepEqual(dosya(m), ['Video/' + it.name]);
 }, 120000);
 hazirla({ uzun: true }).then(() => go(4));

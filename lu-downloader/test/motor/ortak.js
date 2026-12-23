@@ -22,4 +22,21 @@ const mgr = (clean, s, dir) => { const m = h.manager(s, dir); clean(async () => 
 const srv = async (clean, c) => { const s = await h.server(c); clean(() => s.close()); return s; };
 /** 127.0.0.1 için kendinden imzalı sertifika. */
 function cert(dir) { const r = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'k', '-out', 'c', '-days', '2', '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1'], { cwd: dir /* Windows'taki openssl Türkçe harfli yolu açamıyor */, env: { ...process.env, MSYS_NO_PATHCONV: '1' } }); if (r.status) throw new Error('openssl: ' + (r.stderr || r.error)); return { key: fs.readFileSync(path.join(dir, 'k')), cert: fs.readFileSync(path.join(dir, 'c')) }; }
-module.exports = { ...h, t, need, go, mgr, srv, fs, tmp, cert, WIN, SLOW };
+const imza = (dir) => (...a) => { const r = spawnSync('openssl', a, { cwd: dir, env: { ...process.env, MSYS_NO_PATHCONV: '1' } }); if (r.status) throw new Error('openssl: ' + (r.stderr || r.error)); return String(r.stdout); };
+const YETKI = 'basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n';
+/** Klasörde yeni bir kök sertifika oluşturur: kok.pem, kok.key. */
+function kok(dir, ad) {
+  fs.writeFileSync(path.join(dir, 'kok.ext'), YETKI); const o = imza(dir);
+  o('req', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'kok.key', '-out', 'kok.csr', '-subj', `/CN=Lu ${ad} kok`); o('x509', '-req', '-in', 'kok.csr', '-signkey', 'kok.key', '-days', '2', '-extfile', 'kok.ext', '-out', 'kok.pem');
+}
+/** Klasördeki kökün altında ara sertifika ve 127.0.0.1 sertifikası. aia: ara sertifikanın, sunucunun sertifikasında yazan adresi. tam: sunucu + ara, uc: yalnızca sunucu, ara: DER. */
+function zincir(dir, aia) {
+  const o = imza(dir), g = (n) => fs.readFileSync(path.join(dir, n));
+  fs.writeFileSync(path.join(dir, 'ara.ext'), YETKI + 'authorityKeyIdentifier=keyid\n'); fs.writeFileSync(path.join(dir, 'uc.ext'), `basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\nauthorityKeyIdentifier=keyid\nauthorityInfoAccess=caIssuers;URI:${aia}\n`);
+  for (const [n, ad, ust] of [['ara', 'Lu ara', 'kok'], ['uc', '127.0.0.1', 'ara']]) {
+    o('req', '-newkey', 'rsa:2048', '-nodes', '-keyout', n + '.key', '-out', n + '.csr', '-subj', '/CN=' + ad);
+    o('x509', '-req', '-in', n + '.csr', '-CA', ust + '.pem', '-CAkey', ust + '.key', '-CAcreateserial', '-days', '2', '-extfile', n + '.ext', '-out', n + '.pem');
+  }
+  o('x509', '-in', 'ara.pem', '-outform', 'der', '-out', 'ara.cer'); return { key: g('uc.key'), uc: g('uc.pem'), tam: Buffer.concat([g('uc.pem'), g('ara.pem')]), ara: g('ara.cer') };
+}
+module.exports = { ...h, t, need, go, mgr, srv, fs, tmp, cert, imza, kok, zincir, WIN, SLOW };

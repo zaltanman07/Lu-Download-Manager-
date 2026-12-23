@@ -3,6 +3,7 @@ const http = require('http');
 const https = require('https');
 const dns = require('dns');
 const net = require('net');
+const tls = require('tls');
 const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
@@ -10,6 +11,7 @@ const { HttpProxyAgent } = require('http-proxy-agent');
 const { HttpsProxyAgent } = require('https-proxy-agent');
 const { SocksProxyAgent } = require('socks-proxy-agent');
 const { LuError, sanitizeName, steady } = require('./util');
+const certs = require('./certs');
 const { FILE_EXTS } = require('./categories'); const { EXT_BY_TYPE, extension, withExt } = require('./filetype');
 
 const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
@@ -68,9 +70,47 @@ async function readBody(res, { max, cut = false, idle = 20000, total = 3e5 }) {
   } finally { clearTimeout(quiet); clearTimeout(all); res.destroy(); }
 }
 
+/** Sitenin gönderdiği sertifikaların sonuncusu. Bağlantı yalnızca bunun için açılır, siteye hiçbir şey gönderilmez. */
+const lastCert = (u, proxy) => new Promise((resolve) => {
+  const req = https.request(u, { agent: agentFor(u.protocol, proxy), rejectUnauthorized: false });
+  const end = (c) => { clearTimeout(timer); resolve(c); req.destroy(); }, timer = setTimeout(end, 10000);
+  req.on('error', () => end());
+  req.on('socket', (s) => s.once('secureConnect', () => {
+    let c = s.getPeerX509Certificate();
+    for (let i = 0; i < 10 && c && c.issuerCertificate; i++) c = c.issuerCertificate;
+    end(c);
+  }));
+});
+
+/** Sunucunun göndermeyi unuttuğu ara sertifikayı, elindekinde yazan adresten alır; tarayıcılar da öyle yapar. */
+async function complete(u, proxy) {
+  const got = [];
+  try {
+    for (let c = await lastCert(u, proxy); c && got.length < 4;) {
+      const at = /^CA Issuers - URI:(http:\S+)/m.exec(c.infoAccess || ''); if (!at) break;
+      const { res } = await request(at[1], { proxy, timeout: 8000, maxRedirects: 3 });
+      c = new crypto.X509Certificate(await readBody(res, { max: 65536, idle: 8000, total: 15000 }));
+      if (c.issuer === c.subject) break; // zincirin kökü: ona güvenmek sitenin değil kullanıcının kararıdır
+      got.push(c.toString());
+    }
+  } catch {}
+  certs.trust(got);
+}
+const completed = new Map(); // site -> eksik ara sertifikası arandı
+/** Sertifikası tanınmayan site için, tarayıcıların baktığı iki yere daha bakılır. */
+async function learn(u, proxy) {
+  const seen = certs.round(); certs.trustSystem();
+  if (certs.round() !== seen) return;
+  if (!completed.has(u.host)) {
+    completed.set(u.host, complete(u, proxy));
+    setTimeout(() => completed.delete(u.host), 60000).unref();
+  }
+  await completed.get(u.host);
+}
+
 /** timeout: bağlandıktan sonra yanıt başlığı için tanınan süre. */
 function once(url, o) {
-  const { method = 'GET', headers, proxy, signal, timeout = 30000 } = o;
+  const { method = 'GET', headers, proxy, signal, timeout = 30000 } = o, known = certs.round();
   return new Promise((resolve, reject) => {
     const u = new URL(url);
     const mod = u.protocol === 'https:' ? https : http;
@@ -78,7 +118,8 @@ function once(url, o) {
     try { agent = agentFor(u.protocol, proxy); }
     catch { return reject(new LuError('proxy', 'proxy', { fatal: true })); }
     // Kurallara tam uymayan sunuculardan da indirilebilsin diye başlık denetimi gevşektir.
-    const req = mod.request(u, { method, headers, agent, signal, maxHeaderSize: 262144, insecureHTTPParser: true });
+    const ip = u.hostname.replace(/^\[|\]$/g, ''), who = proxy && net.isIP(ip) && { checkServerIdentity: (_, c) => tls.checkServerIdentity(ip, c) }; // vekil aracısı IP adresini iletmiyor, sertifika "localhost" ile karşılaştırılıyordu
+    const req = mod.request(u, { method, headers, agent, signal, maxHeaderSize: 262144, insecureHTTPParser: true, ...who });
     let timer, answered = false;
     const arm = (ms) => { clearTimeout(timer); timer = setTimeout(() => req.destroy(new LuError('timeout')), ms); };
     arm(20000);
@@ -96,6 +137,9 @@ function once(url, o) {
       if (req.reusedSocket && ['ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'timeout'].includes(e.code)) {
         if (/time/i.test(e.code)) for (const l of Object.values(agent.freeSockets)) for (const s of [...l]) s.destroy(); // boşta bekleyen ötekiler de ölmüştür
         return resolve(once(url, o));
+      }
+      if (certs.UNTRUSTED.test(e.code)) {
+        return resolve((certs.round() === known ? learn(u, proxy) : Promise.resolve()).then(() => { if (certs.round() === known) throw e; return once(url, o); }));
       }
       reject(explainProxy(e, proxy));
     });

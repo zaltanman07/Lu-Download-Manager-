@@ -11,10 +11,13 @@
 #    kendisi fark etmez, arkada tek başına sonsuza dek kaydederdi.
 # 7. Hız sınırı videonun toplamına uygulanır; yt-dlp onu aynı anda inen her parçaya ayrı ayrı uyguluyor. Sınırı uygulama LU_HIZ
 #    dosyasına yazar ve indirme sürerken de değiştirir. Altyazı sınırlanmaz.
+# 8. Sitenin sertifikası Windows'un listesine göre de denetlenir. HTTPS'i tarayan antivirüsler ve şirket ağları sertifikasını yalnızca
+#    oraya koyar; yt-dlp kendi içindeki listeye bakıp bağlanmayı reddediyordu.
 import json
 import os
 import re
 import signal
+import ssl
 import subprocess
 import sys
 import threading
@@ -49,6 +52,53 @@ def watch(app):
 
 if os.environ.get('LU_PID', '').isdigit():
     threading.Thread(target=watch, args=(int(os.environ['LU_PID']),), daemon=True).start()
+
+try:
+    from yt_dlp.networking import _helper
+
+    _certs = _helper.ssl_load_certs
+
+    def ssl_load_certs(context, use_certifi=True):
+        _certs(context, use_certifi)
+        if use_certifi:
+            try:
+                _certs(context, False)
+            except Exception:
+                pass
+
+    _helper.ssl_load_certs = ssl_load_certs
+except Exception:
+    pass
+
+try:
+    # Tarayıcı taklidi yapan istekler (curl) listeyi dosyadan okur ve Windows'ta Türkçe harfli yolu açamaz (C:\Users\Çağrı):
+    # dosya geçerli klasöre yazılıp yalnız adıyla verilir (bkz. media.js, launch).
+    from curl_cffi import curl
+
+    _roots = os.path.join(os.path.dirname(os.environ['LU_HIZ']), 'kok.pem')
+    _once = threading.Lock()
+    _plain = curl.Curl._ensure_cacert
+
+    def _ensure_cacert(self):
+        try:
+            with _once:
+                if not os.path.exists(_roots):
+                    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                    _certs(context, False)
+                    with open(curl.DEFAULT_CACERT, 'rb') as f:
+                        text = f.read()
+                    with open(_roots, 'wb') as f:
+                        f.write(text + b'\n' + ''.join(map(ssl.DER_cert_to_PEM_cert, context.get_ca_certs(True))).encode())
+            if not self._is_cert_set:
+                self.setopt(curl.CurlOpt.CAINFO, 'kok.pem')
+                self.setopt(curl.CurlOpt.PROXY_CAINFO, 'kok.pem')
+        except Exception:
+            _plain(self)
+
+    if os.path.samefile(os.path.dirname(_roots), os.getcwd()):
+        curl.Curl._ensure_cacert = _ensure_cacert
+except Exception:
+    pass
 
 try:
     from yt_dlp.downloader.common import FileDownloader

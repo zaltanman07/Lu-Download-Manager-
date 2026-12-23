@@ -31,10 +31,10 @@ function launch(ctx, args, more, rate) {
   const tmp = path.join(os.tmpdir(), `lu-yt-${process.pid}-${++runs}`), env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1', LU_PID: process.pid, ...more };
   // Hız sınırını eklenti (parca.py) bu dosyadan okur: indirme sürerken de değişebilsin.
   const pace = (r) => { try { fs.writeFileSync(path.join(tmp, 'hiz'), Math.floor(r) + '\n'); } catch {} };
-  try { fs.mkdirSync(tmp); Object.assign(env, { TMP: tmp, TEMP: tmp, TMPDIR: tmp, LU_HIZ: path.join(tmp, 'hiz') }); } catch {}
+  let cwd; try { fs.mkdirSync(tmp); Object.assign(env, { TMP: tmp, TEMP: tmp, TMPDIR: tmp, LU_HIZ: path.join(tmp, 'hiz') }); cwd = tmp; } catch {}
   if (rate) pace(rate);
   const clean = () => fs.rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }, () => {});
-  return Object.assign(spawn(ctx.tools.ytdlp, args, { env, windowsHide: true, detached: process.platform !== 'win32' }).on('close', clean).on('error', clean), { pace });
+  return Object.assign(spawn(ctx.tools.ytdlp, args, { env, cwd, windowsHide: true, detached: process.platform !== 'win32' }).on('close', clean).on('error', clean), { pace });
 }
 
 function killTree(child) {
@@ -400,4 +400,4 @@ class MediaTask {
   }
 }
 
-module.exports = { MediaTask, inspect, formatArgs, explain, tidy, cookieText, COOKIE_FILE };
+module.exports = { MediaTask, inspect, launch, baseArgs, formatArgs, explain, tidy, cookieText, COOKIE_FILE };

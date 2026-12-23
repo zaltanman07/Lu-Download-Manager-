@@ -15,6 +15,7 @@ function getClient() {
   clearTimeout(idle);
   if (!client || client.destroyed) {
     const WebTorrent = require('webtorrent'); if (!webSeeds.on) { webSeeds.on = true; webSeeds(require('webtorrent/lib/webconn').prototype); }
+    require('./certs').trustSystem(); // https izleyicilerinin reddi buraya ulaşmaz
     client = new WebTorrent({ maxConns: 80 });
     client.setMaxListeners(100); // aynı anda süren her torrent dinler
     client.on('error', () => {}); // hata ilgili torrentte ele alınır

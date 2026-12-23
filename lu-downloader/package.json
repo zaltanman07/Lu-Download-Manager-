@@ -14,7 +14,7 @@
     "dist:win": "electron-builder --win",
     "dist:linux": "electron-builder --linux",
     "dist:mac": "electron-builder --mac",
-    "test:motor": "node test/motor/dosya.js && node test/motor/dayanma.js && node test/motor/sunucu.js && node test/motor/torrent.js && node test/motor/video.js && node test/motor/altyazi.js",
+    "test:motor": "node test/motor/dosya.js && node test/motor/dayanma.js && node test/motor/sunucu.js && node test/motor/torrent.js && node test/motor/sertifika.js && node test/motor/video.js && node test/motor/altyazi.js",
     "test:arayuz": "node test/e2e.js arayuz",
     "test:eklenti": "node test/e2e.js eklenti && node test/eklenti.js yakala && node test/eklenti.js video && node test/eklenti.js menu",
     "test:gorsel": "node test/gorsel.js tr && node test/gorsel.js en",

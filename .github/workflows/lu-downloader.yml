@@ -67,7 +67,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ steps.surum.outputs.yeni == 'true' }}
         with: { name: surum, path: "lu-downloader/dist/*.exe\nlu-downloader/dist/*.blockmap\nlu-downloader/dist/latest.yml", retention-days: 1, compression-level: 0 }
-  # Arızalı sunucular, yarım kalan indirmeler, torrent, FTP, gerçek yt-dlp ve FFmpeg ile video ve altyazı
+  # Arızalı sunucular, yarım kalan indirmeler, torrent, FTP, sertifikalar, gerçek yt-dlp ve FFmpeg ile video ve altyazı
   motor:
     runs-on: windows-latest
     timeout-minutes: 30
@@ -78,7 +78,7 @@ jobs:
         with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
       - run: npm ci --omit=dev
       - run: pip install -q pyftpdlib pyOpenSSL
-      - run: k=0; for x in dosya dayanma sunucu torrent video altyazi; do echo "== $x"; node test/motor/$x.js || k=1; done; exit $k
+      - run: k=0; for x in dosya dayanma sunucu torrent sertifika video altyazi; do echo "== $x"; node test/motor/$x.js || k=1; done; exit $k
   # package.json'daki sürüm henüz yayınlanmadıysa yayınlar; uygulama güncellemeyi buradan alır
   yayin:
     needs: [windows, motor]

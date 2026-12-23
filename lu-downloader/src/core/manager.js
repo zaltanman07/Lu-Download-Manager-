@@ -300,7 +300,8 @@ class Manager extends EventEmitter {
     let left = cap || FREE * 99, n = 0;
     for (const [id, t] of this.tasks) {
       const it = this.items.get(id), v = this.rates.get(id) || 0; if (!it) continue;
-      if (t instanceof MediaTask && (it.onair || it.media.from || it.media.to)) left = Math.max(cap / 20, left - v); // FFmpeg indirir, sınırlanamaz: harcadığı ötekilerden düşülür
+      const m = it.media || {}; // toplu eklemede boş kalır
+      if (t instanceof MediaTask && (it.onair || m.from || m.to)) left = Math.max(cap / 20, left - v); // FFmpeg indirir, sınırlanamaz: harcadığı ötekilerden düşülür
       else if (t instanceof MediaTask) put(id, v, own(it)); else if (it.kind === 'torrent') put('torrent', v, own(it)); else put('web', v, FREE);
     }
     if (this.early && !this.early.done) put('web', FREE, FREE);
