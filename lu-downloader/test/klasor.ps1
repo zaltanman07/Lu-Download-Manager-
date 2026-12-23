@@ -15,6 +15,6 @@ foreach ($i in 1..40) {
 if (-not $pencere) { Cek '19-klasor-penceresi'; $Oge::RootElement.FindAll($Alan::Children, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { "$($_.Current.ClassName): $($_.Current.Name)" }; throw 'klasor penceresi acilmadi' }
 "pencere: $($pencere.Current.Name)"; "pano: $([Windows.Forms.Clipboard]::GetText())"
 Start-Sleep -Milliseconds 800; "odak: $($Oge::FocusedElement.Current.Name) / $($Oge::FocusedElement.Current.AutomationId)"; Cek '19-klasor-penceresi'
-# Imlec zaten Klasor kutusunda; pencere arkada kaldiysa one alinir.
-[void](New-Object -ComObject WScript.Shell).AppActivate($pencere.Current.Name); Start-Sleep -Milliseconds 300; [Windows.Forms.SendKeys]::SendWait('^v'); Start-Sleep -Milliseconds 700; Cek '20-yapistirildi'
+# Imlec pencere acilinca zaten Klasor kutusundadir; kullanici da dogrudan yapistirir.
+[Windows.Forms.SendKeys]::SendWait('^v'); Start-Sleep -Milliseconds 700; Cek '20-yapistirildi'
 [Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 2; Cek '21-yuklendi'

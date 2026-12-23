@@ -11,8 +11,9 @@
 .b{background:#0d0b0bf0;border-radius:9px;padding:8px 12px 8px 9px;display:flex;gap:8px;align-items:center;font-weight:600;white-space:nowrap}.b:hover{background:#221d1d}button:focus-visible{outline:2px solid #e8212e;outline-offset:-2px}
 .m{background:#181515;border:1px solid #352d2d;border-radius:11px;padding:5px;width:min(236px,calc(100vw - 16px));max-height:300px;overflow:auto;overscroll-behavior:contain;box-shadow:0 14px 34px #000a}.m[hidden]{display:none}.m button{display:flex;justify-content:space-between;gap:12px;width:100%;background:none;border-radius:7px;padding:8px 10px}.m button:hover,.m button:focus{background:#332b2b;outline:0}.m small{color:#a09594;font-size:12px;white-space:nowrap}.m p{margin:0;padding:9px 10px;color:#c0b6b5}`;
   const MSG = { drm: 'Bu video DRM korumalı, indirilemez.', login: 'Site giriş istiyor. Bu sitede giriş yapıp tekrar dene.', novideo: 'Burada indirilebilir video bulunamadı.', url: 'Burada indirilebilir video bulunamadı.', timeout: 'Site yanıt vermedi, tekrar dene.', network: 'Site yanıt vermedi, tekrar dene.', dns: 'Site yanıt vermedi, tekrar dene.', http: 'Site bağlantıyı reddetti.', tools: 'Video araçları indirilemedi. İnternet bağlantını denetle.' };
-  let host = null, root, box, btn, menu, current = null, last = {}, shown = false, open = false, waiting = false, wanted = true, run = 0, hide, tick, x = 0, y = 0, over = false, away = false, seen = null, view = null;
-  chrome.storage.local.get({ video: true }).then((s) => { wanted = s.video; }, () => {});
+  let host = null, root, box, btn, menu, current = null, last = {}, shown = false, open = false, waiting = false, wanted = null, run = 0, hide, tick, x = 0, y = 0, over = false, away = false, seen = null, view = null;
+  // Ayar okunana dek düğme çıkmaz; fare o arada videonun üstüne gelmişse okununca çıkar.
+  chrome.storage.local.get({ video: true }).then((s) => { wanted ??= s.video !== false; if (wanted && x + y) look(); }, () => { wanted ??= true; });
   const changed = (c) => { if (c.video) wanted = c.video.newValue !== false; if (c.lang) LuDil.lang = c.lang.newValue; if (!open && (c.lang || !wanted)) { vanish(); host = null; } };
   chrome.storage.onChanged.addListener(changed);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
@@ -154,10 +155,10 @@
   on('scroll', (e) => { if (shown && (e.target === document || inside(current, e.target))) open ? follow() : vanish(); });
   on('resize fullscreenchange', () => { if (shown) open ? follow() : vanish(); });
   on('mousemove', (e) => {
-    if (open || !wanted) return;
+    if (open || wanted === false) return;
     if (!alive()) return destroy();
     over = shown && e.composedPath().includes(host); if (over) { clearTimeout(tick); tick = 0; return clearTimeout(hide); }
-    x = e.clientX; y = e.clientY; tick ||= setTimeout(look, 60);
+    x = e.clientX; y = e.clientY; if (wanted) tick ||= setTimeout(look, 60);
   });
   function look() {
     tick = 0; if (open) return; const v = under();
