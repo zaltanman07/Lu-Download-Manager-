@@ -10,17 +10,16 @@ defaults:
     shell: bash
 jobs:
   is:
-    strategy: { fail-fast: false, matrix: { t: [chrome, msedge] } }
+    strategy: { fail-fast: false, matrix: { t: [kapanma, video] } }
     runs-on: windows-latest
-    timeout-minutes: 22
+    timeout-minutes: 30
     concurrency: { group: 'lu-gecici-${{ matrix.t }}', cancel-in-progress: true }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
-      - run: npm ci && node node_modules/electron/install.js && npm i --no-save --no-package-lock playwright@1.63.0 && mkdir -p ekran
-      - env: { LU_TARAYICI: '${{ matrix.t }}' }
-        run: node test/e2e.js eklenti ekran
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with: { name: 'gecici-${{ matrix.t }}', path: lu-downloader/ekran, if-no-files-found: ignore, retention-days: 1 }
+      - run: npm ci --omit=dev
+      - if: ${{ matrix.t == 'kapanma' }}
+        run: node test/motor/kapanma.js
+      - if: ${{ matrix.t == 'video' }}
+        run: node test/motor/video.js
