@@ -1,4 +1,4 @@
-name: Geçici deneme 5
+name: Geçici deneme 6
 on:
   push:
     paths: ['.github/workflows/lu-gecici.yml']
@@ -10,18 +10,28 @@ defaults:
     shell: bash
 jobs:
   tas:
-    strategy: { fail-fast: false, matrix: { is: [yeni] } }
     runs-on: windows-latest
     timeout-minutes: 25
-    concurrency: { group: 'lu-gecici-${{ matrix.is }}', cancel-in-progress: true }
+    concurrency: { group: 'lu-gecici-tas', cancel-in-progress: true }
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
       - run: npm ci
       - run: npm i --no-save --no-package-lock playwright@1.63.0
-      - if: ${{ matrix.is == 'eski' }}
-        run: git checkout e4e7249 -- package.json src
       - run: npx electron-builder --win portable --publish never
-      - run: ls -la dist/*.exe; node test/tasinabilir.js dist/Lu-Downloader-Tasinabilir-*.exe
+      # Git'in kabuğu, izinleri aşan yetkileri açık başlatıyor; yazılamayan klasör ancak Windows'un kendi kabuğunda denenebilir
+      - shell: pwsh
+        run: node test/tasinabilir.js (Get-Item dist/Lu-Downloader-Tasinabilir-*.exe).FullName
+  disk:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    concurrency: { group: 'lu-gecici-disk', cancel-in-progress: true }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
+      - run: npm ci --omit=dev
+      - run: node test/motor/disk.js
+      - if: ${{ !cancelled() }}
+        run: npm test
