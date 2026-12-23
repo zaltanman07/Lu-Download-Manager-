@@ -117,7 +117,8 @@ function paintDetail() {
   // Hatanın teknik metni ipucunda durur; nedeni yalnızca o metinde yazan türlerde açıkça görünür.
   const why = i.error || {}; if (why.message && why.message !== why.code && why.code !== 'http' && !i.behind) { rowsD[0][2] = `${errText(why)}: ${why.message}`; if (['media', 'ftp', 'torrent'].includes(why.code)) rowsD[0][1] = rowsD[0][2]; }
   if (i.checksumOk) rowsD[0][1] += ` · ${T('Doğrulandı')}`; if (i.extracted) rowsD[0][1] += ` · ${T('Arşiv açıldı')}`; if (i.extracted === false) rowsD[0][1] += ` · ${T('Arşiv açılamadı')}`;
-  const html = rowsD.map(([a, b, t], n) => `<dt>${T(a)}</dt><dd ${!n && b.length > 30 ? 'class="wide"' : ''} title="${esc(t || b)}">${esc(b)}</dd>`).join(''), dl = $('dl', p); if (dl._h !== html && !(getSelection().toString() && dl.contains(getSelection().anchorNode))) { dl.innerHTML = html; dl._h = html; }
+  const uzun = rowsD[0][1].length > 30, tek = (rowsD.length - uzun) % 2 && rowsD.length - 1; // son satırda tek kalan adres satırın tamamını kullanır
+  const html = rowsD.map(([a, b, t], n) => `<dt>${T(a)}</dt><dd class="${!n && uzun ? 'wide' : n && n === tek ? 'tek' : ''}" title="${esc(t || b)}">${esc(b)}</dd>`).join(''), dl = $('dl', p); if (dl._h !== html && !(getSelection().toString() && dl.contains(getSelection().anchorNode))) { dl.innerHTML = html; dl._h = html; }
   i.hist = i.hist || [];
   const max = Math.max(1024, ...i.hist), gh = $('.gh', p).children; gh[0].textContent = T('Hız'); gh[1].textContent = i.status === 'downloading' ? fmtSpeed(i.speed) : '';
   const cv = $('.g', p), d = devicePixelRatio; cv.width = 250 * d; cv.height = 96 * d; const g = cv.getContext('2d'); g.scale(d, d); g.strokeStyle = '#2a2424'; for (const y of [0.5, 48, 95.5]) { g.beginPath(); g.moveTo(0, y); g.lineTo(250, y); g.stroke(); }

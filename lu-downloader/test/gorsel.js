@@ -28,6 +28,7 @@ function audit() {
     if (e.matches('.nav[data-v]:not([data-v^="q:"]) span,.nav[data-a] span') && e.scrollWidth > e.clientWidth) bad.push('menü yazısı kesik: ' + id(e));
     if (e.matches('.row')) { const [ad, , alt] = e.children[1].children, son = e.children[3].innerText; if (son && vis(alt) && alt.innerText === son) bad.push(`durum iki kez yazılmış: ${son}`); tepe.add(Math.round(ad.getBoundingClientRect().top - r.top)); }
     if (e.matches('footer .sub') && e.scrollWidth > e.clientWidth + 1 && /\d/.test(e.innerText) && !/^\d/.test(e.innerText)) bad.push('sayı kesik yazının içinde kalmış: ' + id(e));
+    if (e.matches('.det dd:last-child') && e.scrollWidth > e.clientWidth + 1 && r.right < e.parentElement.getBoundingClientRect().right - 40) bad.push('ayrıntıda yanı boşken kesik: ' + id(e));
     if (e.matches('.det dd') && e.clientWidth < 60) bad.push(`okunmayacak kadar dar (${e.clientWidth}): ` + id(e));
     if (r.width && (r.right > innerWidth + 1 || r.left < -1) ) bad.push('pencere dışında: ' + id(e));
     if (r.height && !scroller && (r.bottom > innerHeight + 1 || r.top < -1)) bad.push('pencere dışında (dikey): ' + id(e));
