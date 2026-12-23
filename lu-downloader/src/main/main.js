@@ -189,9 +189,14 @@ async function watchClipboard() {
 }
 const live = new Set();
 function notify(title, body, click) {
-  if (!Notification.isSupported()) return;
+  const icon = path.join(__dirname, 'icon.png'); body = body.slice(0, 200).toWellFormed();
   try {
-    const n = new Notification({ title, body: body.slice(0, 200).toWellFormed(), silent: !m.settings.sound, icon: path.join(__dirname, 'icon.png') });
+    if (PORTABLE) { // Windows bildirimi Başlat menüsünde kısayol ister, Electron da koyar: geçici klasörü gösterir, kurulu sürümünkini de bozardı. Simgenin balonu iz bırakmaz
+      if (!tray) return; tray.removeAllListeners('balloon-click'); if (click) tray.once('balloon-click', click);
+      return tray.displayBalloon({ title, content: body, icon, noSound: !m.settings.sound });
+    }
+    if (!Notification.isSupported()) return;
+    const n = new Notification({ title, body, silent: !m.settings.sound, icon });
     live.add(n); n.on('click', () => { live.delete(n); click && click(); }); n.on('close', () => live.delete(n)); n.on('failed', () => live.delete(n)); n.show();
   } catch (e) { report(e); }
 }
@@ -444,7 +449,14 @@ async function shut(install) {
   app.exit(0);
 }
 
+/** Eski taşınabilir sürümlerin (1.3.1 ve öncesi) Başlat menüsünde bıraktığı, silinmiş geçici klasörü gösteren kısayol. */
+function sweep() {
+  const lnk = path.join(app.getPath('appData'), 'Microsoft/Windows/Start Menu/Programs/Lu Downloader.lnk'), t = app.getPath('temp');
+  try { const to = shell.readShortcutLink(lnk).target.toLowerCase(); if ([t, fs.realpathSync.native(t)].some((d) => to.startsWith(d.toLowerCase() + path.sep))) fs.rmSync(lnk); } catch {}
+}
+
 app.whenReady().then(async () => {
+  if (PORTABLE) sweep();
   nativeTheme.themeSource = 'dark'; // arayüz hep koyu: Windows'un çizdiği pencere kenarı ve simge menüsü de öyle olsun
   const crypt = safeStorage.isEncryptionAvailable() ? { encrypt: (s) => safeStorage.encryptString(s).toString('base64'), decrypt: (s) => safeStorage.decryptString(Buffer.from(s, 'base64')) } : null;
   m = new Manager({ dataDir: app.getPath('userData'), downloadsDir: process.env.LU_DOWNLOADS || app.getPath('downloads'), crypt, systemProxy: (u) => session.defaultSession.resolveProxy(u) });

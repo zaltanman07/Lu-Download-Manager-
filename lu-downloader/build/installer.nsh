@@ -109,6 +109,24 @@
     ${endIf}
     DeleteRegValue HKCU "${LU_RUN}\Run" "com.lu.downloader"
     DeleteRegValue HKCU "${LU_RUN}\Explorer\StartupApproved\Run" "com.lu.downloader"
+    ; Electron'un Windows bildirimleri için açtığı kayıt: kimliği rastgele olduğundan gösterdiği dosyadan tanınır
+    Push $1
+    Push $2
+    StrCpy $0 0
+    ${do}
+      EnumRegKey $1 HKCU "Software\Classes\CLSID" $0
+      ${if} $1 == ""
+        ${exitDo}
+      ${endIf}
+      ReadRegStr $2 HKCU "Software\Classes\CLSID\$1\LocalServer32" ""
+      ${if} $2 == "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+        DeleteRegKey HKCU "Software\Classes\CLSID\$1"
+      ${else}
+        IntOp $0 $0 + 1
+      ${endIf}
+    ${loop}
+    Pop $2
+    Pop $1
   ${endIf}
   Pop $0
 !macroend

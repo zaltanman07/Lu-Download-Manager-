@@ -42,13 +42,13 @@ function kareler(f, n) {
   const z = execFileSync(tools.ffprobe, ['-v', 'error', '-select_streams', 'v', '-show_entries', 'packet=pts_time', '-of', 'csv=p=0', f], { encoding: 'utf8', maxBuffer: 64e6 }).split('\n').map(parseFloat).filter((x) => x >= 0).sort((a, b) => a - b);
   if (n) assert.equal(z.length, n, `${z.length} kare`); z.forEach((x, i) => { if (i && Math.abs(x - z[i - 1] - 0.04) > 0.003) throw new Error(`${i}. karede atlama: ${z[i - 1]} → ${x}`); }); return z.length;
 }
-/** Canlı yayın: kayan listeli HLS, saniyede 30 parça (3,6 sn görüntü) ilerler. İstemcinin almadığı parça listeden düşmez. ses: sesi ayrı gelsin. kop: bütün istekler kopar; son: yeni parça gelmez, bitti: yayın sona erer. */
+/** Canlı yayın: kayan listeli HLS, saniyede 30 parça (3,6 sn görüntü) ilerler; izleyen yokken durur, yoksa 500 parçası yavaş makinede denemeden önce biter. İstemcinin almadığı parça listeden düşmez. ses: sesi ayrı gelsin. kop: bütün istekler kopar; son: yeni parça gelmez, bitti: yayın sona erer. */
 async function canli(clean, { ses } = {}) {
   const alinan = { cok: 0, cos: 0 }, st = await yayin(clean, { parca: [], route: (q, r) => {
     const f = path.basename(q.url.split('?')[0]), m = /^(cok|cos)-(\d+)\.ts$/.exec(f), l = /^canli-(cok|cos)\.m3u8$/.exec(f); if (st.kop) { q.socket.destroy(); return true; } if (m) { st.parca.push(f); alinan[m[1]] = Number(m[2]); return false; }
-    if (f !== 'canli.m3u8' && !l) return false; st.t0 ||= Date.now(); r.writeHead(200, { 'Content-Type': TYPE.m3u8 });
+    if (f !== 'canli.m3u8' && !l) return false; const z = Date.now(); if (!st.t0) { st.t0 = st.bakis = z; st.akan = 0; } if (!st.dur) st.akan += Math.min(z - st.bakis, 1500); st.bakis = z; r.writeHead(200, { 'Content-Type': TYPE.m3u8 });
     if (!l) { r.end('#EXTM3U\n' + (ses ? '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="tr",DEFAULT=YES,AUTOSELECT=YES,URI="canli-cos.m3u8"\n' : '') + `#EXT-X-STREAM-INF:BANDWIDTH=9000000,RESOLUTION=640x360,CODECS="avc1.42c01e${ses ? ',mp4a.40.2",AUDIO="a' : ''}"\ncanli-cok.m3u8\n`); return true; }
-    const n = (st.son = Math.min(st.dur ? st.son : 500, 10 + Math.floor((Date.now() - st.t0) * 0.03))), ilk = Math.max(0, Math.min(n - 10, alinan[l[1]]));
+    const n = (st.son = Math.min(st.dur ? st.son : 500, 10 + Math.floor(st.akan * 0.03))), ilk = Math.max(0, Math.min(n - 10, alinan[l[1]]));
     r.end(`#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:${ilk}\n` + Array.from({ length: n - ilk }, (_, i) => `#EXTINF:0.12,\n${l[1]}-${String(ilk + i).padStart(3, '0')}.ts\n`).join('') + (st.bitti ? '#EXT-X-ENDLIST\n' : '')); return true;
   } }); return st;
 }

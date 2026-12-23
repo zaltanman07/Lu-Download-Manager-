@@ -19,6 +19,7 @@ const state = () => JSON.parse(ps(`function g($k,$n=''){ $v=$null; if(Test-Path 
 @{ magnet=g '${C}\\magnet\\shell\\open\\command'; proto=g '${C}\\magnet' 'URL Protocol'; torrent=g '${C}\\.torrent'; with=[bool]((Get-Item -LiteralPath '${C}\\.torrent\\OpenWithProgids' -EA 0).Property -contains 'LuDownloader.Torrent');
  cls=g '${C}\\LuDownloader.Torrent\\shell\\open\\command'; cls2=g '${C}\\LuDownloader.Magnet\\shell\\open\\command'; cap=g 'HKCU:\\Software\\LuDownloader\\Capabilities\\UrlAssociations' 'magnet'; reg=g 'HKCU:\\Software\\RegisteredApplications' 'Lu Downloader'; run=g '${RUN}\\Run' 'com.lu.downloader';
  apps=@(Get-ChildItem '${RUN}\\Uninstall' -EA 0 | % { $_.GetValue('DisplayName') + '|' + $_.GetValue('DisplayVersion') } | ? { $_ -like 'Lu Downloader*' });
+ clsid=@(Get-ChildItem '${C}\\CLSID' -EA 0 | % { g "$($_.PSPath)\\LocalServer32" } | ? { $_ -like '*Lu Downloader.exe' }); hedef=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Programs') + '\\Lu Downloader.lnk').TargetPath;
  links=@(@([Environment]::GetFolderPath('Programs'),[Environment]::GetFolderPath('Desktop')) | % { Get-ChildItem $_ -Recurse -Filter 'Lu Downloader*.lnk' -EA 0 } | % { $_.Name }) } | ConvertTo-Json -Compress`));
 const running = () => /Lu Downloader\.exe/i.test(spawnSync('tasklist', ['/FI', 'IMAGENAME eq Lu Downloader.exe'], { encoding: 'utf8' }).stdout);
 const install = () => { const t = Date.now(), r = spawnSync(setup, ['/S', '/D=' + home], { windowsVerbatimArguments: true, env }); eq(r.status, 0); return ((Date.now() - t) / 1000).toFixed(1); };
@@ -76,9 +77,13 @@ const LU = `"${exe}" -- "%1"`, hash = 'c'.repeat(40), magnet = `magnet:?xt=urn:b
     ps(`Add-Type -Name W -Namespace L -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);'; $h=(Get-Process "Lu Downloader" | ? { $_.MainWindowHandle -ne 0 }).MainWindowHandle; [void][L.W]::SendMessage($h,0x11,[IntPtr]::Zero,[IntPtr]::Zero); [void][L.W]::SendMessage($h,0x16,[IntPtr]1,[IntPtr]::Zero)`);
     const saved = pick(JSON.parse(fs.readFileSync(path.join(data, 'state.json'))).items); assert.ok(saved.downloaded > 3e6, `kayıtta ${saved.downloaded}`); spawnSync('taskkill', ['/F', '/T', '/IM', 'Lu Downloader.exe']); await until(() => !running()); s.close();
   });
+  await t('bildirim çıkıyor, Başlat menüsündeki kısayol yerinde kalıyor', async () => {
+    const u = await launch(), once = state().hedef; await u.app.evaluate(({ Notification }) => new Promise((r, j) => { const n = (globalThis.dn = new Notification({ title: 'Deneme', body: 'ğüşİı' })); n.on('show', r); n.on('failed', (_e, x) => j(new Error(x))); n.show(); setTimeout(() => j(new Error('bildirim çıkmadı')), 15000); }));
+    const s = state(); await u.quit(); eq([s.hedef, s.clsid.length], [once, 1]); assert.ok(once.endsWith('\\Lu Downloader\\Lu Downloader.exe'), once); return JSON.stringify(s.clsid);
+  });
   await t('kaldırma: iz kalmıyor, liste ve ayarlar duruyor', async () => {
     const u = await launch(); await uninstall(); await until(() => !running()); void u; const s = state();
-    eq({ magnet: s.magnet, torrent: s.torrent, with: s.with, cls: s.cls, cls2: s.cls2, cap: s.cap, reg: s.reg, run: s.run, apps: s.apps, links: s.links }, { magnet: null, torrent: null, with: false, cls: null, cls2: null, cap: null, reg: null, run: null, apps: [], links: [] });
+    eq({ magnet: s.magnet, torrent: s.torrent, with: s.with, cls: s.cls, cls2: s.cls2, cap: s.cap, reg: s.reg, run: s.run, apps: s.apps, links: s.links, clsid: s.clsid }, { magnet: null, torrent: null, with: false, cls: null, cls2: null, cap: null, reg: null, run: null, apps: [], links: [], clsid: [] });
     eq([fs.existsSync(tools), fs.existsSync(kept)], [false, false]); assert.ok(fs.existsSync(path.join(data, 'state.json'))); if (fs.existsSync(home)) eq(fs.readdirSync(home), []); if (fs.existsSync(path.join(data, 'hatalar.txt'))) throw new Error('uygulama hata yazmış:\n' + fs.readFileSync(path.join(data, 'hatalar.txt'), 'utf8').slice(0, 1500));
   });
   await t('taşınabilir sürüm: yanındaki klasörde çalışıyor, indiriyor, kayıt bırakmıyor', async () => {

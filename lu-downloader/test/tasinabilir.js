@@ -1,5 +1,5 @@
 'use strict';
-// Taşınabilir sürüm, gerçek Windows'ta: node test/tasinabilir.js TASINABILIR.exe [ekran görüntüsü klasörü]
+// Taşınabilir sürüm, gerçek Windows'ta: node test/tasinabilir.js TASINABILIR.exe. SEC='düzenli ifade': yalnızca adı uyan adımlar (son dördü tek başına da koşar)
 // Açıkken yeniden tıklama, art arda tıklama, kapanırken tıklama, iki ayrı klasördeki kopya, öldürülen kopyanın artığı, yazılamayan klasör.
 const { chromium } = require('playwright'); const { vhd } = require('./vhd'); const { spawn, spawnSync } = require('child_process'); const assert = require('assert'); const fs = require('fs'); const os = require('os'); const path = require('path');
 const file = path.resolve(process.argv[2]), root = fs.mkdtempSync(path.join(os.tmpdir(), 'lu-tas-')), eq = assert.deepEqual, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -12,13 +12,13 @@ const kill = (...a) => spawnSync('taskkill', ['/F', ...a]), list = (d) => fs.rea
 const leftovers = () => fs.readdirSync(os.tmpdir()).filter((x) => /^LuDownloader-|^ns\w+\.tmp$/.test(x) && fs.existsSync(path.join(os.tmpdir(), x, 'resources')) || fs.existsSync(path.join(os.tmpdir(), x, 'app', 'resources')));
 
 /** Klasöre konmuş bir kopya: kendi verisi, kendi bağlantı noktaları. */
-function copy(name, base = root) {
+function copy(name, base = root, set = {}) {
   const dir = path.join(base, name), own = path.join(dir, 'Lu Downloader Veri'), exe = path.join(dir, 'Lu.exe'), [cdp, node, bridge] = [port++, port++, port++]; port += 3; fs.mkdirSync(own, { recursive: true }); fs.copyFileSync(file, exe);
-  fs.writeFileSync(path.join(own, 'state.json'), JSON.stringify({ settings: { language: 'tr', bridgePort: bridge, closeToTray: true, baseDir: path.join(dir, 'inen'), clipboardWatch: false, notifications: false } }));
+  fs.writeFileSync(path.join(own, 'state.json'), JSON.stringify({ settings: { language: 'tr', bridgePort: bridge, closeToTray: true, baseDir: path.join(dir, 'inen'), clipboardWatch: false, notifications: false, ...set } }));
   const env = { ...process.env }; for (const k of Object.keys(env)) if (/^(PORTABLE_|LU_)/.test(k)) delete env[k];
   const c = {
     dir, own, exe, runs: [],
-    run(args = [], cwd = dir, file = exe) { const p = spawn(file, [...args, '--remote-debugging-port=' + cdp, '--inspect=' + node], { env, cwd, stdio: 'ignore' }), r = { p, done: false }; p.on('exit', () => { r.done = true; }); c.runs.push(r); return r; },
+    run(args = [], cwd = dir, file = exe) { const p = spawn(file, [...args, '--remote-debugging-port=' + cdp, '--inspect=' + node], { env, cwd, stdio: 'ignore' }), r = { p, done: false }; p.on('exit', (code) => { r.done = true; r.code = code; }); c.runs.push(r); return r; },
     /** Açık olanın penceresi. */
     async page(ms = 90000) { await c.browser?.close().catch(() => {}); c.browser = await until(() => chromium.connectOverCDP('http://127.0.0.1:' + cdp), ms); const w = await until(() => c.browser.contexts()[0].pages().find((p) => /index\.html/.test(p.url())), 20000); await w.waitForSelector('.rail'); return w; },
     visible: () => c.main("require('electron').BrowserWindow.getAllWindows()[0].isVisible()"),
@@ -34,7 +34,8 @@ function copy(name, base = root) {
   };
   return c;
 }
-async function t(name, f) { const t0 = Date.now(); try { const x = await f(); good++; console.log('✓', name, x || ''); } catch (e) { bad++; console.log('✗', name, `(${sn(Date.now() - t0)})`, '\n   ', String(e.stack || e).split('\n').slice(0, 9).join('\n    ')); console.log('    çalışanlar:', ps("Get-CimInstance Win32_Process | ? { $_.Name -match '^Lu( Downloader)?\\.exe$' -and $_.CommandLine -notmatch '--type=' } | % { '' + $_.ProcessId + ' < ' + $_.ParentProcessId + ' ' + $_.CommandLine }").replace(/\r?\n/g, '\n      '), '\n    dinleyenler:', ps('Get-NetTCPConnection -State Listen | ? { $_.LocalPort -ge 18100 -and $_.LocalPort -lt 18200 } | % { "$($_.LocalPort):$($_.OwningProcess)" }').replace(/\r?\n/g, ' ')); } }
+const SEC = new RegExp(process.env.SEC || '');
+async function t(name, f) { if (!SEC.test(name)) return; const t0 = Date.now(); try { const x = await f(); good++; console.log('✓', name, x || ''); } catch (e) { bad++; console.log('✗', name, `(${sn(Date.now() - t0)})`, '\n   ', String(e.stack || e).split('\n').slice(0, 9).join('\n    ')); console.log('    çalışanlar:', ps("Get-CimInstance Win32_Process | ? { $_.Name -match '^Lu( Downloader)?\\.exe$' -and $_.CommandLine -notmatch '--type=' } | % { '' + $_.ProcessId + ' < ' + $_.ParentProcessId + ' ' + $_.CommandLine }").replace(/\r?\n/g, '\n      '), '\n    dinleyenler:', ps('Get-NetTCPConnection -State Listen | ? { $_.LocalPort -ge 18100 -and $_.LocalPort -lt 18200 } | % { "$($_.LocalPort):$($_.OwningProcess)" }').replace(/\r?\n/g, ' ')); } }
 const sn = (ms) => (ms / 1000).toFixed(1) + ' sn';
 
 (async () => {
@@ -69,12 +70,21 @@ const sn = (ms) => (ms / 1000).toFixed(1) + ' sn';
   /** Klasörüne yazamayan kopya. */
   const elsewhere = async (c) => {
     const usual = path.join(process.env.APPDATA, 'Lu Downloader'), state = path.join(usual, 'state.json'); eq(fs.existsSync(state), false); assert.throws(() => fs.writeFileSync(path.join(c.dir, 'x'), ''), 'klasöre yazılabiliyor');
-    try { c.run(); const v = await c.page(); await v.waitForSelector('.toast:has-text("klasöre yazılamıyor"), .toast:has-text("folder is not writable")'); eq(await c.main("require('electron').app.getPath('userData')"), usual); await c.quit(v); await c.over(); eq([fs.existsSync(state), fs.existsSync(c.own)], [true, false]); }
+    try { const r = c.run(), at = Date.now(); r.p.on('exit', (code) => console.log(`    betik ${sn(Date.now() - at)} sonra ${code} koduyla bitti`)); const v = await c.page(); await v.waitForSelector('.toast:has-text("klasöre yazılamıyor"), .toast:has-text("folder is not writable")'); eq(await c.main("require('electron').app.getPath('userData')"), usual); await c.quit(v); await c.over(); eq([fs.existsSync(state), fs.existsSync(c.own)], [true, false]); }
+    catch (e) { console.log('    ', fs.existsSync(usual) ? list(usual).slice(0, 40).join(' ') : 'veri klasörü yok'); try { console.log(fs.readFileSync(path.join(usual, 'hatalar.txt'), 'utf8').slice(0, 1500)); } catch {} throw e; }
     finally { if (!c.runs.every((r) => r.done)) { kill('/IM', 'Lu.exe'); kill('/T', '/IM', 'Lu Downloader.exe'); await sleep(1500); } fs.rmSync(usual, { recursive: true, force: true }); }
   };
   await t('klasörüne yazılamıyorsa (Program Files gibi) verileri Windows\'un olağan yerinde tutuyor ve bunu söylüyor', async () => {
     const c = copy('Kilitli'); fs.rmSync(c.own, { recursive: true }); eq(spawnSync('icacls', [c.dir, '/deny', '*S-1-1-0:(OI)(CI)(WD,AD)']).status, 0); try { await elsewhere(c); } finally { spawnSync('icacls', [c.dir, '/remove:d', '*S-1-1-0']); }
   });
-  await t('yazmaya kapalı USB bellekten de açılıyor', async () => { const d = vhd('fat32', 600); try { const c = copy('Lu', d.kok); fs.rmSync(c.own, { recursive: true }); d.cek(); d.tak(true); await elsewhere(c); } finally { d.birak(); } });
+  await t('bildirim saatin yanındaki simgeden çıkıyor, tıklanınca açılıyor; Başlat menüsünde ve kayıt defterinde iz yok, eski sürümün ölü kısayolu siliniyor', async () => {
+    const lnk = path.join(process.env.APPDATA, 'Microsoft/Windows/Start Menu/Programs/Lu Downloader.lnk'), kayit = () => ps("Get-ChildItem HKCU:\\Software\\Classes\\CLSID -EA 0 | % { (Get-ItemProperty \"$($_.PSPath)\\LocalServer32\" -EA 0).'(default)' } | ? { $_ -like '*Lu Downloader.exe' }"); eq([fs.existsSync(lnk), kayit()], [false, '']);
+    ps(`$s=(New-Object -ComObject WScript.Shell).CreateShortcut('${lnk}'); $s.TargetPath='${path.join(os.tmpdir(), 'nsx1234.tmp', 'app', 'Lu Downloader.exe')}'; $s.Save()`); eq(fs.existsSync(lnk), true);
+    const c = copy('Bildirim', root, { clipboardWatch: true, notifications: true }); c.run(); const v = await c.page(); eq(fs.existsSync(lnk), false); await c.hide();
+    await c.main("{ const { Tray, clipboard } = require('electron'), d = Tray.prototype.displayBalloon; globalThis.balon = []; Tray.prototype.displayBalloon = function (o) { globalThis.simge = this; this.once('balloon-show', () => balon.push('çıktı')); balon.push(o.title + ': ' + o.content); return d.call(this, o); }; clipboard.writeText('https://ornek.test/pano.zip'); 0 }");
+    await until(async () => /çıktı/.test(await c.main('balon.join()')), 30000); const b = await c.main('balon.join()'); await sleep(1500); eq([fs.existsSync(lnk), kayit()], [false, '']);
+    await c.main("simge.emit('balloon-click'); 0"); await v.waitForSelector('.modal:has-text("pano.zip")'); eq(await c.visible(), true); await v.keyboard.press('Escape'); await c.quit(v); await c.over(); return `(${b})`;
+  });
+  await t('yazmaya kapalı USB bellekten de açılıyor', async () => { const d = vhd('fat32', 600); try { const c = copy('Lu', d.kok); fs.rmSync(c.own, { recursive: true }); const h = fs.openSync(c.exe, 'r+'); fs.fsyncSync(h); fs.closeSync(h); d.cek(); d.tak(true); assert.ok(fs.readFileSync(c.exe).equals(fs.readFileSync(file)), 'kopyalanan dosya diske eksik geçmiş'); await elsewhere(c); } finally { d.birak(); } });
   console.log(`taşınabilir: ${good} deneme geçti, ${bad} sorun`); kill('/T', '/IM', 'Lu.exe'); kill('/T', '/IM', 'Lu Downloader.exe'); process.exit(bad ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

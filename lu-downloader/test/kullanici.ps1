@@ -2,8 +2,8 @@
 # pwsh test/kullanici.ps1 KURULUM.exe TASINABILIR.exe PAKETLENMIS.exe
 param([string]$Kur, [string]$Tas, [string]$Exe)
 $ErrorActionPreference = 'Stop'
-$ad = 'lu-deneme'; $parola = 'Lu-' + [guid]::NewGuid().ToString('N').Substring(0, 12) + 'aA1!'
-net user $ad $parola /add | Out-Null
+$ad = 'lu-deneme'; $parola = 'Lu-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + 'a1!' # 14 harfi gecince Windows soru sorar
+net user $ad $parola /add | Out-Null; if ($LASTEXITCODE) { throw 'hesap acilamadi' }
 $kim = New-Object pscredential($ad, (ConvertTo-SecureString $parola -AsPlainText -Force))
 $proje = (Get-Location).Path; $kok = Split-Path $proje
 icacls $kok /grant "${ad}:(OI)(CI)M" /T /C /Q | Out-Null

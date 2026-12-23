@@ -52,10 +52,12 @@ jobs:
       - name: Kurulum, kaldırma, magnet, taşınabilir sürüm
         if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
         run: node test/kurulum.js dist/Lu-Downloader-Kurulum-*.exe dist/Lu-Downloader-Tasinabilir-*.exe ekran
-      # Açıkken yeniden tıklama, art arda tıklama, kapanırken tıklama, iki klasördeki kopya, öldürülenin artığı
+      # Açıkken yeniden tıklama, art arda tıklama, kapanırken tıklama, iki klasördeki kopya, öldürülenin artığı, yazılamayan yer.
+      # PowerShell: Git'in bash'i yedekleme yetkisini açıyor, ondan başlayan program yasaklı klasöre de yazabiliyor
       - name: Taşınabilir sürümün açılışı
         if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
-        run: node test/tasinabilir.js dist/Lu-Downloader-Tasinabilir-*.exe
+        shell: pwsh
+        run: node test/tasinabilir.js (Get-Item dist/Lu-Downloader-Tasinabilir-*.exe).FullName
       # Eski sürümün sihirbazını fareyle gezer (makine İngilizce olduğundan yalnızca Türkçe derlenir); sonra eskiyi kurup uygulamanın önce GitHub'daki, sonra buradaki yeni sürüme kendi kendine geçtiğini doğrular
       - name: Kurulum sihirbazı ve kendi kendine güncelleme
         if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
@@ -75,7 +77,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ steps.surum.outputs.yeni == 'true' }}
         with: { name: surum, path: "lu-downloader/dist/*.exe\nlu-downloader/dist/*.blockmap\nlu-downloader/dist/latest.yml", retention-days: 1, compression-level: 0 }
-  # Arızalı sunucular, yarım kalan indirmeler, torrent, FTP, sertifikalar, gerçek yt-dlp ve FFmpeg ile video ve altyazı
+  # Arızalı sunucular, yarım kalan indirmeler, torrent, FTP, sertifikalar, gerçek yt-dlp ve FFmpeg ile video ve altyazı, inerken çekilen disk
   motor:
     runs-on: windows-latest
     timeout-minutes: 30
@@ -86,7 +88,7 @@ jobs:
         with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
       - run: npm ci --omit=dev
       - run: pip install -q pyftpdlib pyOpenSSL
-      - run: k=0; for x in dosya dayanma sunucu torrent sertifika video altyazi; do echo "== $x"; node test/motor/$x.js || k=1; done; exit $k
+      - run: k=0; for x in dosya dayanma sunucu torrent sertifika video altyazi disk; do echo "== $x"; node test/motor/$x.js || k=1; done; exit $k
   # Program her dosya işleminde öldürülür, elektriği kesilir; yeniden açılınca kayıp, bozuk, sahipsiz dosya var mı?
   kapanma:
     runs-on: windows-latest
