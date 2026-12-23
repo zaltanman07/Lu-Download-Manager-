@@ -43,31 +43,27 @@ jobs:
       - run: |
           npx electron-builder --win --x64 --publish never
           echo "LU_EXE=$(cygpath -m "$PWD")/dist/win-unpacked/Lu Downloader.exe" >> "$GITHUB_ENV"
-      - if: ${{ matrix.is != 'kurulum' }}
+      - if: ${{ matrix.is == 'arm' }}
         run: npx electron-builder --win nsis --x64 --publish never -c.extraMetadata.version=0.0.1 -c.directories.output=dist-eski -c.nsis.installerLanguages=tr_TR
       # x64 Node'un başlattığı PowerShell de benzetimle çalışır ve her komutu 42 saniye sürer: denemeler makinenin kendi mimarisindeki Node'la koşar
       - uses: actions/setup-node@v4
         with: { node-version: 22, architecture: '${{ matrix.node }}' }
       - run: node -p "process.arch"
       - name: Kurulum, kaldırma, magnet, taşınabilir sürüm
-        if: ${{ !cancelled() && matrix.is == 'kurulum' }}
+        if: ${{ !cancelled() && matrix.is != 'arm' }}
         timeout-minutes: 30
         run: node test/kurulum.js dist/Lu-Downloader-Kurulum-*.exe dist/Lu-Downloader-Tasinabilir-*.exe ekran
-      - name: Herkes için kurulum
-        if: ${{ !cancelled() && matrix.is != 'kurulum' }}
-        timeout-minutes: 12
-        run: node test/herkes.js dist/Lu-Downloader-Kurulum-*.exe
       - name: Sihirbaz ve kendi kendine güncelleme
-        if: ${{ !cancelled() && matrix.is != 'kurulum' }}
+        if: ${{ !cancelled() && matrix.is == 'arm' }}
         timeout-minutes: 25
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           k=0; node test/sihirbaz.js dist-eski/Lu-Downloader-Kurulum-*.exe ekran || k=1
           node test/guncelleme.js dist-eski/Lu-Downloader-Kurulum-*.exe dist "$(node -p "require('./package.json').version")" || k=1; exit $k
-      - name: YouTube'un imza kodu
-        if: ${{ !cancelled() && matrix.is == 'x64' }}
-        timeout-minutes: 6
-        run: node test/youtube.js
+      - name: Herkes için kurulum
+        if: ${{ !cancelled() && matrix.is == 'arm' }}
+        timeout-minutes: 12
+        run: node test/herkes.js dist/Lu-Downloader-Kurulum-*.exe
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: 'ekran-${{ matrix.is }}', path: lu-downloader/ekran, if-no-files-found: ignore, retention-days: 1 }
