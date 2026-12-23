@@ -12,7 +12,7 @@ Kurulum dosyası imzasız olduğundan Windows "bilgisayarınızı korudu" diyebi
 
 - **Hızlı indirme:** Dosya başına 32'ye kadar bağlantı. Biten bağlantı kalan en büyük parçayı böler, boşta beklemez. Ayna sunucular birlikte kullanılabilir.
 - **Beklemeden başlama:** Ekleme penceresi açıkken dosya arkada inmeye başlar; onaylayınca kaldığı yerden sürer, vazgeçince silinir.
-- **Kaldığı yerden devam:** Kopma, kapanma ve elektrik kesintisi sonrası sürer. Bağlantının süresi dolduysa yenisi yapıştırılır, inen kısım korunur. Başka bir dosyaysa parçalar karıştırılmaz.
+- **Kaldığı yerden devam:** Kopma, kapanma ve elektrik kesintisi sonrası sürer. İnternet giderse indirmeler vazgeçmeden bekler, gelince kendileri sürer (bir indirme üst üste bağlanamayınca Windows'un kendi yoklama adresine ve GitHub'a bakılır). Bağlantının süresi dolduysa yenisi yapıştırılır, inen kısım korunur. Başka bir dosyaysa parçalar karıştırılmaz.
 - **Toplu indirme:** Panodaki metin ve biçimli içerikteki bütün bağlantılar, `foto[01-20].jpg` kalıpları, liste içe aktarma (TXT, IDM EF2, HTML), sürükle-bırak.
 - **Video ve ses:** yt-dlp + FFmpeg ile kalite seçimi, MP3/M4A, oynatma listesi, kesit indirme, HLS/DASH, canlı yayın kaydı. Altyazılar videoyla birlikte kendiliğinden iner (iki dile kadar, ayrı dosya ya da videonun içinde). Siteler değiştikçe yt-dlp kendini günceller. Üyelik isteyen videoda oturumu tarayıcı eklentisi gönderir; Firefox'unki doğrudan okunur (Windows'ta Chrome ve Edge bunu engelliyor). DRM korumalı içerik indirilemez.
 - **Diğer türler:** HTTP(S), FTP(S), torrent, magnet.
@@ -37,7 +37,7 @@ IDM'in ya da başka bir indirme yöneticisinin eklentisi de açıksa ikisi çak�
 - **Video:** DRM korumalı video inmez. YouTube otomatik çeviri altyazısını bazen vermez, o altyazı atlanır. Canlı yayın kaydı ve kesit indirme yavaşlatılamaz; harcadığı, öteki indirmelerin payından düşülür.
 - **Duraklatıp sürdürme:** Elektrik kesilirse son 15 saniyede inen kısım yeniden iner. Çökmeden hemen önceki bir saniyede eklenen bağlantı listede olmayabilir.
 - **Dosyalar:** Yalnızca ZIP kendiliğinden açılır. Açılan klasör, indirme silinse ya da başka kategoriye taşınsa da yerinde kalır. "Yeniden indir" eski dosyayı silmez, yenisini "(2)" diye kaydeder.
-- **Ağ:** FTP tek bağlantıyla iner. Yalnızca v2 olan torrentler desteklenmez. Sertifikası gerçekten geçersiz siteden dosya inmez; böyle bir indirmeyi Alt'a basıp tıklayarak tarayıcıya bırakabilirsin. Telefon sayfası yerel ağda şifresiz (HTTP) çalışır.
+- **Ağ:** FTP tek bağlantıyla iner. Yalnızca v2 olan torrentler desteklenmez; torrent eşlerine yalnızca TCP ile bağlanılır, inen torrent paylaşılmaz. Sertifikası gerçekten geçersiz siteden dosya inmez; böyle bir indirmeyi Alt'a basıp tıklayarak tarayıcıya bırakabilirsin. Telefon sayfası yerel ağda şifresiz (HTTP) çalışır.
 
 ## Geliştirme
 

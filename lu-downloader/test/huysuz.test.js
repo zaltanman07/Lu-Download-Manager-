@@ -2,7 +2,7 @@
 // Kurallara uymayan sunucular ve kötü giden ortam: dosya karışmamalı, indirme takılmamalı, inen boşa gitmemeli.
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), path = require('path'), net = require('net'), zlib = require('zlib'), crypto = require('crypto');
 const { DATA, sha, server, manager, until, settle } = require('./helpers');
-const { Limiter } = require('../src/core/util');
+const { Limiter } = require('../src/core/util'), { Manager } = require('../src/core/manager');
 const S = DATA.length, bekle = (ms) => new Promise((r) => setTimeout(r, ms)), oku = (it) => sha(fs.readFileSync(it.path));
 
 /** İşi sunucu ve yöneticiyle çalıştırır, sonra ikisini de kapatır. */
@@ -58,6 +58,22 @@ test('Range başlığını reddeden sunucudan düz istekle iniyor', () => Promis
 test('baştan başlayan indirme sonsuza dek yinelenmiyor: yanıt her seferinde başka yerde kesiliyor', () => ile({}, { connections: 4, retries: 2 }, async (s, m) => {
   s.route = (q, r) => { const son = s.hits % 2 ? 4e6 : 2e6; r.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': S }); r.write(DATA.subarray(0, son), () => setTimeout(() => r.destroy(), 20)); return true; };
   const id = m.add({ url: s.url + '/a.zip' }), it = m.items.get(id); it.autoRetry = 5; await until(() => ['error', 'completed'].includes(it.status), 12000); assert.equal(it.status, 'error'); assert.ok(s.hits <= 5, `${s.hits} istek`);
+}));
+
+test('internet gidince indirmelerden vazgeçilmiyor, gelince hepsi beklemeden sürüyor; yalnızca o site yanıt vermiyorsa vazgeçiliyor', () => ile({ delay: 6 }, { connections: 2, retries: 0 }, async (s, m) => {
+  let site = false, net = false; const eski = [Manager.PROBE, Manager.LOOK]; Manager.PROBE = [s.url + '/var', 'http://127.0.0.1:9/']; Manager.LOOK = 60;
+  s.route = (q, r) => { if (q.url === '/var' ? net : site) return false; r.destroy(); return true; };
+  const dene = (l) => { for (const it of l) it.retryAt = 0; m.pump(); }, bekler = (l) => () => l.every((it) => it.status === 'queued' && it.retryAt);
+  try {
+    site = true; const { it: yari, vardi } = await yarim(m, s.url + '/yari.zip'); site = false;
+    const l = [yari, m.items.get(m.add({ url: s.url + '/bas.zip' }))]; m.resume(yari.id);
+    await until(bekler(l)); assert.equal(m.offline, false); for (const it of l) it.autoRetry = 3; dene(l); await until(() => m.offline && bekler(l)(), 8000);
+    for (const it of l) it.autoRetry = 30; dene(l); await until(() => l.every((it) => it.autoRetry > 30) && bekler(l)(), 8000); // hakkı çoktan bitmişti
+    net = true; await until(() => !m.offline, 4000); assert.ok(l.every((it) => it.autoRetry < 2)); net = false; await until(bekler(l));
+    for (const it of l) it.autoRetry = 3; dene(l); await until(() => m.offline && bekler(l)(), 8000); // geldiği gibi gitti
+    site = net = true; await until(() => l.every((it) => it.status === 'completed'), 12000); for (const it of l) assert.equal(oku(it), sha(DATA)); assert.equal(m.offline, false); assert.ok(vardi > 3e6);
+    site = false; const son = m.items.get(m.add({ url: s.url + '/son.zip' })); await until(bekler([son])); son.autoRetry = 3; dene([son]); await until(bekler([son])); son.autoRetry = 5; dene([son]); await until(() => son.status === 'error', 8000); assert.equal(m.offline, false);
+  } finally { [Manager.PROBE, Manager.LOOK] = eski; }
 }));
 
 test('sürdürürken dosyayı baştan gönderip inen yere varamadan kesen sunucuda deneme bitiyor', () => ile({ delay: 6 }, { connections: 2, retries: 2 }, async (s, m) => {

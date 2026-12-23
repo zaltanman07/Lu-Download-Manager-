@@ -11,7 +11,7 @@ const { CODES, cleanTracks, fetchTracks } = require('./subs');
 const { TorrentTask, shutdownTorrents, readTorrent, MAX_FILE } = require('./torrent');
 const { toMagnetURI } = require('parse-torrent');
 const { Tools } = require('./tools');
-const { probe, parsePac, answers, isPage } = require('./http');
+const { probe, request, parsePac, answers, isPage } = require('./http');
 const { listZip } = require('./zipview');
 const { unzip } = require('./archive');
 const { grab } = require('./grabber');
@@ -36,6 +36,7 @@ const hostKey = (u) => { try { return new URL(u).host; } catch { return ''; } };
 const sameHost = (a, b) => hostKey(a) === hostKey(b) && !(/^https:/i.test(a) && /^http:/i.test(b)); // şifreli bağlantıdan şifresize geçiş de başka site sayılır
 const cleanHeaders = (h) => Object.fromEntries(['Referer', 'Cookie', 'User-Agent', 'Authorization'].map((k) => [k, h && h[k]]).filter(([, v]) => typeof v === 'string' && v && !/[\x00-\x08\x0a-\x1f\x7f]/.test(v)));
 const ACTIVE = new Set(['downloading', 'verifying']);
+const NET = ['network', 'dns', 'timeout', 'proxyDown']; // sunucuya hiç ulaşılamadı
 const TASKS = { http: HttpTask, ftp: FtpTask, media: MediaTask, torrent: TorrentTask };
 const int = (v, lo, hi, d) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
 const hhmm = (s) => { const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(s || ''); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
@@ -153,6 +154,7 @@ class Manager extends EventEmitter {
     this.hostConns = obj(st.hostConns); // site -> { n, at, cap }: en iyi bağlantı sayısı; cap: sunucunun izin verdiği üst sınır
     this.names = new Names();
     this.items = new Map();
+    this.offline = this.looking = false; this.looked = -Infinity; // bkz. look()
     this.unsure = new Map(); // bitmiş ama diske işlenmesi sürenler: öğe -> elektrik kesilirse dönülecek yer
     this.loose = new Map(); // program aniden kapanmıştı: inenlerin bir bölümü daha diske işlenmemiş olabilir. öğe -> kesin olan ilerleme
     // Bilgisayar o günden beri kapanmadıysa yazılan her şey yerindedir: uygulama aniden kapansa bile inenler sayılır.
@@ -1078,6 +1080,25 @@ class Manager extends EventEmitter {
     it.status = 'queued'; it.retryAt = steady() + wait;
     setTimeout(() => this.pump(), wait + 50).unref();
   }
+  /**
+   * Sunucu mu yanıt vermiyor, internet mi yok? Bir indirme üst üste bağlanamayınca bilinen adreslere bakılır. Hiçbiri yoksa indirmelerden vazgeçilmez; internet gelene
+   * dek yoklanır, gelince hepsi beklemeden ve deneme hakları dolu olarak sürer. Başka bir indirme akıyorsa internet vardır, yanıt vermeyen o sitedir.
+   */
+  look() {
+    if (this.looking || !Manager.PROBE.length) return;
+    const there = (u) => request(u, { ...this.httpOptions(), timeout: 15000 }).then(({ res }) => { res.destroy(); }, (e) => { if (NET.includes(normalize(e).code)) throw e; });
+    const ask = async () => {
+      const on = await Promise.any(Manager.PROBE.map(there)).then(() => true, () => false);
+      this.looked = steady(); if (this.closing) return;
+      const list = [...this.items.values()].filter((i) => i.autoRetry && ['queued', 'downloading'].includes(i.status)), off = !on && this.speed < 1 && !!list.length;
+      if (off) setTimeout(ask, Manager.LOOK).unref(); else this.looking = false;
+      if (off === this.offline) return;
+      this.offline = off; this.emit('meta');
+      if (!off) for (const i of list) { i.autoRetry = 0; if (i.retryAt && NET.includes(obj(i.error).code)) i.retryAt = 0; this.changed(i); }
+      if (!off) this.pump();
+    };
+    this.looking = true; setTimeout(ask, Math.max(0, this.looked + Manager.LOOK - steady())).unref();
+  }
   /** Aynı siteden süren başka indirme var mı? Dosya siteleri indirmeyi numaralı sunuculara dağıttığı için geldiği sayfanın sitesine de bakılır. */
   sharing(it) {
     const from = (i) => hostKey(obj(i.headers).Referer), host = hostKey(it.url), page = from(it), e = this.early;
@@ -1097,9 +1118,8 @@ class Manager extends EventEmitter {
     // Geçici kesinti: aralıklarla kendiliğinden yeniden dene. İlerleyen indirmeden kolay vazgeçme.
     const kept = it.resumable && it.downloaded > 0;
     if (kept && grew) it.autoRetry = 0;
-    if ((['network', 'dns', 'timeout', 'incomplete', 'proxyDown'].includes(err.code) || (err.code === 'http' && !err.fatal && kept)) && it.autoRetry < (kept ? 20 : 5)) {
-      return this.later(it);
-    }
+    const net = NET.includes(err.code); if (net && it.autoRetry > 2) this.look(); // vazgeçme sırası gelmeden internetin olup olmadığı bilinsin
+    if ((net || err.code === 'incomplete' || (err.code === 'http' && !err.fatal && kept)) && (it.autoRetry < (kept ? 20 : 5) || (net && this.offline))) return this.later(it);
     it.status = 'error';
     this.tell('failed', it);
   }
@@ -1262,4 +1282,5 @@ function normalizeSum(s) {
   return { algo, value: v };
 }
 
+Manager.PROBE = []; Manager.LOOK = 10000; // bkz. look(); adresleri uygulama verir
 module.exports = { Manager, DEFAULT_SETTINGS };

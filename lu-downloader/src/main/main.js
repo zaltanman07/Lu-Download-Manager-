@@ -79,7 +79,7 @@ function view(it) {
 function meta() {
   return {
     settings: m.settings, categories: m.categories.map((c) => ({ ...c, path: m.catDir(c) })), queues: m.queues, stats: m.stats, logins: m.logins.map(({ pass, ...l }) => ({ ...l, hasPass: !!pass })),
-    toolsReady: m.tools.ready, subLangs: Object.keys(CODES), whenDone, bridge: { error: bridge.error, connected: steady() - bridge.lastSeen < 90000 }, version: app.getVersion(), locale: tr() ? 'tr' : 'en', scheduledLimit: m.scheduledLimit, quotaUntil: m.quotaUntil, update: updater.state, updateKey: !!updateToken(), phone: { on: !!phone.server, error: phone.error }, projects: m.projects.map(({ seen, ...p }) => p),
+    toolsReady: m.tools.ready, subLangs: Object.keys(CODES), whenDone, bridge: { error: bridge.error, connected: steady() - bridge.lastSeen < 90000 }, version: app.getVersion(), locale: tr() ? 'tr' : 'en', scheduledLimit: m.scheduledLimit, offline: m.offline, quotaUntil: m.quotaUntil, update: updater.state, updateKey: !!updateToken(), phone: { on: !!phone.server, error: phone.error }, projects: m.projects.map(({ seen, ...p }) => p),
   };
 }
 const send = (type, data) => { if (win && !win.isDestroyed()) win.webContents.send('lu', type, data); };
@@ -461,6 +461,7 @@ app.whenReady().then(async () => {
   if (PORTABLE) sweep();
   nativeTheme.themeSource = 'dark'; // arayüz hep koyu: Windows'un çizdiği pencere kenarı ve simge menüsü de öyle olsun
   const crypt = safeStorage.isEncryptionAvailable() ? { encrypt: (s) => safeStorage.encryptString(s).toString('base64'), decrypt: (s) => safeStorage.decryptString(Buffer.from(s, 'base64')) } : null;
+  Manager.PROBE = ['http://www.msftconnecttest.com/connecttest.txt', 'https://github.com/robots.txt']; // Windows'un internet yoklamasında kullandığı adres ve güncellemelerin geldiği site
   m = new Manager({ dataDir: app.getPath('userData'), downloadsDir: process.env.LU_DOWNLOADS || app.getPath('downloads'), crypt, systemProxy: (u) => session.defaultSession.resolveProxy(u) });
   m.on('change', (id) => dirty.add(id)); m.on('removed', (id) => { dirty.delete(id); removed.add(id); });
   m.on('meta', () => { metaDirty = true; buildTray(); });

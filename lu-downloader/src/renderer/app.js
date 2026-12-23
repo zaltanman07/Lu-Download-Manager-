@@ -19,7 +19,7 @@ function statusText(i) {
   if (i.status === 'completed') return T('Tamamlandı');
   if (i.status === 'verifying') return T('Doğrulanıyor');
   if (i.status === 'paused') return T('Duraklatıldı');
-  if (i.status === 'queued') return i.behind ? T('Site ikinci indirmeye izin vermedi, öteki bitince başlar') : i.retryAt > Date.now() ? [errText(i.error), T('Yeniden denenecek')].filter(Boolean).join(' · ') : (S.meta.queues.find((q) => q.id === i.queue) || {}).active === false ? T('Kuyruk durdu') : T('Sırada');
+  if (i.status === 'queued') return i.behind ? T('Site ikinci indirmeye izin vermedi, öteki bitince başlar') : i.retryAt > Date.now() ? S.meta.offline && ['network', 'dns', 'timeout'].includes(i.error?.code) ? T('İnternet yok, gelince kendiliğinden sürer') : [errText(i.error), T('Yeniden denenecek')].filter(Boolean).join(' · ') : (S.meta.queues.find((q) => q.id === i.queue) || {}).active === false ? T('Kuyruk durdu') : T('Sırada');
   if (i.phase === 'merging') return T('Birleştiriliyor'); if (i.phase === 'metadata') return T('Eşler aranıyor'); if (i.phase === 'checking') return T('Doğrulanıyor');
   return T(i.onair ? 'Canlı yayın kaydediliyor' : 'İndiriliyor');
 }
