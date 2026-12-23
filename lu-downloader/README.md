@@ -29,6 +29,16 @@ Kurulum dosyası imzasız olduğundan Windows "bilgisayarınızı korudu" diyebi
 
 Uygulamada **Ayarlar > Tarayıcı > Yolu kopyala**. Chrome/Edge/Brave/Opera'da `chrome://extensions` sayfasında Geliştirici modunu aç, **Paketlenmemiş öğe yükle** de, çıkan penceredeki Klasör kutusuna yapıştır, **Klasör Seç**'e bas; klasör açılıp boş görünürse bir daha bas (Windows ilkinde klasörün içine girer). Edge açılışta uzantıları kapatmayı önerirse “Şimdi değil”i seç. Eşleşme anahtarı klasörde hazır gelir; klasörü kimseyle paylaşma.
 
+IDM'in ya da başka bir indirme yöneticisinin eklentisi de açıksa ikisi çakışabilir; birini kapat.
+
+## Bilinen sınırlar
+
+- **Tarayıcı:** Eklenti Chromium tarayıcılarında çalışır (Chrome, Edge, Brave, Opera), Firefox'ta yok. Sayfanın kendi içinde ürettiği (`blob:`) ve form göndererek başlayan indirmeler tarayıcıda kalır; ayarladığın boyuttan küçük dosyalar da öyle. Site, oynatıcının yerine çıplak video öğesini tam ekran yapıyorsa o sırada düğme çıkamaz.
+- **Video:** DRM korumalı video inmez. YouTube otomatik çeviri altyazısını bazen vermez, o altyazı atlanır. Canlı yayın kaydı ve kesit indirme yavaşlatılamaz; harcadığı, öteki indirmelerin payından düşülür.
+- **Duraklatıp sürdürme:** Elektrik kesilirse son 15 saniyede inen kısım yeniden iner. Çökmeden hemen önceki bir saniyede eklenen bağlantı listede olmayabilir.
+- **Dosyalar:** Yalnızca ZIP kendiliğinden açılır. Açılan klasör, indirme silinse ya da başka kategoriye taşınsa da yerinde kalır. "Yeniden indir" eski dosyayı silmez, yenisini "(2)" diye kaydeder.
+- **Ağ:** FTP tek bağlantıyla iner. Yalnızca v2 olan torrentler desteklenmez. Sertifikası gerçekten geçersiz siteden dosya inmez; böyle bir indirmeyi Alt'a basıp tıklayarak tarayıcıya bırakabilirsin. Telefon sayfası yerel ağda şifresiz (HTTP) çalışır.
+
 ## Geliştirme
 
 ```
@@ -49,8 +59,9 @@ npm run dist:win     # Windows kurulum dosyası (dist/)
 | `test/kurulum.js`, `test/sihirbaz.js`, `test/guncelleme.js`, `test/tasinabilir.js`, `test/kullanici.ps1` | Windows'ta kurulum, sihirbazın her sayfası, kaldırma, kendi kendine güncelleme, taşınabilir sürümün açılışı, yönetici olmayan hesap |
 | `test/herkes.js` | "Herkes için" kurulum: başka bir Windows kullanıcısında uygulama açıkken üzerine kurma, güncelleme, kaldırma (yalnızca GitHub makinesinde) |
 | `test/duvar.js`, `test/proxy.js` | Windows güvenlik duvarı telefonu engelleyince uygulamanın bunu görmesi ve izin verdirmesi; sistemin proxy ayarı ve PAC betiği (Windows'ta yalnızca GitHub makinesinde) |
+| `test/uzun.js` | Uzun kullanım: dakikalarca aralıksız indirip silince bellek, açık dosya ya da arkada kalan program birikiyor mu |
 | `test/youtube.js` | YouTube'un imza kodunu yt-dlp'ye uygulamanın kendi Node'uyla çözdürür (site bu makinelere videoyu vermediğinden yalnızca bu adım) |
 
-Hepsi her gönderimde GitHub'ın Windows makinesinde de çalışır. Motor denemeleri Python'da `pyftpdlib` ve `pyOpenSSL`, ondan sonrakiler Playwright ister (`npm i --no-save playwright && npx playwright install chromium`).
+`test/uzun.js` dışındakiler her gönderimde GitHub'ın Windows makinesinde de çalışır. Motor denemeleri Python'da `pyftpdlib` ve `pyOpenSSL`, ondan sonrakiler Playwright ister (`npm i --no-save playwright && npx playwright install chromium`).
 
 `src/core` motor (Electron'dan bağımsız), `src/main` ana süreç, `src/renderer` arayüz, `extension` tarayıcı eklentisi.
