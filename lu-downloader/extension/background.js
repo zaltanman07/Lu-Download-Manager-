@@ -96,8 +96,11 @@ const badge = (tabId, text, color, title = '') => Promise.all([chrome.action.set
 const started = new Map(), since = new Map(); // sekme -> son sayfa isteğinin anı, sekme -> açık sayfanın başladığı an
 /** Listeyi yazar. Çıkarılanlar "eski"de durur: geri tuşuyla dönülen ya da adresi kendi içinden değişen sayfada yine geçerli olabilirler. */
 async function keep(tab, list, out = []) {
+  // Ana liste kalitelerinden önce istenir. Bir kez okunur ki kaliteler rozette ayrı video sayılmasın.
+  const heads = list.filter((m, i) => m.stream && !m.read && !list.slice(0, i).some((x) => x.stream && x.doc === m.doc && m.at - x.at < 1500)); for (const m of heads) m.read = true;
   await chrome.storage.session.set({ [key(tab)]: list, ...(out.length ? { [oldKey(tab)]: [...(await stored(oldKey(tab), [])), ...out].slice(-60) } : {}) });
   badge(tab, String(list.filter((x) => !list.some((m) => within(x, m))).length || ''), '#e8212e');
+  for (const m of heads) look(m, tab).then(({ parts }) => { if (parts) chain = chain.then(async () => { const l = await found(tab), x = l.find((y) => y.url === m.url && y.doc === m.doc); if (x) { x.parts = parts; await keep(tab, l); } }).catch(() => {}); });
 }
 function remember(tab, m, hidden) {
   chain = chain.then(async () => {
@@ -105,13 +108,11 @@ function remember(tab, m, hidden) {
     if (same) list.splice(list.indexOf(same), 1); // adresi içinden değişen sayfada önceki bölüme dönüldü, yayını yeniden istendi
     if (hidden || m.at < since.get(tab)) return keep(tab, list, [m]);
     // Canlı yayının listesi her yenilemede başka sorguyla istenebilir; ötekileri kuyruktan düşürmesin.
-    const twins = mine.filter((x) => (m.stream ? bare(x.url) === bare(m.url) : m.part && x.part && shape(x) === shape(m))); if (m.stream && twins.length > 2) { m.first = twins[0].first ?? twins[0].at; list.splice(list.indexOf(twins[0]), 1); }
+    const twins = mine.filter((x) => (m.stream ? bare(x.url) === bare(m.url) : m.part && x.part && shape(x) === shape(m))); if (m.stream && twins.length) m.read = true; if (m.stream && twins.length > 2) { m.first = twins[0].first ?? twins[0].at; list.splice(list.indexOf(twins[0]), 1); }
     // Betiğin istediği, adı yalnızca rakamla ayrılan dörtten çok dosya video değil, yayının parçalarıdır.
     if (!m.stream && twins.length > 3) { await chrome.storage.session.set({ [subKey(tab)]: { ...subs, parts: [...subs.parts, shape(m)].slice(-40) } }); return keep(tab, list.filter((x) => !twins.includes(x))); }
     list.push(m); if (list.length > 40) list.splice(Math.max(0, list.findIndex((x) => !x.stream)), 1);
     const past = m.stream ? list.filter((x) => x.at < since.get(tab)) : []; await keep(tab, list.filter((x) => !past.includes(x)), past); // adresi içinden değişen sayfanın yeni videosu geldi
-    // Ana liste kalitelerinden önce istenir. Bir kez okunur ki kaliteler rozette ayrı video sayılmasın.
-    if (m.stream && !twins.length && !mine.some((x) => m.at - x.at < 1500)) look(m, tab).then(({ parts }) => { if (parts) chain = chain.then(async () => { const l = await found(tab), x = l.find((y) => y.url === m.url && y.doc === m.doc); if (x) { x.parts = parts; await keep(tab, l); } }).catch(() => {}); });
   }).catch(() => {});
 }
 /** Sayfanın indirdiği altyazı dosyaları. Adresi yalnızca rakamla ayrılan dörtten çok dosya, yayının birkaç saniyelik altyazı parçalarıdır; onlar alınmaz. */
