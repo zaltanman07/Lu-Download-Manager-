@@ -7,27 +7,6 @@ permissions:
 defaults:
   run: { shell: bash, working-directory: lu-downloader }
 jobs:
-  olcum:
-    runs-on: windows-11-arm
-    timeout-minutes: 8
-    concurrency: { group: lu-gecici-olcum, cancel-in-progress: true }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, architecture: x64 }
-      - run: npm ci --ignore-scripts
-      - run: |
-          cat > olc.js <<'J'
-          const { spawnSync } = require('child_process');
-          const ps = (ad, s) => { const t = Date.now(), r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from('$ProgressPreference="SilentlyContinue";' + s, 'utf16le').toString('base64')], { encoding: 'utf8', timeout: 100000 }); console.log(ad.padEnd(34), String(Date.now() - t).padStart(7), 'ms', r.stdout.trim().slice(0, 200), r.stderr.trim().slice(0, 200)); };
-          console.log(process.arch, process.version);
-          ps('bos', '1'); ps('bos', '1'); ps('mimari', '"$([Environment]::Is64BitProcess) $env:PROCESSOR_ARCHITECTURE"');
-          ps('masaustu', '"[" + [Environment]::GetFolderPath("Desktop") + "] [" + [Environment]::GetFolderPath("Programs") + "] " + $env:USERPROFILE + " " + (Test-Path "$env:USERPROFILE\\Desktop")');
-          ps('bos yolla Get-ChildItem', '@("" | % { Get-ChildItem $_ -Recurse -Filter "Lu Downloader*.lnk" -EA 0 }).Count');
-          ps('bos yolla Get-ChildItem (filtresiz)', '@("" | % { Get-ChildItem $_ -Recurse -EA 0 }).Count');
-          ps('WScript.Shell', '(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath("Programs") + "\\Lu Downloader.lnk").TargetPath');
-          J
-          node olc.js
   kur:
     strategy: { fail-fast: false, matrix: { is: [kurulum, sihirbaz] } }
     name: ${{ matrix.is }}
@@ -45,6 +24,12 @@ jobs:
       - run: |
           npx electron-builder --win --x64 --publish never
           echo "LU_EXE=$(cygpath -m "$PWD")/dist/win-unpacked/Lu Downloader.exe" >> "$GITHUB_ENV"
+      - if: ${{ matrix.is == 'sihirbaz' }}
+        run: npx electron-builder --win nsis --x64 --publish never -c.extraMetadata.version=0.0.1 -c.directories.output=dist-eski -c.nsis.installerLanguages=tr_TR
+      # x64 Node'un başlattığı PowerShell de benzetimle çalışır ve her komutu 42 saniye sürer: denemeler makinenin kendi mimarisindeki Node'la koşar
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, architecture: arm64 }
+      - run: node -p "process.arch"
       - name: Kurulum, kaldırma, magnet, taşınabilir sürüm
         if: ${{ !cancelled() && matrix.is == 'kurulum' }}
         timeout-minutes: 9
@@ -64,7 +49,6 @@ jobs:
         timeout-minutes: 14
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          npx electron-builder --win nsis --x64 --publish never -c.extraMetadata.version=0.0.1 -c.directories.output=dist-eski -c.nsis.installerLanguages=tr_TR
           k=0; node test/sihirbaz.js dist-eski/Lu-Downloader-Kurulum-*.exe ekran || k=1
           node test/guncelleme.js dist-eski/Lu-Downloader-Kurulum-*.exe dist "$(node -p "require('./package.json').version")" || k=1; exit $k
       - name: Sistemin proxy ayarı
