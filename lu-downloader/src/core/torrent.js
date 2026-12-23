@@ -5,18 +5,49 @@ const FSChunkStore = require('fs-chunk-store');
 const parseTorrent = require('parse-torrent');
 const { request, readBody, httpError } = require('./http');
 const { normalize } = require('./http-task');
-const { LuError, sanitizeName, Unique, markWeb, sleep } = require('./util');
+const { LuError, sanitizeName, Unique, markWeb, sleep, steady } = require('./util');
 
 const MAX_FILE = 20e6; // .torrent dosyası bundan büyük olamaz
-let client = null;
+let client = null, idle;
+/** Torrent kalmayınca istemci kapanır: açık kalsa ağın geri kalanına (DHT) boşuna yanıt vermeyi sürdürürdü. */
+function rest() { clearTimeout(idle); idle = setTimeout(() => { if (client && !client.destroyed && !client.torrents.length) client.destroy(); }, TorrentTask.IDLE); idle.unref(); }
 function getClient() {
+  clearTimeout(idle);
   if (!client || client.destroyed) {
-    const WebTorrent = require('webtorrent');
+    const WebTorrent = require('webtorrent'); if (!webSeeds.on) { webSeeds.on = true; webSeeds(require('webtorrent/lib/webconn').prototype); }
     client = new WebTorrent({ maxConns: 80 });
     client.setMaxListeners(100); // aynı anda süren her torrent dinler
     client.on('error', () => {}); // hata ilgili torrentte ele alınır
   }
   return client;
+}
+
+/**
+ * Web kaynağı: parçayı eşlerden değil siteden ister (archive.org torrentlerinde bulunur). Kütüphaneninki adresi kodlamadan yazar;
+ * adında boşluk ya da Türkçe harf olan dosyada istek hiç gitmez, indirme sonsuza dek beklerdi. Proxy'yi de tanımaz.
+ */
+function webSeeds(P) {
+  const end = P.destroy;
+  P.destroy = function () { if (this.ac) this.ac.abort(); return end.call(this); };
+  P.httpRequest = async function (piece, offset, length, done) {
+    const t = this._torrent, from = piece * t.pieceLength + offset, to = from + length, { signal } = (this.ac ||= new AbortController()), code = (p) => p.split(/[\\/]+/).map(encodeURIComponent).join('/');
+    const place = (f) => (t.files.length > 1 ? this.url.replace(/\/*$/, '/') + code(f.path) : this.url.endsWith('/') ? this.url + code(t.name) : this.url), moved = (this.moved ||= new Map()), got = (this.got ||= new Map());
+    const take = async (f) => {
+      const a = Math.max(from - f.offset, 0), b = Math.min(f.length, to - f.offset) - 1, url = place(f), r = await request(moved.get(url) || url, { ...t.web(), signal, headers: { Range: `bytes=${a}-${b}` } });
+      if (r.res.statusCode !== 206 && !(r.res.statusCode === 200 && !a && b === f.length - 1)) { r.res.destroy(); moved.delete(url); throw httpError(r.res); }
+      moved.set(url, r.url); const d = await readBody(r.res, { max: b - a + 1, idle: 30000, total: 18e5 }); if (d.length !== b - a + 1) throw new LuError('incomplete'); return d;
+    };
+    for (let k = 0; ; k++) try {
+      const old = got.get(piece); if (old && old.n > 2 && steady() - old.at < 6e5) throw new LuError('checksum'); // sitedeki dosya torrenttekinden farklı: aynı parçayı durmadan yeniden indirme
+      const all = Buffer.concat(await Promise.all(t.files.filter((f) => f.length && f.offset < to && f.offset + f.length > from).map(take)));
+      got.set(piece, { n: ((old && steady() - old.at < 6e5 && old.n) || 0) + 1, at: steady() }); this.fails = 0; return this.destroyed || done(null, all);
+    } catch (e) {
+      // Hata veren siteye arka arkaya istek gitmesin: her seferinde iki kat, en fazla bir dakika beklenir.
+      if (!this.destroyed && e.code !== 'checksum') { const now = steady(); if (!(this.until > now)) { this.fails = (this.fails || 0) + 1; this.until = now + Math.min(60000, 1000 * 2 ** this.fails); } await sleep(this.until - now, signal).catch(() => {}); }
+      if (this.destroyed) return;
+      if (e.code === 'checksum' || k > 3 || t.wires.length > 1) return done(e); // başka eş varsa parçayı o alsın
+    }
+  };
 }
 
 /** .torrent içeriğini çözer; geçersizse null döner. */
@@ -58,24 +89,24 @@ class TorrentTask {
   }
 
   async run() {
-    const it = this.item, ctx = this.ctx, c = getClient();
-    ctx.useTorrents(c);
+    const it = this.item, ctx = this.ctx;
     it.phase = 'metadata';
-    let t, timer, fail, paths = [];
+    let c, t, timer, fail, paths = [], ready = false;
     // Dosyaları kendi belirlediğimiz temiz yollara yazdır.
     function store(length, o) {
       const { root, rel } = layout(o.files, o.torrent.name), top = ctx.target(it, root);
       paths = rel.map((r) => (r ? path.join(top, r) : top));
       return new FSChunkStore(length, { files: o.files.map((f, i) => ({ path: paths[i], length: f.length, offset: f.offset })), length: o.length });
     }
-    const progress = () => { it.downloaded = Math.min(t.downloaded, t.length || Infinity); it.peers = t.numPeers; it.uploaded = t.uploaded; };
+    const progress = () => { it.peers = t.numPeers; if (!ready) return; it.downloaded = Math.min(t.downloaded, t.length || Infinity); it.uploaded = t.uploaded; }; // denetleme bitmeden sayılan, inenden az görünür
     try {
       const source = await this.source();
       if (this.stopped) throw new LuError('aborted');
+      ctx.useTorrents((c = getClient()));
       await new Promise((resolve, reject) => {
         this.cancel = () => reject(new LuError('aborted'));
         fail = (e) => reject(/duplicate/i.test(e.message) ? new LuError('duplicate', e.message, { fatal: true }) : e.code ? normalize(e) : new LuError('torrent', e.message, { fatal: true }));
-        t = c.add(source, { path: it.dir, store });
+        t = c.add(source, { path: it.dir, store }); t.web = () => ctx.httpOptions();
         t.on('error', fail); c.on('error', fail); this.pace(t);
         t.on('metadata', () => {
           it.phase = 'checking'; it.infoHash = t.infoHash; it.resumable = true;
@@ -85,7 +116,7 @@ class TorrentTask {
           ctx.room(it.dir, t.length - it.downloaded).catch(reject);
           ctx.onBytes(it, 0);
         });
-        t.on('ready', () => { it.phase = null; progress(); ctx.onBytes(it, 0); });
+        t.on('ready', () => { it.phase = null; ready = true; progress(); ctx.onBytes(it, 0); });
         t.on('download', (n) => ctx.onBytes(it, n));
         timer = setInterval(progress, 500);
         t.on('done', resolve);
@@ -93,6 +124,7 @@ class TorrentTask {
       const files = t.files.map((f) => f.length), info = (t.info && t.info.files) || [];
       progress(); it.downloaded = it.size;
       await this.close(t);
+      for (let i = 0; i < files.length; i++) if (files[i] && (await fs.promises.stat(paths[i]).catch(() => ({}))).size !== files[i]) { it.downloaded = 0; throw new LuError('incomplete'); } // inerken silinmiş; yeniden denenince eksiği iner
       for (let i = 0; i < files.length; i++) {
         if (/p/.test(String((info[i] || {}).attr || ''))) await fs.promises.rm(paths[i], { force: true }).catch(() => {}); // parçaları hizalayan dolgu dosyası
         else if (files[i]) await markWeb(paths[i]);
@@ -100,7 +132,7 @@ class TorrentTask {
       }
     } finally {
       clearInterval(timer); it.phase = null; it.peers = 0;
-      if (fail) c.off('error', fail);
+      if (fail) c.off('error', fail); rest();
       if (t && !t.destroyed) { progress(); it.peers = 0; await this.close(t); }
     }
   }
@@ -115,5 +147,6 @@ class TorrentTask {
   close(t) { return Promise.race([new Promise((r) => t.destroy({ destroyStore: false }, r)), sleep(5000)]); }
 }
 
+TorrentTask.IDLE = 30000;
 function shutdownTorrents() { return new Promise((r) => (client && !client.destroyed ? client.destroy(() => r()) : r())); }
 module.exports = { TorrentTask, shutdownTorrents, readTorrent, layout, MAX_FILE };

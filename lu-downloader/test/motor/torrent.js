@@ -49,6 +49,31 @@ t('T9 hız sınırı torrent ile normal indirmenin toplamına uygulanıyor, biri
   m.pause(y.id); m.setSettings({ limitOn: false }); const tor2 = yap('öteki.bin', [{ d: B(6e7) }]), s2 = await es(c, tor2, { uploadLimit: 6e6 }), z = m.items.get(await m.addTorrentFile(yaz(tor2, c))); m.resume(x.id); await bagla(m, tor.hash, s.addr); await bagla(m, tor2.hash, s2.addr);
   await until(() => z.downloaded > 5e6); await hiz([x], 1000); const [p3, z3] = await hiz([x, z], 4000); arasi(p3, 150, 400, 'sınırsız torrentin yanındaki sınırlı'); arasi(z3, 3000, 1e9, 'sınırsız torrent');
 }, 60000);
+/** Dosyaları veren site (web kaynağı). kur(yol, q, r) true dönerse yanıtı o vermiştir. */
+async function site(c, dosyalar, kur = () => false) {
+  const n = [], h = require('http').createServer((q, r) => { const y = decodeURIComponent(q.url); n.push(y); if (kur(y, q, r)) return; const d = dosyalar[y]; if (!d) { r.writeHead(404); return r.end(); } const g = /bytes=(\d+)-(\d+)/.exec(q.headers.range), a = +g[1], e = +g[2]; r.writeHead(206, { 'Content-Range': `bytes ${a}-${e}/${d.length}`, 'Content-Length': e - a + 1 }); r.end(d.subarray(a, e + 1)); });
+  await new Promise((r) => h.listen(0, '127.0.0.1', r)); c(() => { h.closeAllConnections(); h.close(); }); return { n, url: `http://127.0.0.1:${h.address().port}` };
+}
+const koy = async (m, tor, webler, c) => m.items.get(await m.addTorrentFile(yaz({ buf: bencode.encode({ ...bencode.decode(tor.buf), 'url-list': webler }) }, c)));
+t('T10 eşi olmayan torrent web kaynağından iniyor: boşluklu, Türkçe ve özel işaretli adlar, yönlendirme, arada bozulan site', async (c) => {
+  const F = [['bir ş.bin', 3e5], ['alt/iki#2 %20.bin', 2e5], ['a+b&c?.bin', 1e5], ['boş.txt', 0], ['son.bin', 7e4]].map(([p, n]) => ({ path: p.split('/'), d: B(n) })), tor = yap('Çok dosya', F), D = Object.fromEntries(F.map((f) => ['/ayna/Çok dosya/' + f.path.join('/'), f.d])), T = B(3e5), tek = yap('tek dosya.bin', [{ d: T }]); let kotu = true; setTimeout(() => { kotu = false; }, 3000);
+  const s = await site(c, { ...D, '/x/tek dosya.bin': T }, (y, q, r) => { if (y.startsWith('/ilk/')) { r.writeHead(302, { Location: q.url.replace('/ilk/', '/ayna/') }); r.end(); return true; } if (kotu && y.startsWith('/x/')) { r.writeHead(503); r.end(); return true; } return false; });
+  const m = mgr(c), x = await koy(m, tor, [s.url + '/ilk'], c), y = await koy(m, tek, [s.url + '/x/'], c); for (const i of [x, y]) { await settle(m, i.id); assert.equal(i.status, 'completed', JSON.stringify(i.error)); }
+  const oku = (n) => fs.readFileSync(path.join(x.path, n)); assert.ok(oku('bir ş.bin').equals(F[0].d) && oku('alt/iki#2 %20.bin').equals(F[1].d) && oku('a+b&c_.bin').equals(F[2].d) && oku('boş.txt').length === 0 && oku('son.bin').equals(F[4].d) && fs.readFileSync(y.path).equals(T));
+  const ilk = s.n.filter((u) => u.startsWith('/ilk/')).length; assert.ok(ilk <= 16, `yönlendirme her parçada yeniden soruluyor: ${ilk}`); assert.ok(s.n.filter((u) => u.startsWith('/x/')).length < 5 + 15, 'hata veren site dövülüyor');
+}, 40000);
+t('T11 web kaynağındaki dosya torrenttekinden farklıysa aynı parça durmadan yeniden inmiyor, gerisi iniyor', async (c) => {
+  const F = [['a.bin', 2e5], ['b.xml', 1e4], ['c.bin', 2e5]].map(([p, n]) => ({ path: [p], d: B(n) })), tor = yap('arşiv', F), s = await site(c, { '/arşiv/a.bin': F[0].d, '/arşiv/b.xml': B(1e4), '/arşiv/c.bin': F[2].d }), m = mgr(c), x = await koy(m, tor, [s.url + '/'], c);
+  await until(() => x.downloaded >= 41e4 - 65536 * 2); await new Promise((r) => setTimeout(r, 3000)); assert.equal(x.status, 'downloading'); const b = s.n.filter((u) => u.endsWith('b.xml')).length; assert.ok(b <= 6, `bozuk parça ${b} kez istendi`);
+}, 30000);
+t('T12 inerken silinen klasör tamamlandı sayılmıyor, yeniden iniyor; denetlenirken duraklatınca inen sıfır görünmüyor; iş bitince ağdan çıkılıyor', async (c) => {
+  const { TorrentTask } = require('../../src/core/torrent'), eski = TorrentTask.IDLE; TorrentTask.IDLE = 1000; c(() => { TorrentTask.IDLE = eski; });
+  const F = [{ path: ['1.bin'], d: B(6e6) }, { path: ['2.bin'], d: B(6e6) }], tor = yap('albüm', F), s = await es(c, tor, { uploadLimit: 4e6 }), m = mgr(c), x = m.items.get(await m.addTorrentFile(yaz(tor, c))); await bagla(m, tor.hash, s.addr); await until(() => x.downloaded > 3e6);
+  m.pause(x.id); await until(() => !m.tasks.size); const n = x.downloaded; m.resume(x.id); await until(() => x.phase === 'checking' || x.downloaded > n); m.pause(x.id); await until(() => !m.tasks.size); assert.ok(x.downloaded > 0, 'inen kısım sıfır görünüyor'); m.resume(x.id); await bagla(m, tor.hash, s.addr); await until(() => x.downloaded > n);
+  const WIN = process.platform === 'win32'; if (WIN) { m.pause(x.id); await until(() => !m.tasks.size); } fs.rmSync(x.path, { recursive: true, force: true }); if (WIN) m.resume(x.id); const say = setInterval(() => { const T = m.torrentClient.torrents.find((q) => q.infoHash === tor.hash); if (T && !T.numPeers) T.addPeer(s.addr); }, 300); c(() => clearInterval(say));
+  await until(() => x.status === 'completed' || x.status === 'error', 45000); assert.equal(x.status, 'completed'); clearInterval(say); assert.deepEqual(agac(m), ['Torrent/albüm/1.bin', 'Torrent/albüm/2.bin']); assert.ok(fs.readFileSync(path.join(x.path, '1.bin')).equals(F[0].d) && fs.readFileSync(path.join(x.path, '2.bin')).equals(F[1].d));
+  await until(() => m.torrentClient.destroyed, 45000);
+}, 90000);
 // Şifreli FTP: pip install pyftpdlib pyOpenSSL
 const PY = ['python3', 'python'].find((p) => spawnSync(p, ['-c', 'import pyftpdlib, OpenSSL']).status === 0), ftp = need(PY, 'pyftpdlib kurulu değil');
 async function ftps(clean, implicit, ek = {}) {
