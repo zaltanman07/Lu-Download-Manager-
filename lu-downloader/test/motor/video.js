@@ -1,7 +1,7 @@
 'use strict';
 // Video indirme: şifreli HLS, DASH, düz dosya; duraklatma, ani kapanma, ölen bağlantı
 const { t, go, until, fs, tmp, kesinti, WIN } = require('./ortak'); const os = require('os'); const assert = require('assert'); const path = require('path'); const { spawnSync } = require('child_process');
-const { hazirla, yayin, canli, mgr, bitti, bak, dosya, ok, kareler, Y, HAVUZ } = require('./yayin');
+const { hazirla, yayin, canli, mgr, bitti, bak, dosya, ok, kareler, Y, HAVUZ, araclar } = require('./yayin');
 
 t('V1 şifreli HLS, ayrı ses, altyazı', async (c) => { const s = await yayin(c), m = mgr(c); const o = await m.inspectMedia({ url: s.url + '/ana.m3u8', headers: {} }); assert.deepEqual(o.heights.map((h) => h.height), [720, 360]); assert.ok(o.heights[0].size > 0, 'boyut tahmini yok'); assert.deepEqual(o.subtitles, ['tr']);
   const it = await bitti(m, m.add({ url: s.url + '/ana.m3u8', media: { quality: 'best', subs: 'tr' } })); ok(it); const b = bak(it.path); assert.equal(b.h, 720); assert.ok(b.tur.includes('audio'), JSON.stringify(b)); assert.ok(Math.abs(b.sure - 12) < 0.5); assert.deepEqual(dosya(m).sort(), ['Video/' + it.name, 'Video/' + it.name.replace('.mp4', '.srt')]); console.log('        ', it.name, it.size); }, 80000);
@@ -19,6 +19,12 @@ t('V33 seçilen tarayıcının çerezleri okunamıyor: giriş istemeyen video yi
   const s = await yayin(c, { route: (q, r) => { if (!/^\/uye/.test(q.url)) return false; r.writeHead(403); r.end(); return true; } }), m = mgr(c, { cookiesBrowser: 'vivaldi' });
   const o = await m.inspectMedia({ url: s.url + '/ana.m3u8', headers: {} }); assert.deepEqual(o.heights.map((h) => h.height), [720, 360]);
   const it = await bitti(m, m.add({ url: s.url + '/film.mp4', kind: 'media' })); ok(it); const b = await bitti(m, m.add({ url: s.url + '/uye.m3u8', kind: 'media' })); assert.deepEqual([b.status, b.error.code], ['error', 'cookies']);
+}, 60000);
+t('V34 giriş yapmayana düşük kalite veren sitede oturum baştan kullanılıyor, geçersizse onsuz iniyor', async (c) => {
+  const gelen = [], s = await yayin(c, { route: (q, r) => { const u = new URL(q.url, 'http://x'); if (!/bilibili/.test(u.hostname)) return false; const k = q.headers.cookie || ''; gelen.push(k || '-'); if (/eski/.test(k)) { r.writeHead(403); r.end(); return true; } const b = fs.readFileSync(path.join(Y, /yeni/.test(k) ? 'film.mp4' : 'kucuk.mp4')); r.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': b.length }); r.end(b); return true; } });
+  assert.equal(spawnSync(araclar().ffmpeg, ['-loglevel', 'error', '-y', '-i', path.join(Y, 'film.mp4'), '-t', '2', '-s', '160x90', path.join(Y, 'kucuk.mp4')]).status, 0); const m = mgr(c, { proxyMode: 'manual', proxy: s.url }), jar = (value) => [{ name: 'SESSDATA', value, domain: 'bilibili.com', hostOnly: false, path: '/', secure: false }];
+  const al = async (value) => { gelen.length = 0; const it = await bitti(m, m.add({ url: 'http://www.bilibili.com/film-' + value + '.mp4', kind: 'media', ...(value ? { jar: jar(value) } : {}) })); ok(it); return bak(it.path).h; };
+  assert.equal(await al('yeni'), 720); assert.ok(gelen.length && gelen.every((x) => /yeni/.test(x)), gelen.join()); assert.equal(await al('eski'), 90); assert.ok(gelen.some((x) => /eski/.test(x)) && gelen.includes('-'), gelen.join()); assert.equal(await al(''), 90);
 }, 60000);
 t('V10 eksik parça: önce uyar, sürdürünce eksik indir', async (c) => { const s = await yayin(c, { route: (q, r) => { if (/v360-03/.test(q.url)) { r.writeHead(404); r.end(); return true; } return false; } }), m = mgr(c), id = m.add({ url: s.url + '/ana.m3u8', media: { quality: '360' } }); let it = await bitti(m, id); assert.deepEqual([it.status, it.error && it.error.code], ['error', 'fragment'], JSON.stringify(it.error)); m.resume(id); it = await bitti(m, id); ok(it); }, 100000);
 t('V11 sunucu yarıda ölürse kendiliğinden yeniden dener', async (c) => { let dead = false; const s = await yayin(c, { delay: 200, route: (q, r) => { if (dead) { r.destroy(); return true; } return false; } }), m = mgr(c, { connections: 1 }), id = m.add({ url: s.url + '/ana.m3u8', media: { quality: '360' } }), it = m.items.get(id); await until(() => it.downloaded > 2e5, 40000); dead = true; await until(() => it.retryAt || it.status === 'error', 70000); assert.equal(it.status, 'queued', JSON.stringify(it.error)); dead = false; it.retryAt = 1; m.pump(); await bitti(m, id); ok(it); }, 120000);
@@ -137,16 +143,17 @@ t('V28 uygulama canlı yayın kaydederken çökerse kayıt kaybolmuyor, arkada t
 async function kesip(is, url, yer, kes = 'p', bak = () => {}) {
   const kok = tmp('lu-kap-'), arac = path.join(kok, 'veri/araclar'); fs.mkdirSync(arac, { recursive: true }); for (const f of fs.readdirSync(HAVUZ)) try { fs.linkSync(path.join(HAVUZ, f), path.join(arac, f)); } catch { fs.copyFileSync(path.join(HAVUZ, f), path.join(arac, f)); }
   try {
-    const x = await kesinti(is, kok, url, yer, kes, { YAZ: '1' });
+    const x = await kesinti(is, kok, url, yer, kes, { YAZ: '1' }); if (yer[0]) assert.equal(x.ilk.sonuc, undefined, 'istenen işlem olmadı, kesilmedi: ' + yer);
     return { islemler: x.ilk.islemler, yer: `${kes}: ${x.yer}`, files: x.sonuc.files.map(([f, h]) => path.basename(f) + ' ' + h).sort(), items: x.sonuc.items.map((i) => [i.name, i.status, i.extras.map((f) => path.basename(f))]), ek: bak(x.sonuc) };
   } finally { fs.rmSync(kok, { recursive: true, force: true, maxRetries: 10 }); }
 }
-/** Dosyanın yerine konduğu işlemden bu kadar uzakta verilen türden kesintiler; ikinci kesinti toparlanırken rastgele bir işlemde gelir. */
-const cevre = (l, uzak) => { const yer = l.findIndex((x) => /rename .*\.mp4$/.test(x)) + 1; assert.ok(yer > 5, l.join()); return uzak.flatMap(([x, ...kes]) => kes.map((k) => (k.length > 1 ? [[yer + x, 1 + Math.floor(Math.random() * 12)], k] : [[yer + x], k]))); };
+/** Verilen işlemden (KONUR: dosya yerine konuyor, BITTI: inen kayıt diske işleniyor) bu kadar sonra, verilen türden kesintiler; ikincisi toparlanırken rastgele bir işlemde gelir.
+ * Yer adla söylenir: indirme sürerken yapılan ara kayıtların sayısı makinenin hızına göre değişir. */
+const KONUR = 'rename .*\\.mp4$', BITTI = 'datasync v-.*\\.mp4$', cevre = (uzak) => uzak.flatMap(([ad, x, ...kes]) => kes.map((k) => [[`${ad}+${x}`, ...(k.length > 1 ? [1 + Math.floor(Math.random() * 12)] : [])], k]));
 const uc = (isler, f) => Promise.all([0, 1, 2].map(async () => { while (isler.length) await f(...isler.shift()); }));
 t('V31 video yerine konurken program kapanıyor ya da elektrik kesiliyor: kopyası, artığı kalmıyor', async (c) => {
   const s = await yayin(c), tam = await kesip('video', s.url, [0]); assert.deepEqual(tam.items, [['Film.mp4', 'completed', ['Film.srt']]]); assert.equal(tam.files.length, 2);
-  await uc(cevre(tam.islemler, [[0, 'p', 'e'], [1, 'p', 'e', 'pe'], [2, 'p', 'ep'], [4, 'p', 'e', 'pp'], [7, 'p', 'e', 'ee']]), async (yer, kes) => { const x = await kesip('video', s.url, yer, kes); assert.deepEqual([x.items, x.files], [tam.items, tam.files], x.yer); });
+  await uc(cevre([[KONUR, 0, 'p', 'e'], [KONUR, 1, 'p', 'e', 'pe'], [KONUR, 2, 'p', 'ep'], [KONUR, 4, 'p', 'e', 'pp'], [KONUR, 7, 'p', 'e', 'ee']]), async (yer, kes) => { const x = await kesip('video', s.url, yer, kes); assert.deepEqual([x.items, x.files], [tam.items, tam.files], x.yer); });
 }, 120000);
 t('V32 canlı yayının kaydı biterken program kapanıyor ya da elektrik kesiliyor: bir daha inmeyecek kayıt kurtuluyor', async (c) => {
   const kayit = async (yer, kes) => {
@@ -154,6 +161,6 @@ t('V32 canlı yayının kaydı biterken program kapanıyor ya da elektrik kesili
     try { const x = await kesip('canli', s.url, yer, kes, (r) => [r.files.length, kareler(r.items[0].path)]); return { ...x, parca: new Set(s.parca).size, yeniden: s.hits.filter((u) => u === '/canli.m3u8').length }; } finally { clearInterval(bitir); }
   };
   const tam = await kayit([0]); assert.deepEqual(tam.items, [['Maç.mp4', 'completed', []]]); assert.ok(tam.ek[1] > 80, `${tam.ek[1]} kare`);
-  await uc(cevre(tam.islemler, [[-4, 'p', 'e'], [0, 'e'], [1, 'p', 'e', 'pe', 'ep'], [2, 'pe', 'ee'], [3, 'e', 'pp'], [6, 'p', 'e']]), async (yer, kes) => { const x = await kayit(yer, kes); assert.deepEqual([x.items, x.ek[0], x.yeniden], [tam.items, 1, tam.yeniden], x.yer); assert.ok(x.ek[1] > 80, `${x.yer}: ${x.ek[1]} kare kaldı`); });
+  await uc(cevre([[BITTI, 0, 'p', 'e'], [KONUR, 0, 'e'], [KONUR, 1, 'p', 'e', 'pe', 'ep'], [KONUR, 2, 'pe', 'ee'], [KONUR, 3, 'e', 'pp'], [KONUR, 6, 'p', 'e']]), async (yer, kes) => { const x = await kayit(yer, kes); assert.deepEqual([x.items, x.ek[0], x.yeniden], [tam.items, 1, tam.yeniden], x.yer); assert.ok(x.ek[1] > 80, `${x.yer}: ${x.ek[1]} kare kaldı`); });
 }, 150000);
 hazirla({ uzun: true }).then(() => go(4));

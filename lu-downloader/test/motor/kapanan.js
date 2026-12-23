@@ -1,8 +1,9 @@
 'use strict';
 // kapanma.js'in ve video.js'in çocuğu: bir işi yaparken N'inci dosya işleminden hemen önce kendini öldürür; N=0 ise öldürmez, işlem sayısını yazar (YAZ=1: işlemlerin adını da).
-// "devam" işi aynı klasörü yeniden açar, her şey bitince sonucu yazar; N verilirse toparlanırken o da ölür. ELEKTRIK=1: önce, diske işlenmemiş yerleri sıfırlar. ACILIS=k: bilgisayar k. kez yeniden açılmış görünür.
+// "devam" işi aynı klasörü yeniden açar, her şey bitince sonucu yazar; N verilirse toparlanırken o da ölür. ELEKTRIK=1: önce, diske işlenmemiş yerleri sıfırlar. ACILIS=k: bilgisayar k. kez yeniden açılmış görünür. N, ad+x biçiminde de verilir: adı uyan ilk işlemden x sonraki (0: kendisi).
 const fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto');
-const [is, kok, url, n] = process.argv.slice(2), N = Number(n), K = (p) => path.basename(String(p)), { writeSync, writeFileSync, renameSync } = fs;
+const [is, kok, url, n] = process.argv.slice(2), K = (p) => path.basename(String(p)), { writeSync, writeFileSync, renameSync } = fs;
+let [, isaret, uzak] = /^(.+)\+(\d+)$/.exec(n) || [], N = isaret ? -1 : Number(n);
 const kirli = new Map(), kirlet = (p, bas, son) => { p = String(p); if (!kirli.has(p)) kirli.set(p, []); kirli.get(p).push([bas, son]); }; // dosya -> diske işlenmemiş aralıklar
 const silindi = (a) => { for (const k of [...kirli.keys()]) if (k === String(a) || k.startsWith(a + path.sep)) kirli.delete(k); }, tasindi = (a, b) => { for (const [k, v] of [...kirli]) if (k === String(a) || k.startsWith(a + path.sep)) { kirli.delete(k); kirli.set(b + k.slice(String(a).length), v); } };
 const no = (st) => { try { return st().ino; } catch { return -1; } }, uyu = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -18,7 +19,7 @@ if (is === 'devam' && process.env.ELEKTRIK) {
   }
 }
 else if (is === 'devam') try { for (const [p, l] of JSON.parse(fs.readFileSync(path.join(kok, 'kirli.json'), 'utf8'))) kirli.set(p, l); } catch {} // yalnızca program kapanmıştı: diske işlenmemiş yerler hâlâ bellekte
-let k = 0; const say = (ad) => { if (process.env.YAZ) writeSync(2, `${k + 1}. ${ad}\n`); if (++k !== N) return; writeFileSync(path.join(kok, 'kirli.json'), JSON.stringify([...kirli])); writeSync(2, `${k}. ${ad}`); process.kill(process.pid, 'SIGKILL'); for (;;); };
+let k = 0; const say = (ad) => { if (process.env.YAZ) writeSync(2, `${k + 1}. ${ad}\n`); k++; if (isaret && new RegExp(isaret).test(ad)) { N = k + Number(uzak); isaret = ''; } if (k !== N) return; writeFileSync(path.join(kok, 'kirli.json'), JSON.stringify([...kirli])); writeSync(2, `${k}. ${ad}`); process.kill(process.pid, 'SIGKILL'); for (;;); };
 if (is !== 'devam' || N) {
   for (const f of ['writeFile', 'rename', 'rm', 'unlink', 'mkdir', 'truncate', 'copyFile', 'cp', 'rmdir', 'appendFile']) {
     const asil = fs.promises[f]; fs.promises[f] = function (...a) { say(`${f} ${K(a[0])}`); const p = asil.apply(this, a); return f === 'rename' ? p.then((x) => { tasindi(a[0], a[1]); return x; }) : f === 'rm' || f === 'unlink' ? p.then((x) => { silindi(a[0]); return x; }) : f === 'cp' || (f === 'writeFile' && !(a[2] || {}).flush) ? p.then((x) => { kirlet(f === 'cp' ? a[1] : a[0], 0); return x; }) : p; };
