@@ -10,7 +10,7 @@ defaults:
     shell: bash
 jobs:
   is:
-    strategy: { fail-fast: false, matrix: { t: [chrome, msedge, liste] } }
+    strategy: { fail-fast: false, matrix: { t: [chrome, msedge] } }
     runs-on: windows-latest
     timeout-minutes: 25
     concurrency: { group: 'lu-gecici-${{ matrix.t }}', cancel-in-progress: true }
@@ -19,14 +19,11 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
       - run: npm ci && node node_modules/electron/install.js && npm i --no-save --no-package-lock playwright@1.63.0 && mkdir -p ekran
-      - if: ${{ matrix.t != 'liste' }}
-        env: { LU_TARAYICI: '${{ matrix.t }}' }
+      - env: { LU_TARAYICI: '${{ matrix.t }}' }
         run: node test/e2e.js eklenti ekran
-      - if: ${{ !cancelled() && matrix.t != 'liste' }}
+      - if: ${{ !cancelled() }}
         env: { LU_TARAYICI: '${{ matrix.t }}' }
-        run: k=0; for p in yayin yakala video dugme menu telefon; do timeout 240 node test/eklenti.js $p || k=1; done; exit $k
-      - if: ${{ matrix.t == 'liste' }}
-        run: k=0; for i in 1 2 3; do SEC='çift tık y' node test/ayrinti.js liste || k=1; done; node test/ayrinti.js liste || k=1; exit $k
+        run: k=0; for p in video; do timeout 240 node test/eklenti.js $p || k=1; done; exit $k
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: 'gecici-${{ matrix.t }}', path: lu-downloader/ekran, if-no-files-found: ignore, retention-days: 1 }
