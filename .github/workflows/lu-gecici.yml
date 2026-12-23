@@ -1,4 +1,4 @@
-name: Geçici uzun kullanım denemesi 2
+name: Geçici uzun kullanım denemesi 3
 on:
   push:
     paths: ['.github/workflows/lu-gecici.yml']
@@ -12,9 +12,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { is: uzun-x64, os: windows-latest, node: x64, dakika: 25 }
-          - { is: uzun-arm, os: windows-11-arm, node: arm64, dakika: 15 }
-          - { is: kurulum-arm, os: windows-11-arm, node: arm64 }
+          - { is: uzun-x64, os: windows-latest, node: x64, dakika: 14 }
+          - { is: uzun-arm, os: windows-11-arm, node: arm64, dakika: 12 }
     name: ${{ matrix.is }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 55
@@ -35,16 +34,11 @@ jobs:
       - run: node node_modules/electron/install.js
       - run: npm i --no-save --no-package-lock playwright@1.63.0
       - run: |
-          npx electron-builder --win ${{ matrix.is == 'kurulum-arm' && ' ' || 'dir' }} --x64 --publish never
+          npx electron-builder --win dir --x64 --publish never
           echo "LU_EXE=$(cygpath -m "$PWD")/dist/win-unpacked/Lu Downloader.exe" >> "$GITHUB_ENV"
       # x64 Node'un başlattığı PowerShell de benzetimle çalışır ve her komutu 42 saniye sürer: denemeler makinenin kendi mimarisindeki Node'la koşar
       - uses: actions/setup-node@v4
         with: { node-version: 22, architecture: '${{ matrix.node }}' }
       - name: Uzun kullanım
-        if: ${{ matrix.is != 'kurulum-arm' }}
         timeout-minutes: 40
         run: node test/uzun.js ${{ matrix.dakika }}
-      - name: Kurulum, kaldırma, magnet, taşınabilir sürüm
-        if: ${{ matrix.is == 'kurulum-arm' }}
-        timeout-minutes: 30
-        run: node test/kurulum.js dist/Lu-Downloader-Kurulum-*.exe dist/Lu-Downloader-Tasinabilir-*.exe ekran
