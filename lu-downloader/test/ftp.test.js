@@ -1,0 +1,58 @@
+'use strict';
+// FTP: sürdürme, kesilme, huysuz sunucular. Sunucu küçük ve ayarlanabilir; gerçek sunucuyla deneme test/motor/torrent.js'te.
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), net = require('net'), crypto = require('crypto');
+const { manager, until, settle } = require('./helpers');
+const D = crypto.randomBytes(6e6), S = D.length;
+
+/** cfg: dosyalar { yol: Buffer }, hiz (bayt/sn), ev (girince açılan klasör), once(komut, değer, yanıtla, soket): doğruysa komutu o yanıtlamıştır */
+async function ftpd(cfg) {
+  const st = { ev: '/', giden: 0, soketler: new Set(), komutlar: [], ...cfg }, tut = (k) => { st.soketler.add(k); k.on('close', () => st.soketler.delete(k)); k.on('error', () => {}); };
+  const srv = net.createServer((k) => {
+    tut(k); let bas = 0, veri = null, bekleyen = null, kalan = ''; const de = (x) => k.destroyed || k.write(x + '\r\n'); de('220 merhaba');
+    const komut = (satir) => {
+      const [, c, d = ''] = /^(\S+)\s?(.*)$/.exec(satir) || ['', '', '']; st.komutlar.push(satir); if (st.once && st.once(c, d, de, k)) return;
+      const dosya = st.dosyalar[d.startsWith('/') ? d : st.ev + '/' + d];
+      if (c === 'USER') return de('230 girildi'); if (['TYPE', 'STRU', 'OPTS'].includes(c)) return de('200 oldu'); if (c === 'PWD') return de(`257 "${st.ev}"`);
+      if (c === 'SIZE') return de(dosya ? '213 ' + dosya.length : '550 yok'); if (c === 'REST') { bas = Number(d); return de('350 devam'); } if (c === 'QUIT') { de('221 güle güle'); return k.end(); }
+      if (c === 'EPSV') { const v = net.createServer((x) => { tut(x); veri = x; v.close(); if (bekleyen) bekleyen(); }); return v.listen(0, '127.0.0.1', () => de(`229 (|||${v.address().port}|)`)); }
+      if (c !== 'RETR') return de('502 bilinmiyor'); if (!dosya) return de('550 yok');
+      de('150 geliyor'); const x0 = bas; bas = 0;
+      const gonder = () => { const x = veri, t0 = Date.now(); veri = bekleyen = null; let p = x0; const it = () => { while (!x.destroyed) { if (p >= dosya.length) { x.end(); return de('226 bitti'); } if (st.hiz && p - x0 > ((Date.now() - t0) / 1000) * st.hiz) return setTimeout(it, 10); const c = dosya.subarray(p, p + 32768); p += c.length; st.giden += c.length; if (!x.write(c)) return x.once('drain', it); } }; it(); };
+      if (veri) gonder(); else bekleyen = gonder;
+    };
+    k.on('data', (b) => { kalan += b; for (let i; (i = kalan.indexOf('\r\n')) >= 0; ) { const s = kalan.slice(0, i); kalan = kalan.slice(i + 2); komut(s); } });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r)); st.url = `ftp://127.0.0.1:${srv.address().port}`; st.kapat = () => { for (const x of st.soketler) x.destroy(); srv.close(); }; return st;
+}
+async function ile(cfg, run) { const s = await ftpd({ dosyalar: { '/a.zip': D }, hiz: 6e6, ...cfg }), m = manager({ retries: 2 }); try { await run(s, m); } finally { await m.close(); s.kapat(); fs.rmSync(m.root, { recursive: true, force: true, maxRetries: 5 }); } }
+async function yarim(s, m) { const id = m.add({ url: s.url + '/a.zip' }), it = m.items.get(id); await until(() => it.downloaded > 2e6); m.pause(id); await until(() => !m.tasks.size); s.giden = 0; return { id, it, vardi: it.downloaded }; }
+const son = async (m, it, ms = 12000) => { await until(() => ['completed', 'error'].includes(it.status) && !it.phase, ms); return it; };
+const dogru = (it, d) => { assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.ok(fs.readFileSync(it.path).equals(d), 'dosya bozuk'); };
+
+test('SIZE yanıtsız kalınca (bağlantı koptu, sunucu meşgul) inen kısım atılmıyor', () => Promise.all([(d, k) => k.destroy(), (d) => d('450 meşgul'), (d) => d('550 şu an yok')].map((ne) => ile({}, async (s, m) => {
+  const { id, it, vardi } = await yarim(s, m); let n = 0; s.once = (c, d, de, k) => c === 'SIZE' && !n++ && (ne(de, k), true);
+  m.resume(id); dogru(await son(m, it), D); assert.ok(s.giden < S - vardi + 3e5, `inen ${vardi}, yeniden gönderilen ${s.giden}`);
+}))));
+
+test('ortadan başlatamayan sunucuda sürdürünce baştan iniyor', () => ile({}, async (s, m) => {
+  const { id, it } = await yarim(s, m); s.once = (c, d, de) => c === 'REST' && (de('502 yok'), true); m.resume(id); dogru(await son(m, it), D);
+}));
+
+test('REST komutuna "olur" deyip yine baştan gönderen sunucuda dosya sınırsız büyümüyor', () => ile({}, async (s, m) => {
+  const { id, it } = await yarim(s, m); s.once = (c, d, de) => c === 'REST' && (de('350 olur'), true); m.resume(id); dogru(await son(m, it), D);
+}));
+
+test('duraklatılınca aynı boyda başka içerikle değişen dosya eskisine karışmıyor', () => ile({}, async (s, m) => {
+  const { id, it } = await yarim(s, m), yeni = (s.dosyalar['/a.zip'] = crypto.randomBytes(S)); m.resume(id); dogru(await son(m, it), yeni);
+}));
+
+test('sunucuda büyümeyi sürdüren dosya sonsuza dek yeniden indirilmiyor', () => ile({}, async (s, m) => {
+  let n = 2e6; s.once = (c, d, de) => { if (c !== 'SIZE') return false; de('213 ' + n); s.dosyalar['/a.zip'] = D.subarray(0, (n += 40000)); return true; };
+  const it = m.items.get(m.add({ url: s.url + '/a.zip' })); await son(m, it, 6000); dogru(it, D.subarray(0, it.size)); assert.ok(it.size >= 2e6);
+}));
+
+test('disk yazmayı bölünce dosya bozulmuyor', () => ile({ hiz: 0 }, async (s, m) => {
+  const { open } = fs.promises; let n = 0; fs.promises.open = async (...a) => { const f = await open(...a), { write } = f; if (/lupart$/.test(a[0])) f.write = (b, o, l, p) => write.call(f, b, o, ++n % 7 === 0 && l > 10 ? l >> 1 : l, p); return f; };
+  try { dogru(await settle(m, m.add({ url: s.url + '/a.zip' })), D); assert.ok(n > 7); } finally { fs.promises.open = open; }
+}));
+

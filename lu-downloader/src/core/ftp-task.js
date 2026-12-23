@@ -3,8 +3,8 @@ const fs = require('fs');
 const path = require('path');
 const { Writable } = require('stream');
 const ftp = require('basic-ftp');
-const { LuError, sleep, sanitizeName } = require('./util');
-const { normalize } = require('./http-task');
+const { LuError, sleep, sanitizeName, partSize } = require('./util');
+const { normalize, writeAll } = require('./http-task');
 
 const plain = (s) => { try { return decodeURIComponent(s); } catch { return s; } }; // "100%.zip" gibi kaçışsız yazılmış adlar
 
@@ -17,21 +17,24 @@ async function tail(file, end) {
 
 /** FTP / FTPS: tek bağlantı, kaldığı yerden devam eder. */
 class FtpTask {
-  constructor(item, ctx) { this.item = item; this.ctx = ctx; this.abort = new AbortController(); this.client = null; this.safe = null; this.tls = false; }
+  constructor(item, ctx) { this.item = item; this.ctx = ctx; this.abort = new AbortController(); this.client = null; this.safe = null; this.tls = false; this.norest = false; }
   stop() { this.abort.abort(); if (this.client) this.client.close(); }
 
   async run() {
-    for (let attempt = 1; ; attempt++) {
-      const before = this.item.downloaded;
+    const it = this.item;
+    for (let attempt = 1, best = it.downloaded; ; attempt++) {
       try { return await this.once(); }
       catch (e) {
         if (this.abort.signal.aborted) throw new LuError('aborted');
         // Sunucu şifreli bağlantı istiyor: hemen TLS ile yeniden bağlan.
-        if (e instanceof ftp.FTPError && !this.tls && !/^ftps:/i.test(this.item.url) && /\b(tls|ssl)\b|encrypt|secure/i.test(e.message)) { this.tls = true; attempt = 0; continue; }
+        if (e instanceof ftp.FTPError && !this.tls && !/^ftps:/i.test(it.url) && /\b(tls|ssl)\b|encrypt|secure/i.test(e.message)) { this.tls = true; attempt = 0; continue; }
+        // Sunucu ortadan başlatamıyor ya da dosya bu arada değişmiş: karıştırma, baştan indir.
+        const norest = e instanceof ftp.FTPError && e.code >= 500 && e.code <= 504;
+        if (!it.renewed && (e.code === 'differs' || (norest && this.from))) { it.downloaded = 0; this.norest ||= norest; attempt--; continue; }
         const err = e instanceof ftp.FTPError
           ? new LuError(e.code === 530 ? 'auth' : 'ftp', e.message, { fatal: [530, 550, 553].includes(e.code) })
           : normalize(e);
-        if (this.item.downloaded > before) attempt = 1;
+        if (it.downloaded > best) { best = it.downloaded; attempt = 1; }
         if (err.fatal || attempt > this.ctx.retries) throw err;
         await sleep(Math.min(20000, 500 * 2 ** attempt), this.abort.signal);
       } finally { if (this.client) this.client.close(); }
@@ -44,7 +47,7 @@ class FtpTask {
   written() { return this.fh ? { segments: [], downloaded: this.item.downloaded } : null; }
 
   async once() {
-    const it = this.item;
+    const it = this.item; this.from = 0;
     const u = new URL(it.url);
     const saved = this.ctx.httpOptions(it).authFor(u.host), remote = plain(u.pathname), user = plain(u.username), pass = plain(u.password);
     if (/[\r\n\0]/.test(remote + user + pass)) throw new LuError('url', null, { fatal: true }); // adrese gizlenmiş ikinci bir komut
@@ -58,21 +61,22 @@ class FtpTask {
       // ftp:// adresinde şifreleme zaten vaat edilmez; sunucunun kendi imzaladığı sertifika da düz metinden iyidir.
       ...(ftps ? {} : { secureOptions: { rejectUnauthorized: false } }),
     });
-    const size = await c.size(remote).catch(() => -1);
-    const fresh = !it.partPath || !it.downloaded || it.size !== size;
-    if (fresh && it.renewed && it.partPath && it.downloaded) throw new LuError('differs', null, { fatal: true }); // yeni bağlantı başka bir dosyayı gösteriyor, inen kısım kalsın
-    if (fresh) {
-      Object.assign(it, { size, resumable: true, downloaded: 0, segments: [] });
+    const ask = (p) => c.size(p).catch((e) => { if (c.closed) throw e; return -1; }); // -1: sunucu boyutu söylemiyor
+    let size = await ask(remote);
+    const had = it.partPath && it.downloaded;
+    if (size < 0 && had) size = it.size; // o an yanıt alınamadı diye yarım dosya atılmaz
+    if (had && it.renewed && it.size !== size) throw new LuError('differs', null, { fatal: true }); // yeni bağlantı başka bir dosyayı gösteriyor, inen kısım kalsın
+    const start = had && it.size === size ? Math.max(0, Math.min(await partSize(it.partPath), it.downloaded)) : 0;
+    if (!start) {
+      Object.assign(it, { size, resumable: !this.norest, downloaded: 0, segments: [] }); delete it.renewed;
       await this.ctx.onMeta(it, { name: sanitizeName(path.posix.basename(remote)), type: '' });
     }
-    const st = fresh ? null : await fs.promises.stat(it.partPath).catch(() => null);
-    const start = st ? Math.min(st.size, it.downloaded) : 0;
     it.downloaded = start;
-    // Bağlantısı değiştirilmişse biraz geriden başlanır; gelen, diskte duranla aynı değilse dosya başkadır.
-    const known = it.renewed && start ? await tail(it.partPath, start) : Buffer.alloc(0);
-    if (!known.length) delete it.renewed;
     this.safe = { segments: [], downloaded: start };
-    if (size > 0 && start === size && !known.length) return;
+    if (size > 0 && start === size && !it.renewed) return;
+    // Biraz geriden başlanır; gelen, diskte duranla aynı değilse dosya başkadır ya da sunucu istenen yerden başlamıyordur.
+    const known = start ? await tail(it.partPath, start) : Buffer.alloc(0);
+    this.from = start - known.length;
     const fh = (this.fh = await fs.promises.open(it.partPath, start ? 'r+' : 'w'));
     let pos = start, back = known.length;
     try {
@@ -86,20 +90,20 @@ class FtpTask {
               back -= n; chunk = chunk.subarray(n); if (!back) delete it.renewed; if (!chunk.length) return;
             }
             for (const l of this.ctx.limiters) if (l.rate) await l.take(chunk.length, this.abort.signal);
-            await fh.write(chunk, 0, chunk.length, pos);
+            await writeAll(fh, chunk, chunk.length, pos);
             pos += chunk.length;
             it.downloaded = pos;
             this.ctx.onBytes(it, chunk.length);
           })().then(() => cb(), cb);
         },
       });
-      await c.downloadTo(sink, remote, start - known.length);
+      await c.downloadTo(sink, remote, this.from);
     } finally {
       this.fh = null;
       if (pos !== size) await fh.datasync().catch(() => {});
       await fh.close();
     }
-    if (size >= 0 && pos !== size) throw new LuError('incomplete');
+    if (pos < size) throw new LuError('incomplete'); // fazlası: dosya sunucuda bu arada büyümüş
     it.size = pos;
   }
 }
