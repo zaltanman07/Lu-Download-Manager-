@@ -12,8 +12,10 @@ $sira = @(
   @{ ad = 'yetki'; komut = 'whoami /groups | findstr /c:"S-1-5-32-544" & node -e "const {sparse}=require(''./src/core/util''),fs=require(''fs''),f=require(''os'').tmpdir()+''/seyrek.bin'';fs.writeFileSync(f,'''');sparse.mark(f).then((ok)=>console.log(''seyrek isareti:'',ok))"' },
   @{ ad = 'kurulum'; komut = "node test/kurulum.js `"$Kur`" `"$Tas`"" },
   @{ ad = 'arayuz'; komut = "set `"LU_EXE=$Exe`" & node test/e2e.js arayuz" },
-  @{ ad = 'motor'; komut = 'node test/motor/dosya.js' }
-)
+  @{ ad = 'motor'; komut = 'node test/motor/dosya.js' },
+  @{ ad = 'duvar'; komut = 'node test/duvar.js oku' }
+) | Where-Object { -not $env:SEC -or $_.ad -match $env:SEC }
+New-NetFirewallRule -DisplayName lu-oku -Direction Inbound -Program (Get-Command node).Source -Action Block | Out-Null # 'duvar' bunu gormeli
 $kotu = 0
 foreach ($s in $sira) {
   $cmd = Join-Path $is ($s.ad + '.cmd'); $out = Join-Path $is ($s.ad + '.txt'); $err = Join-Path $is ($s.ad + '-hata.txt')
@@ -37,4 +39,5 @@ echo BITTI %errorlevel%
   Get-Content -Encoding utf8 $out; Get-Content -Encoding utf8 $err -TotalCount 40; '({0:n0} sn)' -f ((Get-Date) - $t).TotalSeconds
   if ($s.ad -ne 'yetki' -and -not (Select-String -Quiet -Path $out -Pattern '^BITTI 0')) { $kotu++ }
 }
+Remove-NetFirewallRule -DisplayName lu-oku
 "kullanici: $kotu sorun"; exit [int]($kotu -gt 0)

@@ -3,6 +3,8 @@ const http = require('http');
 const crypto = require('crypto');
 const os = require('os');
 const net = require('net');
+const path = require('path');
+const cp = require('child_process');
 
 const isPrivate = (ip) => { const a = String(ip || '').replace(/^::ffff:/, ''); return /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a) && net.isIPv4(a); };
 
@@ -11,6 +13,28 @@ function lanAddresses(all = os.networkInterfaces()) {
   const out = [];
   for (const [name, list] of Object.entries(all)) for (const i of list || []) if ((i.family === 'IPv4' || i.family === 4) && !i.internal && isPrivate(i.address) && !i.address.startsWith('169.254.')) out.push({ ip: i.address, virtual: /vethernet|virtual|vmware|vbox|docker|wsl|br-|tailscale|zerotier|hamachi/i.test(name) });
   return out.sort((a, b) => a.virtual - b.virtual || b.ip.startsWith('192.168.') - a.ip.startsWith('192.168.')).map((x) => x.ip);
+}
+
+/** Windows'a sorulan: açık ağların türü ile bu programın güvenlik duvarı kuralları, satır satır. Yönetici olmayan hesap da okuyabilir. */
+const WALL = [
+  '[Console]::OutputEncoding=[Text.Encoding]::UTF8', '$f=New-Object -ComObject HNetCfg.FwPolicy2', '$t=@{Domain=1;Private=2;Public=4}',
+  'Get-NetConnectionProfile|%{$k="$($_.NetworkCategory)" -replace "Auth.*";"ag|$k|$($f.FirewallEnabled($t[$k]))|$($_.InterfaceAlias)"}',
+  "$r=Get-Item 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\SharedAccess\\Parameters\\FirewallPolicy\\FirewallRules'", '$r.GetValueNames()|%{$r.GetValue($_)}|?{$_ -like "*\\$env:LU_EXE|*"}',
+].join(';');
+/**
+ * Güvenlik duvarı telefonu hangi ağ kartlarında engelliyor? Windows soruyu sorduğu an engel kuralı koyar, izin verilince değiştirir;
+ * "İptal" denirse kural kalır ve bir daha sorulmaz. Programın hiç kuralı yoksa bir şey söylenemez. rule: engelleyen kuralın adı ve programı.
+ */
+function walled(text, exe) {
+  const fold = (s) => String(s).replace(/[İIı]/g, 'i').toLowerCase().replace(/\u0307/g, ''), nets = [], rules = [];
+  for (const line of String(text).split(/\r?\n/)) {
+    const p = line.split('|'); if (p[0] === 'ag') { if (p[2] === 'True') nets.push({ kind: p[1], card: p.slice(3).join('|') }); continue; }
+    const r = { Profile: [] }; for (const x of p.slice(1)) { const i = x.indexOf('='), k = x.slice(0, i), v = x.slice(i + 1); if (k === 'Profile') r.Profile.push(v); else if (['Action', 'Active', 'Dir', 'Protocol', 'App', 'Name'].includes(k)) r[k] = v; }
+    if (r.Dir === 'In' && r.Active === 'TRUE' && (r.Protocol || '6') === '6' && r.App && fold(r.App) === fold(exe)) rules.push(r);
+  }
+  const has = (act, kind) => rules.find((r) => r.Action === act && (!r.Profile.length || r.Profile.includes(kind)));
+  const shut = rules.length ? nets.filter((n) => has('Block', n.kind) || !has('Allow', n.kind)) : [], r = shut.length && (has('Block', shut[0].kind) || rules[0]);
+  return { cards: shut.map((n) => n.card), rule: r ? { name: r.Name, app: r.App } : null };
 }
 
 const TEXT = {
@@ -33,6 +57,7 @@ poll();setInterval(poll,2500);onhashchange=()=>{say('');poll()}</script></html>`
 }
 
 // Sayfanın betiğinde: karekod aynı sekmede yeniden okutulunca sayfa baştan yüklenmez, anahtar bu yüzden her istekte adresten okunur; uykudaki ya da başka ağdaki bilgisayar hiç yanıt vermez, 10 sn sonra bırakılır.
+const shell = (script, env, timeout = 20000) => new Promise((ok) => { cp.execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout, maxBuffer: 8e6, env: { ...process.env, ...env } }, (_e, s) => ok(String(s || ''))); });
 /**
  * Telefondan bağlantı almak için yerel ağ sunucusu. Varsayılan olarak kapalıdır.
  * Yalnızca bağlantı eklenebilir ve etkin indirmelerin adı görülebilir; dosyalara erişim yoktur.
@@ -51,6 +76,18 @@ class Phone {
   close() { if (this.server) { this.server.close(); this.server.closeAllConnections(); this.server = null; } this.error = null; }
   url(ip) { return `http://${ip}:${this.port}/#${this.token}`; }
 
+  /** Güvenlik duvarının telefona kapattığı adresler. */
+  async blocked(exe = process.execPath) {
+    if (process.platform !== 'win32' || !this.server) return [];
+    const out = await (this.asked ||= shell(WALL, { LU_EXE: path.basename(exe) }).finally(() => { this.asked = null; })), w = walled(out, exe), all = os.networkInterfaces(); this.rule = w.rule;
+    return lanAddresses().filter((ip) => w.cards.some((c) => (all[c] || []).some((i) => i.address === ip)));
+  }
+  /** Windows'un sorusuna "İzin ver" denmiş gibi kuralı çevirir. Yönetici onayını Windows ister; vazgeçilirse bir şey değişmez. */
+  async allow() {
+    const r = this.rule; if (!r || /"/.test(r.name + r.app)) return;
+    await shell('Start-Process netsh.exe -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList $env:LU_ARG', { LU_ARG: `advfirewall firewall set rule name="${r.name}" dir=in program="${r.app}" new action=allow profile=any` }, 180000); this.asked = null; // süren bakış eski kuralı görmüş olabilir
+  }
+
   async handle(req, res) {
     const send = (code, body, type = 'application/json', extra = {}) => { res.writeHead(code, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', Connection: 'close', ...extra }); res.end(type === 'application/json' ? JSON.stringify(body) : body); };
     // Adres çubuğunda IP dışında bir ad varsa DNS yönlendirme saldırısı olabilir.
@@ -68,4 +105,4 @@ class Phone {
     send(200, this.onLinks(String(b.text || ''), String(b.quality || 'best')));
   }
 }
-module.exports = { Phone, lanAddresses, isPrivate };
+module.exports = { Phone, lanAddresses, isPrivate, walled };

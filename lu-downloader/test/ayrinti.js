@@ -187,6 +187,16 @@ const parts = {
         await ag('172.20.1.9', '10.0.0.5'); await w.waitForFunction(() => /172\.20/.test(document.querySelector('.qr .ip').textContent), null, { timeout: 7000 }); eq([await w.locator('.qr .ip option:checked').innerText(), await kare()], [`10.0.0.5:${port + 1}`, iki]);
       } finally { await ag(); await call('setSettings', { phoneOn: false }); }
     });
+    await t(u, 'telefon sekmesi: Windows güvenlik duvarı engelliyorsa söylüyor, izin çıkınca yazı gidiyor', async () => {
+      const ag = (...l) => u.app.evaluate((_e, x) => { const os = process.mainModule.require('os'); globalThis.asilAg ||= os.networkInterfaces; os.networkInterfaces = x.length ? () => Object.fromEntries(x.map((address, i) => ['ag' + i, [{ family: 'IPv4', address, internal: false }]])) : globalThis.asilAg; }, l), duvar = (l) => w.evaluate((x) => { window.asilCall ||= lu.call; window.duvar = x; window.izin = 0; lu.call = (m, ...a) => (m === 'phoneWall' ? Promise.resolve(window.duvar) : m === 'phoneAllow' ? (window.izin++, window.duvar = window.sonra || window.duvar, Promise.resolve()) : window.asilCall(m, ...a)); }, l), yazi = 'Windows güvenlik duvarı telefonun bağlanmasını engelliyor.';
+      try {
+        await ag('192.168.7.20', '10.0.0.5'); await duvar([]); await tab('Telefon'); await w.click('.sw:has([data-k=phoneOn])'); await w.waitForSelector('.wall small:text-is("Windows güvenlik duvarı sorarsa izin ver.")'); eq(await w.locator('.fw').count(), 0);
+        await duvar([`192.168.7.20:${port + 1}`]); await w.waitForSelector(`.wall .note:text-is("${yazi}")`, { timeout: 8000 }); const kare = await w.locator('.qr img').boundingBox(), dugme = await w.locator('.fw').boundingBox(); assert.ok(dugme.x > kare.x + kare.width, 'düğme karekodun üstünde');
+        await w.selectOption('.qr .ip', { label: `10.0.0.5:${port + 1}` }); await w.waitForSelector('.wall small'); await w.selectOption('.qr .ip', { label: `192.168.7.20:${port + 1}` }); await w.waitForSelector('.fw'); // engel yalnızca o ağ kartında
+        await w.click('.fw'); await wait(async () => !(await w.locator('.fw').isDisabled())); eq([await w.evaluate(() => window.izin), await w.locator('.wall .note').innerText()], [1, yazi]); // Windows'ta vazgeçildi: yazı da düğme de duruyor
+        await w.evaluate(() => { window.sonra = []; }); await w.click('.fw'); await w.waitForSelector('.wall small'); eq(await w.locator('.fw').count(), 0);
+      } finally { await w.evaluate(() => { if (window.asilCall) lu.call = window.asilCall; delete window.sonra; }); await ag(); await call('setSettings', { phoneOn: false }); }
+    });
     await t(u, 'eklenti bağlantı noktası dolu olunca uyarıyor', async () => { const net = require('net'), x = net.createServer().listen(port + 90, '127.0.0.1'); await tab('Tarayıcı'); await w.fill('[data-k=bridgePort]', String(port + 90)); await w.press('[data-k=bridgePort]', 'Tab'); await wait(async () => (await meta()).bridge.error); await w.waitForSelector('.f:has([data-k=bridgePort]) small:has-text("Bağlantı noktası kullanımda")'); x.close(); await call('setSettings', { bridgePort: port }); await wait(async () => !(await meta()).bridge.error); });
     return u;
   },

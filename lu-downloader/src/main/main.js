@@ -391,6 +391,7 @@ const api = {
   zipList: (u, h) => m.zipList(u, withTicket({ url: u, headers: h }).headers), saveProject: (o) => { const id = m.saveProject(o); m.runProject(id).catch(() => {}); return id; }, removeProject: (id) => m.removeProject(id), runProject: (id) => m.runProject(id),
   drag: (ids) => { const files = ids.map((i) => m.items.get(i)).filter((i) => i && i.path && fs.existsSync(i.path)).map((i) => i.path); if (files.length && win) win.webContents.startDrag({ file: files[0], files, icon: nativeImage.createFromPath(path.join(__dirname, 'icon.png')).resize({ width: 48 }) }); },
   phoneInfo: async () => { if (!phone.server) return []; return Promise.all(lanAddresses().map(async (ip) => ({ ip: `${ip}:${phone.port}`, url: phone.url(ip), qr: await QR.toDataURL(phone.url(ip), { margin: 2, width: 420, errorCorrectionLevel: 'M' }) }))); },
+  phoneWall: async () => (await phone.blocked()).map((ip) => `${ip}:${phone.port}`), phoneAllow: () => phone.allow(),
   phoneReset: () => { secret.phone = phone.token = crypto.randomBytes(24).toString('hex'); writeJsonAtomic(secretFile(), secret); },
   setUpdateKey: (k) => { const t = String(k || '').trim(); if (t && !/^[\w.~+/=-]{20,2000}$/.test(t)) throw Object.assign(new Error(), { code: 'updateAuth' }); if (t && !m.crypt) throw Object.assign(new Error(), { code: 'nocrypt' }); secret.update = t ? m.seal(t) : ''; writeJsonAtomic(secretFile(), secret); updater.reset(); metaDirty = true; if (t) updater.check(); },
   checkUpdate: () => updater.check(),

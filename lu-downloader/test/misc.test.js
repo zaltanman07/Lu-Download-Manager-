@@ -112,6 +112,18 @@ test('telefon sunucusu: anahtar, ağ ve ad denetimi', async () => {
   const [c, html] = await call('/', {}, 'GET'); assert.equal(c, 200); assert.ok(!html.includes('dogru')); assert.equal((await call('/', { host: 'kotu.com' }, 'GET'))[0], 403);
   assert.equal((await call('/gonder'))[0], 401); assert.equal((await call('/durum', { 'x-lu-token': 'x' }))[0], 401); assert.equal(got.length, 0); assert.equal((await call('/gonder', { 'x-lu-token': 'dogru' }))[0], 200); assert.deepEqual(got, [['https://a.com/b.zip', '720']]); assert.ok(html.includes('length>999900')); p.close();
 });
+test('güvenlik duvarı: telefona kapalı ağ kartları Windows kurallarından bulunuyor', () => {
+  const { walled } = require('../src/core/phone'), exe = 'C:\\Users\\Çağrı İnce\\AppData\\Local\\Programs\\Lu Downloader\\Lu Downloader.exe', app = 'C:\\users\\çağrı i\u0307nce\\appdata\\local\\programs\\lu downloader\\lu downloader.exe';
+  const wifi = 'ag|Public|True|Wi-Fi', kural = (a, p, x = {}) => ['v2.33', `Action=${a}`, `Active=${x.on || 'TRUE'}`, `Dir=${x.dir || 'In'}`, ...(x.pr === null ? [] : [`Protocol=${x.pr || 6}`]), ...p.map((y) => `Profile=${y}`), `App=${x.app || app}`, 'Name=lu downloader.exe', 'Defer=User', ''].join('|');
+  const bak = (...l) => walled(l.join('\r\n') + '\r\n', exe), kart = (...l) => bak(...l).cards;
+  assert.deepEqual(bak(wifi, kural('Block', ['Public']), kural('Block', ['Public'], { pr: 17 })), { cards: ['Wi-Fi'], rule: { name: 'lu downloader.exe', app } }); // soru yanıtlanmadı ya da "İptal" dendi
+  assert.deepEqual(bak(wifi, kural('Allow', ['Public']), kural('Allow', ['Private'])), { cards: [], rule: null });
+  assert.deepEqual(kart(wifi, kural('Allow', ['Private'])), ['Wi-Fi']); // ağ "Genel", yalnız özel ağa izin verilmiş
+  assert.deepEqual(kart(wifi, kural('Allow', [], { pr: null })), []); assert.deepEqual(kart(wifi, kural('Allow', []), kural('Block', ['Public'])), ['Wi-Fi']); // engel, izinden üstündür
+  assert.deepEqual(kart('ag|Public|False|Wi-Fi', kural('Block', ['Public'])), []); assert.deepEqual(kart(wifi), []); assert.deepEqual(kart(''), []); // duvar kapalı; kural yok
+  assert.deepEqual(kart(wifi, kural('Block', ['Public'], { on: 'FALSE' }), kural('Block', ['Public'], { dir: 'Out' }), kural('Block', ['Public'], { pr: 17 }), kural('Block', ['Public'], { app: 'C:\\baska\\Lu Downloader.exe' })), []);
+  assert.deepEqual(kart('ag|Private|True|Wi-Fi', 'ag|Public|True|vEthernet (a|b)', kural('Allow', ['Private']), kural('Block', ['Public'])), ['vEthernet (a|b)']);
+});
 
 test('eklenti: site listesi uygulamayla aynı, her yazının İngilizcesi var', () => {
   const dir = path.join(__dirname, '../extension'), read = (f) => fs.readFileSync(path.join(dir, f), 'utf8'), all = ['background.js', 'content.js', 'popup.js', 'popup.html'].map(read).join('\n');

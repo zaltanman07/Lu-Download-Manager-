@@ -284,17 +284,23 @@ function settingsDialog(tab = settingsTab) {
     'Ağ': () => `${field('Proxy', sel('proxyMode', [['system', T('Sistem ayarı')], ['none', T('Kullanma')], ['manual', T('Elle gir')]]))}${s().proxyMode !== 'manual' ? '' : field('Proxy adresi', txt('proxy', 'http://127.0.0.1:8080  ·  socks5://127.0.0.1:1080'))}${field('Tarayıcı kimliği (User-Agent)', txt('userAgent', T('Varsayılan')))}<h4>${T('Site girişleri')}</h4><small>${T('Parolalar bu bilgisayarda şifreli saklanır.')}</small>${S.meta.logins.map((l) => `<div class="cat" data-l="${esc(l.id)}"><input data-f="host" aria-label="${T('Site')}" value="${esc(l.host)}"><input data-f="user" aria-label="${T('Kullanıcı adı')}" value="${esc(l.user)}"><input data-f="pass" type="password" aria-label="${T('Parola')}" placeholder="${l.hasPass ? '••••••' : T('Parola')}"><button class="ib" data-del aria-label="${T('Sil')}">${icon('x', 15)}</button></div>`).join('')}<div class="cat" data-l=""><input data-f="host" aria-label="${T('Site')}" placeholder="site.com"><input data-f="user" aria-label="${T('Kullanıcı adı')}" placeholder="${T('Kullanıcı adı')}"><input data-f="pass" type="password" aria-label="${T('Parola')}" placeholder="${T('Parola')}"><button class="ib addl" aria-label="${T('Giriş ekle')}">${icon('plus', 15)}</button></div>`,
   };
   const d = modal({ title: T('Ayarlar'), wide: true, body: '', onClose: () => { live = null; } }), b = $('.body', d.el); b.classList.add('set');
-  let qrTimer;
+  let qrTimer, wallTimer;
+  const wall = async () => { // Windows'un sorusu yanıtlanmadan ya da "İptal" denince telefon bağlanamaz; izin çıkınca yazı kendiliğinden gider
+    clearTimeout(wallTimer); if (!$('.qr', b)?.isConnected) return; const l = await call('phoneWall'), q = $('.qr', b); if (!l || !q?.isConnected) return;
+    clearTimeout(wallTimer); wallTimer = setTimeout(wall, 5000); if (String(q.shut || '') !== String(l)) { q.shut = l; q.paint?.(); }
+  };
   const qr = async () => {
     clearTimeout(qrTimer); const q = $('.qr', b); if (!q) return; const l = await call('phoneInfo'); if (!l || !q.isConnected) return;
     clearTimeout(qrTimer); qrTimer = setTimeout(qr, 4000); const key = l.map((x) => x.url).join(' '); if (q.key === key) return; q.key = key; // başka ağa geçilince adres değişir
-    let i = Math.max(0, l.findIndex((x) => x.ip === q.ip)); const show = () => { q.ip = l[i]?.ip; q.innerHTML = l.length ? `<img src="${l[i].qr}" alt="QR"><div><p class="steps">${T('Karekodu telefonunun kamerasıyla okut. Açılan sayfaya bağlantı yapıştırınca indirme bu bilgisayarda başlar. Sayfayı ana ekrana eklersen bir daha okutman gerekmez.')}</p>${l.length > 1 ? field('Adres', `<select class="ip">${opts(l.map((x, n) => [n, x.ip]), i)}</select>`) : `<b>${esc(l[0].ip)}</b>`}<small>${T('Windows güvenlik duvarı sorarsa özel ağlarda izin ver.')}</small><button class="btn qrn" title="${T('Eski karekodla bağlanan telefonların erişimi kesilir.')}">${T('Karekodu yenile')}</button></div>` : `<p class="steps">${T('Yerel ağ bulunamadı. Bilgisayar Wi-Fi ya da kabloyla ağa bağlı mı?')}</p>`; const p = $('.ip', q); if (p) p.onchange = () => { i = Number(p.value); show(); }; }; show();
+    let i = Math.max(0, l.findIndex((x) => x.ip === q.ip)); const show = () => { q.ip = l[i]?.ip; q.innerHTML = l.length ? `<img src="${l[i].qr}" alt="QR"><div><p class="steps">${T('Karekodu telefonunun kamerasıyla okut. Açılan sayfaya bağlantı yapıştırınca indirme bu bilgisayarda başlar. Sayfayı ana ekrana eklersen bir daha okutman gerekmez.')}</p>${l.length > 1 ? field('Adres', `<select class="ip">${opts(l.map((x, n) => [n, x.ip]), i)}</select>`) : `<b>${esc(l[0].ip)}</b>`}<div class="wall"></div><button class="btn qrn" title="${T('Eski karekodla bağlanan telefonların erişimi kesilir.')}">${T('Karekodu yenile')}</button></div>` : `<p class="steps">${T('Yerel ağ bulunamadı. Bilgisayar Wi-Fi ya da kabloyla ağa bağlı mı?')}</p>`; const p = $('.ip', q); if (p) p.onchange = () => { i = Number(p.value); show(); }; q.paint(); };
+    q.paint = () => { const w = $('.wall', q); if (w) w.innerHTML = (q.shut || []).includes(q.ip) ? `<p class="note bad">${T('Windows güvenlik duvarı telefonun bağlanmasını engelliyor.')}</p><button class="btn red fw">${T('İzin ver')}</button>` : `<small>${T('Windows güvenlik duvarı sorarsa izin ver.')}</small>`; };
+    show();
   };
   const draw = () => {
     const all = () => $$('button,input,select', b), at = all().indexOf(document.activeElement), old = $('section', b), top = old?.dataset.t === tab ? old.scrollTop : 0;
     b.innerHTML = `<nav>${Object.keys(pages).map((p) => `<button class="nav ${p === tab ? 'on' : ''}" data-p="${p}"><span>${T(p)}</span></button>`).join('')}</nav><section data-t="${tab}">${pages[tab]()}</section>`;
     $('section', b).scrollTop = top; if (at >= 0) all()[at]?.focus(); // odak aynı sırada kalır: eklenen satırda adına, silinende bir sonrakine geçer
-    qr();
+    qr(); wall();
   };
   live = () => { // yazılmakta olan kutulara dokunmaz; tıklanan sekme (tab) henüz çizilmemiş olabilir, ekrandaki yenilenir
     const n = document.createElement('div'); n.innerHTML = pages[$('section', b).dataset.t](); const z = $$('[data-live]', n);
@@ -326,6 +332,7 @@ function settingsDialog(tab = settingsTab) {
     } else await call('setLogins', logins().filter((x) => x.id !== l.dataset.l)); fresh(); }
     else if (q('.addl')) { const r = $$('[data-l=""] input', b), no = r.slice(0, 2).find((x) => !x.value.trim()); if (no) return no.focus(); await call('setLogins', logins()); await fresh(); $('[data-l=""] input', b).focus(); }
     else if (q('.qrn')) { await call('phoneReset'); await qr(); $('.qrn', b)?.focus(); }
+    else if (q('.fw')) { q('.fw').disabled = true; await call('phoneAllow'); await wall(); const f = $('.fw', b); if (f) f.disabled = false; }
     else if (q('.upch')) call('checkUpdate'); else if (q('.upin')) call('installUpdate');
     else if (q('.ext')) { if (await call('extension')) toast(T('Klasörün yolu kopyalandı')); }
     else if (q('.extd')) call('extension', true);
