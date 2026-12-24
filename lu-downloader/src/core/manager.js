@@ -601,7 +601,7 @@ class Manager extends EventEmitter {
     if (kind !== 'http') return { kind, name: '', size: -1 };
     try {
       const p = await probe(url, this.httpOptions({ headers }));
-      return { kind, name: p.name, size: p.size, resumable: p.resumable, type: p.type, category: categorize(this.categories, { name: p.name, url, type: p.type }), half: p.resumable ? this.half(url, p) : null };
+      return { kind, name: p.name, size: p.size, resumable: p.resumable, type: p.type, page: p.page, category: categorize(this.categories, { name: p.name, url, type: p.type }), half: p.resumable ? this.half(url, p) : null };
     } catch (e) { const n = normalize(e); return { kind, error: n.code, message: n.message }; }
   }
   /** Aynı adlı, aynı boyutlu, yarım kalıp duran indirme: bu adres büyük olasılıkla onun yeni bağlantısı. */

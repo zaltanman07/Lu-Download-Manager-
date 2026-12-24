@@ -56,7 +56,7 @@ function addDialog({ links = [], headers = {}, name = '', kind } = {}) {
     if (p.error) { st.textContent = errText({ code: p.error, message: p.message }); st.classList.add('bad'); return; }
     $('.info b', res).textContent = name || p.name; const ni = $('[name=name]', res); if (!ni.value) { ni.value = p.name; info.auto = p.name; }
     st.textContent = info.st = [p.size >= 0 ? fmtSize(p.size) : T('Boyut bilinmiyor'), T(p.resumable ? 'parçalı indirme' : 'tek bağlantı')].join(' · ');
-    if (!p.half && !/html/.test(p.type || '')) startEarly(one.url, my);
+    if (!p.half && !p.page) startEarly(one.url, my);
     const cat = S.meta.categories.find((c) => c.id === p.category); if (cat) $('[name=cat]', res).options[0].textContent = `${T('Otomatik')} (${T(cat.name)})`;
     const half = p.half && S.items.get(p.half);
     if (half) {
@@ -72,7 +72,7 @@ function addDialog({ links = [], headers = {}, name = '', kind } = {}) {
       const b = document.createElement('button'); b.className = 'btn'; b.textContent = T('İçeriğe bak'); $('.info', res).append(b);
       b.onclick = async () => { b.disabled = true; const z = await call('zipList', one.url, from(one.url)); if (!z) { b.disabled = false; return; } if (my !== seq) return; b.remove(); $('.info', res).insertAdjacentHTML('afterend', `<div class="tbl zip" tabindex="0">${z.files.map((f) => `<div><span title="${esc(f.name)}">${esc(f.name)}</span><span class="sub">${fmtSize(f.size)}</span></div>`).join('')}</div>`); };
     }
-    if (/html/.test(p.type || '')) {
+    if (p.page) {
       st.textContent = info.st = T('Dosya değil, web sayfası. İndirme düğmesi sayfanın içindeyse tarayıcıda aç.');
       const add = (t, run) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.textContent = T(t); b.onclick = run; $('.info', res).append(b); };
       add('Tarayıcıda aç', () => { call('openLink', one.url); d.close(); }); add('Sayfadaki videoyu indir', () => { forced = 'media'; parse(); });

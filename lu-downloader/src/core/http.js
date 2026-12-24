@@ -424,9 +424,9 @@ async function probe(url, opts = {}) {
   const { res } = r;
   try {
     if (refusal(res)) throw httpError(res);
-    const head = parseHead(res, r.url, url), odd = isPage(head.type) && !head.attachment && FILE_HOSTS.test(new URL(r.url).hostname);
-    if (odd) throw new LuError(pageCode(r.url, String(await peek(res, 1024, PAGE_MS))), null, { fatal: true });
-    return { ...head, finalUrl: r.url };
+    const head = parseHead(res, r.url, url), page = isPage(head.type) && !head.attachment; // ek olarak yollanan .html dosyadır
+    if (page && FILE_HOSTS.test(new URL(r.url).hostname)) throw new LuError(pageCode(r.url, String(await peek(res, 1024, PAGE_MS))), null, { fatal: true });
+    return { ...head, page, finalUrl: r.url };
   } finally { res.destroy(); }
 }
 

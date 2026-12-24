@@ -44,6 +44,10 @@ test('istenen web sayfasıysa bayt bayt aynısı kaydedilir', async (t) => {
   });
   for (const [yol, b] of [['/uzun.html', uzun], ['/kisa.html', Buffer.from('<b>a</b>')], ['/yavas.html', yavas]]) { const it = await indir(yol); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.ok(fs.readFileSync(it.path).equals(b), yol); }
 });
+test('ön bakış sayfayı dosyadan ayırır: ek olarak yollanan .html dosyadır', async (t) => {
+  const { s, m } = await kur(t, { '/sayfa': '<html><title>İndirme</title></html>', '/rapor': (q, r) => { r.writeHead(200, { 'Content-Type': 'text/html', 'Content-Disposition': 'attachment; filename="rapor.html"' }); r.end('<p>1</p>'); } }), bak = async (y) => { const p = await m.probe(s.url + y); return [p.name, p.page]; };
+  assert.deepEqual([await bak('/sayfa'), await bak('/rapor'), await bak('/a.zip')], [['sayfa.html', true], ['rapor.html', false], ['a.zip', false]]);
+});
 test('sayfanın verdiği çerez yalnızca kendi sitesine gider', async (t) => {
   const gelen = [], ver = (hedef) => (q, r) => { r.writeHead(200, { 'Content-Type': 'text/html', 'Set-Cookie': 'izin=1; Path=/' }); r.end(sayfa('1;url=' + hedef)); }, yollar = {}, { s, indir } = await kur(t, yollar);
   const baska = await server({ route: (q) => { gelen.push(['baska', q.headers.cookie || '']); return false; } }); t.after(() => baska.close());
