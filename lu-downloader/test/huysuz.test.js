@@ -76,6 +76,19 @@ test('internet gidince indirmelerden vazgeçilmiyor, gelince hepsi beklemeden s�
   } finally { [Manager.PROBE, Manager.LOOK] = eski; }
 }));
 
+test('birazdan kendiliğinden sürecek indirme varken bilgisayarın uyuması engelleniyor, iş yokken engellenmiyor', () => ile({ delay: 6 }, { connections: 2, retries: 0 }, async (s, m) => {
+  const saat = (dk) => { const d = new Date(Date.now() + dk * 6e4); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; }, gunler = [0, 1, 2, 3, 4, 5, 6];
+  assert.equal(m.needed(), false); let kes = false; s.route = (q, r) => { if (!kes) return false; r.destroy(); return true; };
+  const it = m.items.get(m.add({ url: s.url + '/a.zip' })); await until(() => it.downloaded > 1e6); assert.equal(m.needed(true), true);
+  kes = true; m.pause(it.id); await until(() => !m.tasks.size); assert.equal(m.needed(), false); // kullanıcı durdurdu
+  m.resume(it.id); await until(() => it.status === 'queued' && it.retryAt && !m.tasks.size); assert.equal(m.needed(true), true); m.fresh -= 37e5; assert.equal(m.needed(), false); // bir saattir veri yok
+  m.pause(it.id); m.setSettings({ quota: { on: true, mb: 1, hours: 2 } }); m.quotaUse = { start: Date.now(), bytes: 5e6 }; m.resume(it.id); assert.deepEqual([it.status, m.tasks.size, m.needed(), m.needed(true)], ['queued', 0, true, false]);
+  m.setSettings({ quota: { on: true, mb: 1, hours: 48 } }); assert.equal(m.needed(), false); m.setSettings({ quota: { on: false, mb: 1, hours: 1 } }); m.pause(it.id); await until(() => !m.tasks.size);
+  const gece = m.setQueue({ name: 'Gece', max: 1, schedule: { on: true, from: saat(180), to: saat(240), days: gunler } }), sirada = m.items.get(m.add({ url: s.url + '/b.zip', queue: gece }));
+  assert.deepEqual([sirada.status, m.tasks.size, m.needed(), m.needed(true)], ['queued', 0, true, false]);
+  m.setQueue({ id: gece, name: 'Gece', max: 1, active: false, schedule: { on: true, from: saat(15 * 60), to: saat(16 * 60), days: gunler } }); assert.equal(m.needed(), false); // daha çok var
+}));
+
 test('sürdürürken dosyayı baştan gönderip inen yere varamadan kesen sunucuda deneme bitiyor', () => ile({ delay: 6 }, { connections: 2, retries: 2 }, async (s, m) => {
   const { id, it, vardi } = await yarim(m, s.url + '/a.zip', 6e6); s.hits = 0; it.autoRetry = 20;
   s.route = (q, r) => { r.writeHead(200, { 'Content-Type': 'application/zip', ETag: s.etag, 'Content-Length': S }); r.write(DATA.subarray(0, 2e6), () => setTimeout(() => r.destroy(), 20)); return true; };

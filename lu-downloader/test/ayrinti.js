@@ -1,7 +1,7 @@
 'use strict';
 // Arayüzdeki her düğme, menü, pencere ve kısayol gerçek uygulamada denenir.
 // Çalıştır: xvfb-run -a node test/ayrinti.js liste|ayar|pencere|kotu|yenile|goz [ekran görüntüsü klasörü]
-const { _electron, chromium } = require('playwright'); const assert = require('assert'); const fs = require('fs'); const os = require('os'); const path = require('path'); const { spawn } = require('child_process');
+const { _electron, chromium } = require('playwright'); const assert = require('assert'); const fs = require('fs'); const os = require('os'); const path = require('path'); const { spawn, execFileSync } = require('child_process');
 const { server, sha, DATA, zipOf } = require('./helpers');
 const part = process.argv[2], port = { liste: 17961, ayar: 17964, pencere: 17967, kotu: 17970, yenile: 17973, goz: 17976 }[part];
 let bad = 0, good = 0;
@@ -12,7 +12,8 @@ async function open(args = []) {
   const app = await _electron.launch({ executablePath: exe, args: [...base, ...args], env }), w = await app.firstWindow(), errs = [];
   w.on('pageerror', (e) => errs.push(e.message)); w.on('console', (m) => m.type() === 'error' && errs.push(m.text())); w.setDefaultTimeout(8000); await w.waitForSelector('.rail');
   // İşletim sistemi pencereleri yerine kayıt tutan sahteleri
-  await app.evaluate(({ dialog, shell, Notification }) => {
+  await app.evaluate(({ dialog, shell, Notification, powerSaveBlocker: p }) => {
+    globalThis.uyku = new Set(); const { start, stop } = p; p.start = (k) => { const id = start.call(p, k); globalThis.uyku.add(id); return id; }; p.stop = (id) => { globalThis.uyku.delete(id); return stop.call(p, id); };
     globalThis.log = []; globalThis.pick = null; dialog.showOpenDialog = async () => ({ canceled: !globalThis.pick, filePaths: [globalThis.pick] }); dialog.showSaveDialog = async () => ({ canceled: !globalThis.pick, filePath: globalThis.pick });
     shell.openPath = async (p) => { globalThis.log.push(['open', p]); return ''; }; shell.showItemInFolder = (p) => { globalThis.log.push(['reveal', p]); }; void Notification;
   });
@@ -100,10 +101,12 @@ const parts = {
     await t(u, 'silinmiş dosyayı açmak net uyarı veriyor', async () => { await u.add(s.url + '/kayip.zip'); const i = await wait(async () => { const x = await named('kayip'); return x && x.status === 'completed' && x; }); fs.rmSync(i.path); await row('kayip.zip').dblclick(); await w.waitForSelector('.toast.bad:has-text("Dosya yerinde yok")'); });
     await t(u, 'hata ve yeniden deneme nedeni satırda yazıyor', async () => { s.route = (q, r) => { if (!/kopuk|yasak/.test(q.url)) return false; if (/yasak/.test(q.url)) { r.writeHead(403); r.end(); } else r.destroy(); return true; }; await call('setSettings', { retries: 0 }); await u.add(s.url + '/kopuk.zip'); await u.add(s.url + '/yasak.zip'); await wait(async () => /Bağlantı koptu · Yeniden denenecek/.test(await row('kopuk.zip').innerText())); await wait(async () => /reddetti/.test(await row('yasak.zip').innerText())); s.route = null; await call('setSettings', { retries: 10 }); });
     await t(u, 'internet yokken satırda yazıyor, gelince indirme beklemeden sürüyor', async () => {
+      await call('remove', (await items()).filter((i) => /kopuk|yasak/.test(i.name)).map((i) => i.id)); // yeniden denenen öteki dosya inerse internet var sayılır
       s.route = (q, r) => { if (!/evde/.test(q.url)) return false; r.destroy(); return true; }; await call('setSettings', { retries: 0 });
       const kur = (probe) => u.app.evaluate(({ app }, x) => { const { Manager } = process.mainModule.require(app.getAppPath() + '/src/core/manager'), asil = globalThis.asilLater || Manager.prototype.later; globalThis.asilLater = asil; globalThis.asilProbe ||= Manager.PROBE; Manager.PROBE = x || globalThis.asilProbe; Manager.LOOK = x ? 300 : 10000; Manager.prototype.later = x ? function (it) { it.autoRetry += 3; asil.call(this, it); this.look(); } : asil; return Manager.PROBE; }, probe);
       await kur(['http://127.0.0.1:9/']); await u.add(s.url + '/evde.zip'); await wait(async () => /İnternet yok, gelince kendiliğinden sürer/.test(await row('evde.zip').innerText())); eq((await u.meta()).offline, true);
-      s.route = null; await kur([s.url + '/var']); await wait(async () => (await named('evde')).status === 'completed', 6000); eq((await u.meta()).offline, false); eq((await kur()).map((x) => new URL(x).host), ['www.msftconnecttest.com', 'github.com']); await call('setSettings', { retries: 10 });
+      await wait(() => u.app.evaluate(() => globalThis.uyku.size), 4000); await new Promise((r) => setTimeout(r, 2500)); eq(await u.app.evaluate(() => globalThis.uyku.size), 1); if (process.platform === 'win32') console.log('  ' + execFileSync('powercfg', ['/requests'], { encoding: 'utf8' }).split(/\r?\n/).filter((x) => /PROCESS/.test(x)).join(' | '));
+      s.route = null; await kur([s.url + '/var']); await wait(async () => (await named('evde')).status === 'completed', 6000); eq((await u.meta()).offline, false); await wait(async () => !(await u.app.evaluate(() => globalThis.uyku.size)), 6000); eq((await kur()).map((x) => new URL(x).host), ['www.msftconnecttest.com', 'github.com']); await call('setSettings', { retries: 10 });
     });
     await t(u, 'zip kendiliğinden açılıyor', async () => { await call('setSettings', { extractZip: true }); const d = s.data; s.data = zipOf('iç/a.txt', 'ok'); await u.add(s.url + '/paket.zip'); const i = await wait(async () => { const x = await named('paket'); return x && x.status === 'completed' && x.extracted && x; }); eq(fs.readFileSync(path.join(i.extracted, 'iç/a.txt'), 'utf8'), 'ok'); s.data = d; await call('setSettings', { extractZip: false }); });
     await t(u, 'tümünü duraklat, tümünü sürdür, tamamlananları temizle', async () => { s.delay = 400; s.chunk = 6000; await u.add(s.url + '/uzun1.zip'); await u.add(s.url + '/uzun2.zip'); await w.click('[data-a=pauseAll]'); await wait(async () => !(await items()).some((i) => ['downloading', 'queued'].includes(i.status))); await w.click('[data-a=resumeAll]'); await wait(async () => (await items()).some((i) => i.status === 'downloading')); await w.click('[data-a=pauseAll]'); await w.click('[data-a=more]'); await u.menu('Tamamlananları temizle'); await wait(async () => !(await items()).some((i) => i.status === 'completed')); });

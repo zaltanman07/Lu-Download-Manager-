@@ -154,7 +154,7 @@ class Manager extends EventEmitter {
     this.hostConns = obj(st.hostConns); // site -> { n, at, cap }: en iyi bağlantı sayısı; cap: sunucunun izin verdiği üst sınır
     this.names = new Names();
     this.items = new Map();
-    this.offline = this.looking = false; this.looked = -Infinity; // bkz. look()
+    this.offline = this.looking = false; this.looked = -Infinity; this.fresh = steady(); // bkz. look() ve needed()
     this.unsure = new Map(); // bitmiş ama diske işlenmesi sürenler: öğe -> elektrik kesilirse dönülecek yer
     this.loose = new Map(); // program aniden kapanmıştı: inenlerin bir bölümü daha diske işlenmemiş olabilir. öğe -> kesin olan ilerleme
     // Bilgisayar o günden beri kapanmadıysa yazılan her şey yerindedir: uygulama aniden kapansa bile inenler sayılır.
@@ -1038,6 +1038,7 @@ class Manager extends EventEmitter {
 
   run(it) {
     if (this.renewing.has(it.id)) return; // yarım dosyası siliniyor; bitince sıraya kendi girer
+    if (!it.autoRetry) this.fresh = steady();
     it.status = 'downloading'; it.error = null; it.retryAt = 0; it.rerun = false;
     const task = new TASKS[it.kind](it, this.ctx(it));
     if (task.written) { task.safe = this.loose.get(it.id) || { segments: it.segments.map((g) => ({ ...g })), downloaded: it.downloaded }; this.loose.delete(it.id); }
@@ -1171,6 +1172,16 @@ class Manager extends EventEmitter {
   /** Zamanlanmış kuyruk 12 saat içinde başlayacak mı? */
   soon({ schedule: s }, d = new Date()) { return s.on && [0, 1].some((k) => { const wait = hhmm(s.from) + k * 1440 - d.getHours() * 60 - d.getMinutes(); return wait > 0 && wait <= 720 && s.days.includes((d.getDay() + k) % 7); }); }
 
+  /**
+   * Bilgisayar şimdi uyursa aksayacak iş var mı? İnen, yeniden denenecek (veri kesileli en çok bir saat), prizdeyken de kotanın yenilenmesini
+   * ya da 12 saat içindeki başlangıç saatini bekleyen indirme.
+   */
+  needed(battery) {
+    if (this.tasks.size || this.chasing) return true;
+    const quota = this.quotaUntil, near = quota ? !battery && quota - Date.now() < 432e5 : steady() - this.fresh < 36e5;
+    return [...this.items.values()].some((i) => { if (i.status !== 'queued') return false; const q = this.queue(i.queue); return q.active ? near : !battery && this.soon(q); });
+  }
+
   /** Canlı yayının bağlantısı koptu. O ana kadarki kayıt dosya oldu; yayın sürüyorsa kalanı yeni bir kayda alınır. */
   async follow(o) {
     this.chasing++; // bu sırada "hepsi bitti" sayılmaz, bilgisayar kapanmasın
@@ -1249,7 +1260,7 @@ class Manager extends EventEmitter {
       this.emit('change', id);
     }
     if (this.cap) this.deal();
-    if (sum) this.count(sum);
+    if (sum) { this.count(sum); this.fresh = now; }
     this.speed = this.tasks.size ? this.speed * 0.6 + (sum / dt) * 0.4 : 0;
     this.history.push(sum / dt); this.history.shift();
     if (this.tasks.size && !this.persisting && now - (this.lastSave || 0) > 5000) this.persist();

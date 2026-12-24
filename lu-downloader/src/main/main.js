@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, Tray, Menu, Notification, clipboard, dialog, ipcMain, nativeImage, session, powerSaveBlocker, safeStorage, shell, screen, nativeTheme } = require('electron');
+const { app, BrowserWindow, Tray, Menu, Notification, clipboard, dialog, ipcMain, nativeImage, session, powerMonitor, powerSaveBlocker, safeStorage, shell, screen, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -49,7 +49,7 @@ const report = (e) => {
 };
 process.on('uncaughtException', report); process.on('unhandledRejection', report);
 
-let win, mini, tray, m, bridge, phone, updater, secret = {}, blocker = null, quitting = false, again = null; // again: kapanırken yeniden açılması istendi, verilen bağlantılar burada birikir
+let win, mini, tray, m, bridge, phone, updater, secret = {}, blocker = null, naps = 0, quitting = false, again = null; // again: kapanırken yeniden açılması istendi, verilen bağlantılar burada birikir
 let renewing = null; // yeni bağlantı bekleyen penceredeki indirme
 let whenDone = 'none', countdown = null, lastClip = '', ownClip = '', clipSkip = 0, pendingUi = locked ? [['toast', { error: 'homeLocked' }]] : [], uiReady = false, wanted = false;
 const RENDERER = path.join(__dirname, '../renderer');
@@ -89,8 +89,10 @@ function ui(type, data) { showWindow(); if (uiReady) send(type, data); else pend
 function tick() {
   const active = m.tasks.size;
   if (active && countdown) cancelCountdown(); // geri sayarken yeni indirme başladı
-  if (active && blocker === null) blocker = powerSaveBlocker.start('prevent-app-suspension');
-  if (!active && blocker !== null) { powerSaveBlocker.stop(blocker); blocker = null; }
+  if (active) naps = 0;
+  const stay = active || (naps++ % 4 ? blocker !== null : m.needed(powerMonitor.isOnBatteryPower())); // birazdan kendiliğinden sürecek indirme varken de uyutma
+  if (stay && blocker === null) blocker = powerSaveBlocker.start('prevent-app-suspension');
+  if (!stay && blocker !== null) { powerSaveBlocker.stop(blocker); blocker = null; }
   if (mini && !mini.isDestroyed()) mini.webContents.send('lu', 'mini', { speed: m.speed, active, locale: tr() ? 'tr' : 'en' });
   if (!win || win.isDestroyed()) return;
   let got = 0, total = 0, known = active > 0;
