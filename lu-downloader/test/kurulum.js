@@ -68,8 +68,8 @@ const LU = `"${exe}" -- "%1"`, hash = 'c'.repeat(40), magnet = `magnet:?xt=urn:b
   });
   await t('kapalıyken magnet kabuktan: uygulama açılıyor', async () => { shell(magnet); await up(); shot('kurulum-3-kapaliyken-magnet'); spawnSync('taskkill', ['/F', '/T', '/IM', 'Lu Downloader.exe']); await until(() => !running()); });
   await t('bilgisayarla birlikte başlatma ve açıkken üzerine kurulum', async () => {
-    let u = await launch(); await u.call('setSettings', { startWithSystem: true }); eq(state().run?.replace(/"/g, ''), `${exe} --hidden`); await u.call('add', { url: 'http://127.0.0.1:9/kalan.zip', paused: true });
-    fs.mkdirSync(tools, { recursive: true }); fs.writeFileSync(path.join(tools, 'isaret.txt'), 'x'); install(); await until(() => !running()); eq([fs.readdirSync(tools), fs.existsSync(path.join(kept, 'installer.exe'))], [['isaret.txt'], true]); eq(state().run?.replace(/"/g, ''), `${exe} --hidden`); u = await launch(); const s = await u.call('snapshot'); eq([s.meta.version, s.meta.settings.startWithSystem, s.items.map((i) => i.name)], [want, true, ['kalan.zip']]);
+    let u = await launch(); await u.call('setSettings', { startWithSystem: true }); eq(state().run, `"${exe}" --hidden`); await u.call('add', { url: 'http://127.0.0.1:9/kalan.zip', paused: true });
+    fs.mkdirSync(tools, { recursive: true }); fs.writeFileSync(path.join(tools, 'isaret.txt'), 'x'); install(); await until(() => !running()); eq([fs.readdirSync(tools), fs.existsSync(path.join(kept, 'installer.exe'))], [['isaret.txt'], true]); eq(state().run, `"${exe}" --hidden`); u = await launch(); const s = await u.call('snapshot'); eq([s.meta.version, s.meta.settings.startWithSystem, s.items.map((i) => i.name)], [want, true, ['kalan.zip']]);
     await u.quit(); ps(`Remove-ItemProperty '${RUN}\\Run' 'com.lu.downloader'`); u = await launch(['--hidden']); await until(() => state().run, 15000); await u.quit(); // silinen kayıt açılışta onarılır
   });
   await t('kapatılınca saatin yanına iniyor, kısayola yeniden tıklanınca geri geliyor', async () => {
