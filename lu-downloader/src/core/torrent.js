@@ -75,9 +75,10 @@ function webSeeds(P) {
  * Eşlere parça dağıtımı. Kütüphane gelen her 16 KB'de bütün eşler için bütün parçaları baştan tarıyordu: kalabalık ve hızlı torrentte istenecek parça
  * azalınca uygulama 18 saniye donuyor, 6 saniyelik indirme 36 saniye sürüyordu. Burada parçalar bir kez süzülür, eşler yalnızca boş yeri kalanlara ve
  * yavaş eşten alınabilecek olanlara bakar. Parça gönderen eşe hemen yenisi sorulur; bütün eşler, tur ne kadar sürdüyse onun beş katı arayla dolaşılır.
+ * "Bu parça bende var" haberi de her parçada her eşe ayrı ayrı değil, saniyede beş kez toplu gider.
  */
 function brisk(P) {
-  const { _update: all, _updateWire: one, _onWire: join } = P, state = (t) => (t.brisk ||= { list: [], fed: new Set(), at: -1e9, gap: 0, timer: null });
+  const { _update: all, _updateWire: one, _onWire: join } = P, state = (t) => (t.brisk ||= { list: [], fed: new Set(), at: -1e9, gap: 0, timer: null, news: new Set(), post: null });
   const only = (t, f) => { const own = t._selections; t._selections = t.brisk.list; try { f(); } finally { t._selections = own; } };
   const sift = (t) => {
     const slow = new Set(t.wires.filter((w) => w.downloadSpeed() < 49152)), list = [];
@@ -88,7 +89,11 @@ function brisk(P) {
     return list;
   };
   const round = (t) => { const b = t.brisk, from = performance.now(); b.timer = null; if (t.destroyed) return; b.list = sift(t); only(t, () => all.call(t)); b.at = performance.now(); b.gap = Math.max(15, 5 * (b.at - from)); };
-  P._onWire = function (w, addr) { const b = state(this); w.on('piece', () => b.fed.add(w)); return join.call(this, w, addr); };
+  const tell = (t) => {
+    const b = t.brisk, m = Buffer.alloc(9 * b.news.size); let o = 0; for (const i of b.news) { m[o + 3] = 5; m[o + 4] = 4; m.writeUInt32BE(i, o + 5); o += 9; }
+    b.news.clear(); b.post = null; if (!t.destroyed) for (const w of t.wires) w._push(m);
+  };
+  P._onWire = function (w, addr) { const b = state(this); w.on('piece', () => b.fed.add(w)); w.have = (i) => { b.news.add(i); b.post ||= setTimeout(tell, 200, this); }; return join.call(this, w, addr); };
   P._update = function () {
     if (this.destroyed) return; const b = state(this); if (b.fed.size) { only(this, () => { for (const w of b.fed) one.call(this, w); }); b.fed.clear(); }
     if (b.timer) return; const left = b.at + b.gap - performance.now(); if (left > 0) b.timer = setTimeout(round, left, this); else round(this);
