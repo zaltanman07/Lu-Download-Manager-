@@ -39,7 +39,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { 
 class Tools {
   constructor({ dir, proxy = () => '', onProgress = () => {} }) {
     this.dir = dir; this.proxy = proxy; this.onProgress = onProgress; this.pending = null;
-    this.base = YT_BASE; this.updating = null; this.tried = 0;
+    this.base = YT_BASE; this.updating = null; this.tried = 0; this.healed = -Infinity;
     const exe = (this.exe = process.platform === 'win32' ? '.exe' : '');
     this.ffmpeg = path.join(dir, 'ffmpeg' + exe);
     this.ffprobe = path.join(dir, 'ffprobe' + exe);
@@ -109,11 +109,20 @@ class Tools {
     if ((await sha256(this.ytdlp).catch(() => '')) === sha) { await fs.promises.utimes(this.ytdlp, now, now).catch(() => {}); return false; }
     const to = path.join(this.dir, `yt-dlp-${sha.slice(0, 8)}${this.exe}`);
     await this.fetch(this.base + file, to, sha, 'yt-dlp', false);
-    if (fs.existsSync(this.ytdlp) && !(await this.works(to))) { await fs.promises.rm(to, { force: true }).catch(() => {}); throw new LuError('toolrun', 'yt-dlp', { fatal: true }); } // eskisiyle sürer
+    if (to !== this.ytdlp && fs.existsSync(this.ytdlp) && !(await this.works(to))) { await fs.promises.rm(to, { force: true }).catch(() => {}); throw new LuError('toolrun', 'yt-dlp', { fatal: true }); } // eskisiyle sürer
     this.ytdlp = to; return true;
   }
   /** Program bu bilgisayarda çalışıyor mu? Antivirüs, özellikle yeni çıkmış olanı, engelleyebiliyor ya da siliyor. */
-  works(file, arg = '--version') { return new Promise((ok) => { try { execFile(file, [arg], { windowsHide: true, timeout: 60000, maxBuffer: 1e7 }, (e) => ok(!e)); } catch { ok(false); } }); }
+  works(file, arg = '--version') { return new Promise((ok) => { try { execFile(file, [arg], { windowsHide: true, timeout: 60000, maxBuffer: 1e7 }, (e, out) => ok(!e && /\d/.test(out))); } catch { ok(false); } }); } // sürümünü yazmalı: içi boşalmış dosya sessizce "bitebilir"
+
+  /** Başlatılamayan araç bozulmuşsa (elektrik kesintisi, antivirüsün "temizlemesi") yenisini indirir, saatte en çok bir kez. Sağlamsa ya da yenisi de çalışmıyorsa false döner. */
+  async heal() {
+    if (steady() - this.healed < 36e5) return false; this.healed = steady();
+    if (!(await this.works(this.ytdlp))) return (await this.updateYtdlp()) && this.works(this.ytdlp);
+    const own = this.ffdir === this.dir && [this.ffmpeg, this.ffprobe]; if (!own || (await Promise.all(own.map((f) => this.works(f, '-version')))).every(Boolean)) return false;
+    for (const f of own) await fs.promises.rm(f, { force: true });
+    await this.ensure(); return this.works(this.ffmpeg, '-version');
+  }
 
   async fetch(url, dest, sha, label, gz) {
     const { res } = await request(url, { proxy: this.proxy });
@@ -125,7 +134,7 @@ class Tools {
     const meter = new Transform({ transform: (c, _e, cb) => { stall.refresh(); hash.update(c); got += c.length; this.onProgress({ label, got, total }); cb(null, c); } });
     const tmp = dest + '.tmp';
     try {
-      await pipeline([res, meter, ...(gz ? [zlib.createGunzip()] : []), fs.createWriteStream(tmp, { mode: 0o755 })]);
+      await pipeline([res, meter, ...(gz ? [zlib.createGunzip()] : []), fs.createWriteStream(tmp, { mode: 0o755, flush: true })]);
       if (hash.digest('hex') !== sha) throw new LuError('checksum', label, { fatal: true });
       await moveFile(tmp, dest).catch((e) => { throw new LuError('toolrun', e.message, { fatal: true }); }); // Windows'ta virüs tarayıcı yeni programı birkaç saniye tutabilir; bitmiyorsa engelliyordur
     } finally {
