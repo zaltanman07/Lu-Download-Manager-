@@ -24,6 +24,8 @@ const giris = () => ps(`$s=(Get-Process -Id $PID).SessionId; $k="HKCU:\\Software
   ps("Start-Process 'ms-settings:startupapps'"); await sleep(9000); shot('acilis-2-ayarlar'); spawnSync('taskkill', ['/F', '/IM', 'SystemSettings.exe']);
   eq('simge saatin yanında', var_(simge('acilis-3-simge')), true); ps('Stop-Process -Name explorer -Force'); await sleep(9000); eq('Explorer çökünce simge geri geliyor', var_(simge('acilis-4-simge')), true);
   await app.evaluate(({ app: a }) => a.quit()).catch(() => {}); if (!(await until(() => !running(), 20000))) await kill();
+  // Windows ilk açılış ekranında kaldıysa (GitHub'ın ARM makinesi) Explorer bu oturumda hiçbir başlangıç programını çalıştırmaz: orada denemenin anlamı yok
+  if (!/RunStuffHasBeenRun/.test(ps(`(Get-ChildItem ('${RUN}\\Explorer\\SessionInfo\\' + (Get-Process -Id $PID).SessionId) -EA 0).PSChildName -join ','`))) { console.log(`DENENEMEDİ: bu makinede Windows başlangıç programlarını hiç çalıştırmamış; açılış: ${bad} sorun`); process.exit(bad ? 1 : 0); }
   giris(); eq('oturum açılınca başlıyor', !!(await until(running, 150000)), true); await sleep(8000); eq('penceresi görünmüyor', acik(), '0'); eq('simgesi saatin yanında', var_(simge('acilis-5-simge')), true);
   spawn(exe, [], { stdio: 'ignore' }); await sleep(5000); eq('kısayola tıklanınca pencere geliyor', acik(), '1'); shot('acilis-6-pencere'); await kill();
   console.log(`açılış: ${bad} sorun`); process.exit(bad ? 1 : 0);
