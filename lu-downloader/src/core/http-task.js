@@ -788,7 +788,7 @@ function backoff(attempt, err) {
 
 const FILE_CALLS = ['open', 'mkdir', 'rename', 'ftruncate', 'fdatasync', 'fsync', 'stat', 'lstat', 'unlink', 'rmdir', 'scandir', 'copyfile', 'statfs']; // write ve read ağda da geçer
 /** Güvenlik duvarı ya da antivirüs bağlantıyı kurdurmadı. Windows bunun için dosya izniyle aynı kodu verir (WSAEACCES). */
-const blocked = (e) => !!e && ['EACCES', 'EPERM'].includes(e.code) && ['connect', 'getaddrinfo'].includes(e.syscall || ((e.errors || [])[0] || {}).syscall);
+const blocked = (e) => !!e && ['EACCES', 'EPERM'].includes(e.code) && ['connect', 'getaddrinfo', 'send', 'bind', 'listen'].includes(e.syscall || ((e.errors || [])[0] || {}).syscall);
 function normalize(e) {
   if (e instanceof LuError) return e;
   const code = String((e && e.code) || ''), msg = (e && e.message) || String(e);

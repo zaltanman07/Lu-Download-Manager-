@@ -15,7 +15,7 @@ function rest() { clearTimeout(idle); idle = setTimeout(() => { if (client && !c
 function getClient() {
   clearTimeout(idle);
   if (!client || client.destroyed) {
-    const WebTorrent = require('webtorrent'); if (!webSeeds.on) { webSeeds.on = true; webSeeds(require('webtorrent/lib/webconn').prototype); }
+    const WebTorrent = require('webtorrent'); if (!webSeeds.on) { webSeeds.on = true; webSeeds(require('webtorrent/lib/webconn').prototype); neighbours(require('bittorrent-lsd').prototype); }
     require('./certs').trustSystem(); // https izleyicilerinin reddi buraya ulaşmaz
     // utp: kütüphane kopan eşe UTP ile dönüyor, onun UTP'si de saniyede 3-4 MB'ı geçemiyor (TCP 170). maxTables: aranan her torrentin adres tablosu
     // 64 KB tutar, silinenlerinki de kalır; kütüphane 1000 tanesini saklıyordu.
@@ -23,10 +23,24 @@ function getClient() {
     for (const g of Object.values(client.throttleGroups)) { // giden eşin hız sınırlayıcısı kütüphanenin listesinde kalır, eşi ve torrentini de bellekte tutardı
       const make = g.throttle; g.throttle = (o) => { const t = make.call(g, o); t.once('pipe', (from) => from.once('close', () => g._removeThrottle(t))); return t; };
     }
-    client.setMaxListeners(100); // aynı anda süren her torrent dinler
+    finds(client.dht); client.setMaxListeners(100); // aynı anda süren her torrent dinler
     client.on('error', () => {}); // hata ilgili torrentte ele alınır
   }
   return client;
+}
+
+/** Eş araması torrent silinse de sonuna dek sürüyor, sıradaki torrentlerinkini bekletiyordu. Süren aramalar burada durur, close() yarıda keser. */
+function finds(dht) {
+  const { lookup } = dht, { socket } = dht._rpc, all = (dht.finds = new Map());
+  dht.lookup = (hash, cb) => {
+    const key = hash.toString('hex'), had = new Set(socket.listeners('update')), end = () => { all.delete(key); stop(); if (kick) socket.off('update', kick); };
+    const stop = lookup.call(dht, hash, (...a) => { if (all.get(key) === end && all.delete(key)) cb(...a); }), kick = socket.listeners('update').find((f) => !had.has(f)); all.set(key, end); return stop;
+  };
+}
+/** Yerel ağdaki eşlerin duyurusu: kütüphane bozuk iletide hata fırlatıyor, başka torrentin eşini de bu torrente ekliyordu. */
+function neighbours(P) {
+  const read = P._parseAnnounce;
+  P._parseAnnounce = function (m) { try { const a = read.call(this, m); if (a) a.infoHash = a.infoHash.filter((h) => h.toLowerCase() === this.infoHash); return a; } catch { return null; } };
 }
 
 /**
@@ -165,11 +179,12 @@ class TorrentTask {
       const ask = !t.numPeers && alone >= next, d = t.discovery;
       if (++n % (t.numPeers ? 12 : 4) === 0 || ask) for (const a of met) if (!t._peers[a]) { const p = t._addPeer(a, 'tcp'); if (p) p.retries = 3; } // tek deneme: kütüphanenin yineleme zincirleri birikmesin
       if (!ask || !d) return; alone = 0; next = next ? Math.min(next * 2, 60) : 3;
-      if (d.dht) d._dhtAnnounce(); if (d.tracker && !heard) d.tracker.update();
+      if (d.dht) { d.dht._tables.remove(t.infoHash); d._dhtAnnounce(); } // bulduğu adresleri, boş kalsa da, 5 dakika saklar; silinmezse yeniden aramaz
+      if (d.tracker && !heard) d.tracker.update();
     }, TorrentTask.SEEK); t.once('close', () => clearInterval(timer));
   }
   /** Bitince paylaşımı sürdürmez; dosyalar yerinde kalır. */
-  close(t) { return Promise.race([new Promise((r) => t.destroy({ destroyStore: false }, r)), sleep(5000)]); }
+  close(t) { const end = t.client.dht && t.client.dht.finds.get(t.infoHash); if (end) end(); return Promise.race([new Promise((r) => t.destroy({ destroyStore: false }, r)), sleep(5000)]); }
 }
 
 TorrentTask.IDLE = 30000; TorrentTask.SEEK = 5000;

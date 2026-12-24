@@ -1,7 +1,7 @@
 'use strict';
 // Torrent ve şifreli FTP
 const { t, need, go, until, fs, tmp, cert, mgr, settle, sha, DATA, manager } = require('./ortak'); const { baskaDisk } = require('../helpers'); const os = require('os'); const net = require('net'); const assert = require('assert'); const path = require('path'); const crypto = require('crypto'); const { spawn, spawnSync, execFile } = require('child_process');
-const { yap, es, bagla, yaz, WebTorrent, bencode } = require('./esler'); const Wire = require('bittorrent-protocol'); const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const { yap, es, dhtAgi, duyuran, bagla, yaz, WebTorrent, bencode } = require('./esler'); const Wire = require('bittorrent-protocol'); const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const agac = (m) => fs.readdirSync(m.settings.baseDir, { recursive: true }).filter((f) => !fs.statSync(path.join(m.settings.baseDir, f)).isDirectory()).map((f) => f.split(path.sep).join('/')).sort();
 const B = (n, c) => crypto.randomBytes(n);
 
@@ -65,6 +65,19 @@ t('T23 açılan bağlantı noktasının UDP eşi başka programdayken de torrent
   await require('../../src/core/torrent').shutdownTorrents(); const u = require('dgram').createSocket('udp4'), listen = net.Server.prototype.listen; await new Promise((r) => u.bind(0, r)); c(() => u.close());
   const tor = yap('kapı.bin', [{ d: B(2e6) }]), s = await es(c, tor), m = mgr(c); net.Server.prototype.listen = function (p, ...x) { return listen.call(this, p || u.address().port, ...x); }; c(() => { net.Server.prototype.listen = listen; });
   const id = await m.addTorrentFile(yaz(tor, c)); await bagla(m, tor.hash, s.addr); const it = m.items.get(id); await until(() => it.status === 'completed', 9000); assert.ok(fs.readFileSync(it.path).equals(tor.all)); });
+t('T24 izleyicisi olmayan bağlantının eşi DHT ile bulunuyor; internet yokken başladıysa gelince hemen iniyor', async (c) => {
+  const { TorrentTask, shutdownTorrents } = require('../../src/core/torrent'), was = TorrentTask.SEEK; TorrentTask.SEEK = 250; c(() => { TorrentTask.SEEK = was; }); await shutdownTorrents(); const ag = await dhtAgi(c), tor = yap('dht.bin', [{ d: B(2e6) }]); await duyuran(c, tor, ag);
+  ag.on = false; const m = mgr(c), it = m.items.get(m.add({ url: `magnet:?xt=urn:btih:${tor.hash}` })); await until(() => m.torrentClient && m.torrentClient.dht._tables.length, 15000); await sleep(1500); assert.equal(it.phase, 'metadata'); ag.on = true;
+  await until(() => it.status === 'completed', 9000); assert.ok(fs.readFileSync(it.path).equals(tor.all)); await shutdownTorrents(); });
+t('T25 silinen torrentlerin eş araması sıradakini bekletmiyor', async (c) => {
+  const { shutdownTorrents } = require('../../src/core/torrent'); await shutdownTorrents(); const ag = await dhtAgi(c), tor = yap('sıradaki.bin', [{ d: B(2e6) }]); await duyuran(c, tor, ag); const m = mgr(c), mag = (h) => ({ url: `magnet:?xt=urn:btih:${h}` });
+  for (let i = 0; i < 20; i++) { const id = m.add(mag(crypto.randomBytes(20).toString('hex'))); await sleep(200); await m.remove([id]); }
+  const it = m.items.get(m.add(mag(tor.hash))); await until(() => it.status === 'completed', 5000); assert.ok(fs.readFileSync(it.path).equals(tor.all)); assert.ok(m.torrentClient.dht.finds.size < 2); await shutdownTorrents(); });
+t('T26 yerel ağdan gelen bozuk duyuru sorun çıkarmıyor, başka torrentin eşi eklenmiyor, bu torrentinki bulunuyor', async (c) => {
+  const { shutdownTorrents } = require('../../src/core/torrent'); await shutdownTorrents(); const tor = yap('komşu.bin', [{ d: B(2e6) }]), s = await es(c, tor), m = mgr(c), it = m.items.get(m.add({ url: `magnet:?xt=urn:btih:${tor.hash}` })), T = await until(() => m.torrentClient && m.torrentClient.torrents.find((x) => x.discovery && x.discovery.lsd)); await sleep(500);
+  const u = require('dgram').createSocket('udp4'), yolla = (x) => new Promise((r) => u.send(x, 6771, '127.0.0.1', r)), ileti = (hash, port) => `BT-SEARCH * HTTP/1.1\r\nHost: 239.192.152.143:6771\r\nPort: ${port}\r\nInfohash: ${hash}\r\ncookie: baska\r\n\r\n\r\n`; c(() => u.close());
+  for (const x of ['x', 'BT-SEARCH * HTTP/1.1', 'BT-SEARCH * HTTP/1.1\r\nHost: 239.192.152.143:6771', crypto.randomBytes(300), ileti('b'.repeat(40), 9)]) await yolla(x); await sleep(500); const l = m.torrentClient.torrents[0]; void T; assert.deepEqual(Object.keys(l._peers), []);
+  await yolla(ileti(tor.hash.toUpperCase(), s.addr.split(':')[1])); await until(() => it.status === 'completed', 8000); assert.ok(fs.readFileSync(it.path).equals(tor.all)); });
 t('T10 eşi olmayan torrent web kaynağından iniyor: boşluklu, Türkçe ve özel işaretli adlar, yönlendirme, arada bozulan site', async (c) => {
   const F = [['bir ş.bin', 3e5], ['alt/iki#2 %20.bin', 2e5], ['a+b&c?.bin', 1e5], ['boş.txt', 0], ['son.bin', 7e4]].map(([p, n]) => ({ path: p.split('/'), d: B(n) })), tor = yap('Çok dosya', F), D = Object.fromEntries(F.map((f) => ['/ayna/Çok dosya/' + f.path.join('/'), f.d])), T = B(3e5), tek = yap('tek dosya.bin', [{ d: T }]); let kotu = true; setTimeout(() => { kotu = false; }, 3000);
   const s = await site(c, { ...D, '/x/tek dosya.bin': T }, (y, q, r) => { if (y.startsWith('/ilk/')) { r.writeHead(302, { Location: q.url.replace('/ilk/', '/ayna/') }); r.end(); return true; } if (kotu && y.startsWith('/x/')) { r.writeHead(503); r.end(); return true; } return false; });
