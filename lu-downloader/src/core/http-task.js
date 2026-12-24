@@ -1,6 +1,6 @@
 'use strict';
 const fs = require('fs');
-const { request, readBody, peek, parseHead, refusal, httpError, decompress, isPage, pageCode } = require('./http');
+const { request, readBody, peek, parseHead, refusal, httpError, decompress, isPage, pageCode, PAGE_MS } = require('./http');
 const { FILE_EXTS, extOf } = require('./categories');
 const { FILE_HOSTS } = require('./links');
 const { LuError, sleep, sparse, markWeb, steady, partSize, lost } = require('./util');
@@ -30,7 +30,7 @@ const copy = (segs) => segs.map((g) => ({ ...g }));
 /** Dosya yerine hata yazısı mı geldi? Süresi dolan bağlantı 200 ile web sayfası, JSON, XML ya da düz yazı verebilir. */
 const apology = (it, head) => !head.partial && head.status < 400 && head.type !== it.type && (isPage(head.type) || (!head.attachment && /^(text\/(plain|xml)|application\/(problem\+)?(json|xml))$/.test(head.type))) && !isPage(it.type);
 /** Dosya yerine gelen sayfanın hatası; yanıt burada kapanır. */
-const sorry = async (res, it) => { const start = await peek(res).catch(() => ''); res.destroy(); return new LuError(pageCode(it.url, String(start)), null, { fatal: true }); };
+const sorry = async (res, it) => { const start = await peek(res, 1024, PAGE_MS).catch(() => ''); res.destroy(); return new LuError(pageCode(it.url, String(start)), null, { fatal: true }); };
 
 /**
  * Tek bir HTTP indirmesi. Dosya önce tek bağlantıyla başlar (ayrı bir yoklama

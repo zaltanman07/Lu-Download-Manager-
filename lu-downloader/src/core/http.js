@@ -16,6 +16,7 @@ const { FILE_HOSTS } = require('./links'); const { FILE_EXTS } = require('./cate
 
 const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+const PAGE_MS = 2500; // sayfayı yarıda bırakıp susan sunucu en çok bu kadar beklenir
 
 /**
  * Aynı siteye peş peşe açılan bağlantılar adresi baştan sormaz: sorgular disk yazmalarıyla aynı kuyrukta bekler.
@@ -213,15 +214,16 @@ class Jar {
 /** Aynı site mi? Aynı adresin http'den https'e yükselmesi de aynı site sayılır. */
 const sameSite = (a, b) => a.hostname === b.hostname && (a.protocol === b.protocol ? a.port === b.port : a.protocol === 'http:' && b.protocol === 'https:' && !a.port && !b.port);
 
-/** Akışın başını (en az min bayt, bitiyorsa hepsini) tüketmeden okur: okunan yerine konur. */
-function peek(res, min = 1) {
+/** Akışın başını (en az min bayt, bitiyorsa hepsini) tüketmeden okur: okunan yerine konur. ms: bu kadar bekler, o ana dek gelenle yetinir. */
+function peek(res, min = 1, ms = 0) {
   if (res.readableEnded) return Promise.resolve(Buffer.alloc(0));
   return new Promise((resolve, reject) => {
-    const got = []; let n = 0;
-    const end = (f, v) => { res.off('readable', on); res.off('end', on); res.off('close', on); res.off('error', no); f(v); };
+    const got = []; let n = 0, late = false;
+    const timer = ms && setTimeout(() => { late = true; on(); }, ms);
+    const end = (f, v) => { clearTimeout(timer); res.off('readable', on); res.off('end', on); res.off('close', on); res.off('error', no); f(v); };
     const on = () => {
       for (let c; n < min && (c = res.read()) !== null; n += c.length) got.push(c);
-      if (n < min && !res.complete && !res.readableEnded && !res.destroyed) return;
+      if (n < min && !late && !res.complete && !res.readableEnded && !res.destroyed) return;
       const b = Buffer.concat(got); if (n && !res.destroyed) res.unshift(b); end(resolve, b);
     };
     const no = (e) => end(reject, e);
@@ -237,7 +239,7 @@ async function forwarded(res, base) {
   const h = res.headers, whole = /^bytes 0-(\d+)\/(\d+)$/i.exec(h['content-range'] || '');
   if (!isPage((h['content-type'] || '').split(';')[0].trim().toLowerCase()) || parseDisposition(h['content-disposition']) || h['content-length'] === '0') return null;
   if (res.statusCode !== 200 && !(res.statusCode === 206 && whole && Number(whole[1]) + 1 === Number(whole[2]))) return null;
-  const html = (await peek(res, 65536)).toString().replace(/<!--[\s\S]*?(?:-->|$)/g, ''), rules = [h.refresh || ''], meta = /<meta\b/gi;
+  const html = (await peek(res, 65536, PAGE_MS)).toString().replace(/<!--[\s\S]*?(?:-->|$)/g, ''), rules = [h.refresh || ''], meta = /<meta\b/gi;
   for (let m, end; (m = meta.exec(html)) && (end = html.indexOf('>', m.index)) > 0; meta.lastIndex = end) {
     const tag = html.slice(m.index, Math.min(end, m.index + 4096)), v = /\brefresh\b/i.test(tag) && /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)'|(\S+))/i.exec(tag);
     if (v) rules.push((v[1] ?? v[2] ?? v[3]).replace(/&(?:amp|#0*38|#x0*26);/gi, '&').replace(/&(?:quot|apos|#0*39|#0*34);/gi, "'"));
@@ -423,9 +425,9 @@ async function probe(url, opts = {}) {
   try {
     if (refusal(res)) throw httpError(res);
     const head = parseHead(res, r.url, url), odd = isPage(head.type) && !head.attachment && FILE_HOSTS.test(new URL(r.url).hostname);
-    if (odd) throw new LuError(pageCode(r.url, String(await peek(res, 1024))), null, { fatal: true });
+    if (odd) throw new LuError(pageCode(r.url, String(await peek(res, 1024, PAGE_MS))), null, { fatal: true });
     return { ...head, finalUrl: r.url };
   } finally { res.destroy(); }
 }
 
-module.exports = { parsePac, answers, request, readBody, peek, probe, parseHead, parseDisposition, refusal, httpError, pickName, decompress, isPage, pageCode, DEFAULT_UA };
+module.exports = { parsePac, answers, request, readBody, peek, probe, parseHead, parseDisposition, refusal, httpError, pickName, decompress, isPage, pageCode, PAGE_MS, DEFAULT_UA };

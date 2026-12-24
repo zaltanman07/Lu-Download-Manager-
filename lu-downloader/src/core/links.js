@@ -34,10 +34,11 @@ const SOLO_HOSTS = /(^|\.)drive(\.usercontent)?\.google\.com$/i;
 /** Paylaşım sayfası yerine dosyanın kendisi: Google Drive'ın "görüntüle" bağlantısı ("virüs taraması uyarısı" sayfası da atlanır) ve Dropbox'ınki. */
 function shared(u) {
   const q = u.searchParams;
-  if (u.hostname === 'drive.google.com') {
+  if (/^(drive|docs)\.google\.com$/.test(u.hostname)) {
     const id = (/^\/(?:a\/[^/]+\/)?file\/(?:u\/\d+\/)?d\/([\w-]{10,})/.exec(u.pathname) || [])[1] || (/^\/(?:u\/\d+\/)?(?:open|uc)$/.test(u.pathname) && /^[\w-]{10,}$/.test(q.get('id') || '') && q.get('id')), key = q.get('resourcekey');
     if (id) return `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t${key ? '&resourcekey=' + encodeURIComponent(key) : ''}`;
   }
+  if (u.hostname === 'drive.usercontent.google.com' && q.has('id') && !q.has('confirm')) q.set('confirm', 't');
   if (/^(www\.)?dropbox\.com$/.test(u.hostname) && /^\/(s|scl)\//.test(u.pathname) && q.get('dl') !== '1' && !q.has('raw')) q.set('dl', '1');
   return u.href;
 }

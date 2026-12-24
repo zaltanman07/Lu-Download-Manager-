@@ -60,13 +60,20 @@ test('kötü niyetli sayfa uygulamayı bekletmez', async (t) => {
   const { indir } = await kur(t, Object.fromEntries(kotu.map((k, i) => [`/${i}.zip`, '<html>' + k])), {}, { retries: 0 });
   for (let i = 0; i < kotu.length; i++) { let en = 0, vur = performance.now(); const say = setInterval(() => { const x = performance.now(); en = Math.max(en, x - vur); vur = x; }, 5); const it = await indir(`/${i}.zip`); clearInterval(say); assert.equal(it.status, 'error', String(i)); assert.ok(en < 400, `${i}: ${Math.round(en)} ms dondu`); }
 });
+test('sayfayı yarıda bırakıp susan sunucu en çok birkaç saniye beklenir; geç gelen gerisi de eksiksiz kaydedilir', async (t) => {
+  const bas = Buffer.from('<html><head><title>Giriş</title></head><body>' + 'ğ'.repeat(3000)), son = Buffer.from('ü'.repeat(2e4) + '</body></html>'), yarim = (gerisi) => (q, r) => { r.writeHead(200, { 'Content-Type': 'text/html' }); r.write(bas); if (gerisi) setTimeout(() => r.end(son), 3300); };
+  const { s, m, indir } = await kur(t, { '/a.zip': yarim(false), '/gec': yarim(true) }, {}, { retries: 0 });
+  const t0 = performance.now(), [a, g, p] = await Promise.all([indir('/a.zip').then((it) => ({ it, ms: performance.now() - t0 })), indir('/gec'), m.probe(s.url + '/a.zip').then((x) => ({ x, ms: performance.now() - t0 }))]);
+  assert.deepEqual([a.it.status, a.it.error.code], ['error', 'webpage']); assert.ok(a.ms < 6000 && p.ms < 6000, `${a.ms | 0} ms, ön bakış ${p.ms | 0} ms`);
+  assert.equal(g.status, 'completed', JSON.stringify(g.error)); assert.equal(sha(fs.readFileSync(g.path)), sha(Buffer.concat([bas, son])));
+});
 test('paylaşım bağlantısı dosyanın kendisine çevrilir: Google Drive ve Dropbox', () => {
   const id = '17BHrSrwWKjYsOgTMmoqrIjDy6Fa2o_gP', D = `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t`, X = 'https://www.dropbox.com/scl/fi/abc123/rapor%20son.pdf?rlkey=k1';
   for (const [a, b] of [
     [`https://drive.google.com/file/d/${id}/view?usp=sharing`, D], [`https://drive.google.com/file/u/0/d/${id}/edit`, D], [`https://drive.google.com/open?id=${id}`, D], [`https://drive.google.com/uc?export=download&id=${id}`, D],
-    [`https://drive.google.com/a/okul.edu.tr/file/d/${id}/view`, D], [`https://drive.google.com/file/d/${id}/view?resourcekey=0-a_b&usp=sharing`, D + '&resourcekey=0-a_b'], [D, D],
+    [`https://drive.google.com/a/okul.edu.tr/file/d/${id}/view`, D], [`https://drive.google.com/file/d/${id}/view?resourcekey=0-a_b&usp=sharing`, D + '&resourcekey=0-a_b'], [D, D], [`https://docs.google.com/uc?export=download&id=${id}`, D], [D.replace('&confirm=t', '&authuser=0'), D.replace('&confirm=t', '&authuser=0&confirm=t')], [D + '&uuid=5b&at=A%3A1', D + '&uuid=5b&at=A%3A1'],
     [X + '&dl=0', X + '&dl=1'], [X, X + '&dl=1'], [X + '&dl=1', X + '&dl=1'], [X + '&raw=1', X + '&raw=1'], ['https://www.dropbox.com/s/k3/a.zip?dl=0', 'https://www.dropbox.com/s/k3/a.zip?dl=1'],
-    ...['https://drive.google.com/drive/folders/1AbCdEfGhIjKl', 'https://drive.google.com/open', 'https://drive.google.com/open?id=%22%3E', 'https://drive.google.com.ornek.com/file/d/1AbCdEfGhIjKl/view', 'https://www.dropbox.com/home', 'https://docs.google.com/document/d/1AbCdEfGhIjKl/edit', 'https://ornek.com/a?dl=0'].map((x) => [x, x]),
+    ...['https://drive.google.com/drive/folders/1AbCdEfGhIjKl', 'https://drive.google.com/open', 'https://drive.google.com/open?id=%22%3E', 'https://drive.google.com.ornek.com/file/d/1AbCdEfGhIjKl/view', 'https://www.dropbox.com/home', 'https://docs.google.com/document/d/1AbCdEfGhIjKl/edit', 'https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKl/edit#gid=0', 'https://drive.google.com/drive/my-drive', 'https://ornek.com/a?dl=0'].map((x) => [x, x]),
   ]) assert.equal(exactUrl(a), b, a);
   assert.deepEqual(extractLinks(`dosya burada: https://drive.google.com/file/d/${id}/view?usp=sharing, indir`), [D]); assert.equal(kindOf(D), 'http');
 });
