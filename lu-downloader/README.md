@@ -12,7 +12,7 @@ Kurulum dosyası imzasız olduğundan Windows "bilgisayarınızı korudu" diyebi
 
 - **Hızlı indirme:** Dosya başına 32'ye kadar bağlantı. Biten bağlantı kalan en büyük parçayı böler, boşta beklemez. Ayna sunucular birlikte kullanılabilir.
 - **Beklemeden başlama:** Ekleme penceresi açıkken dosya arkada inmeye başlar; onaylayınca kaldığı yerden sürer, vazgeçince silinir. VLC gibi sitelerin "indirmen birkaç saniye içinde başlayacak" sayfası da beklenmez.
-- **Paylaşım bağlantıları:** Google Drive ve Dropbox bağlantısı yapıştırılınca sayfası değil, dosyanın kendisi iner. Drive'da dosyanın indirme kotası dolmuşsa bunu söyler.
+- **Paylaşım bağlantıları:** Google Drive ve Dropbox bağlantısı yapıştırılınca sayfası değil, dosyanın kendisi iner. Drive'da dosyanın indirme kotası dolmuşsa bunu söyler. Yapıştırılan bağlantı dosya değil de web sayfasıysa pencere uyarır, sayfayı tarayıcıda açar.
 - **Kaldığı yerden devam:** Kopma, kapanma ve elektrik kesintisi sonrası sürer. İnternet giderse indirmeler vazgeçmeden bekler, gelince kendileri sürer (bir indirme üst üste bağlanamayınca Windows'un kendi yoklama adresine ve GitHub'a bakılır). Bağlantının süresi dolduysa yenisi yapıştırılır, inen kısım korunur. Başka bir dosyaysa parçalar karıştırılmaz.
 - **Toplu indirme:** Panodaki metin ve biçimli içerikteki bütün bağlantılar, `foto[01-20].jpg` kalıpları, liste içe aktarma (TXT, IDM EF2, HTML), sürükle-bırak.
 - **Video ve ses:** yt-dlp + FFmpeg ile kalite seçimi, MP3/M4A, oynatma listesi, kesit indirme, HLS/DASH, canlı yayın kaydı. Altyazılar videoyla birlikte kendiliğinden iner (iki dile kadar, ayrı dosya ya da videonun içinde). Siteler değiştikçe yt-dlp kendini günceller. Üyelik isteyen videoda oturumu tarayıcı eklentisi gönderir; Firefox'unki doğrudan okunur (Windows'ta Chrome ve Edge bunu engelliyor). DRM korumalı içerik indirilemez.
@@ -57,7 +57,7 @@ npm run dist:win     # Windows kurulum dosyası (dist/)
 | `npm run test:maymun` | Rastgele binlerce tıklama, yazı ve tuş; sonunda uygulama toparlanıyor mu |
 | `npm run test:eklenti` | Gerçek Chromium + eklenti + HLS video |
 | `npm run test:gorsel` | 4 pencere boyutu, 2 dil, 328 ekranda taşma/örtüşme/kontrast |
-| `test/kurulum.js`, `test/sihirbaz.js`, `test/guncelleme.js`, `test/tasinabilir.js`, `test/kullanici.ps1` | Windows'ta kurulum, sihirbazın her sayfası, kaldırma, kendi kendine güncelleme, taşınabilir sürümün açılışı, yönetici olmayan hesap |
+| `test/kurulum.js`, `test/sihirbaz.js`, `test/guncelleme.js`, `test/tasinabilir.js`, `test/kullanici.ps1`, `test/olcek.ps1` | Windows'ta kurulum, sihirbazın her sayfası (istenirse %150 gibi bir ekran ölçeğinde), kaldırma, kendi kendine güncelleme, taşınabilir sürümün açılışı, yönetici olmayan hesap |
 | `test/herkes.js` | "Herkes için" kurulum: başka bir Windows kullanıcısında uygulama açıkken üzerine kurma, güncelleme, kaldırma (yalnızca GitHub makinesinde) |
 | `test/duvar.js`, `test/proxy.js` | Windows güvenlik duvarı telefonu engelleyince uygulamanın bunu görmesi ve izin verdirmesi; sistemin proxy ayarı ve PAC betiği (Windows'ta yalnızca GitHub makinesinde) |
 | `test/uzun.js` | Uzun kullanım: dakikalarca aralıksız indirip silince bellek, açık dosya ya da arkada kalan program birikiyor mu |
