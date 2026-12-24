@@ -28,8 +28,7 @@ Dosya, video ve torrent indirir. Tarayıcıdaki videonun üstüne indirme düğm
 | `Lu-Downloader-Kurulum-….exe` | Çoğu kişiye. Kurulur, sonra kendini günceller. |
 | `Lu-Downloader-Tasinabilir-….exe` | Kurmadan denemek ya da USB bellekte taşımak için. Yeni sürümü yalnızca haber verir. |
 
-> [!NOTE]
-> Program imzasız olduğu için Windows uyarabilir: **Ek bilgi > Yine de çalıştır**. Windows 11'de *Akıllı Uygulama Denetimi* açıksa imzasız programlar hiç çalışmaz; ayrıntısı [burada](lu-downloader/README.md#kurulum).
+> **Windows uyarırsa:** Program imzasız olduğu için uyarı çıkabilir. **Ek bilgi > Yine de çalıştır** de. Windows 11'de *Akıllı Uygulama Denetimi* açıksa imzasız programlar hiç çalışmaz; ayrıntısı [burada](lu-downloader/README.md#kurulum).
 
 ## Özellikler
 
@@ -54,8 +53,8 @@ Dosya, video ve torrent indirir. Tarayıcıdaki videonun üstüne indirme düğm
 
 <table>
 <tr>
-<td width="50%"><img src="docs/toplu.png" alt="Toplu ekleme penceresi: her bağlantının türü ve boyutu"><br><b>Toplu ekleme.</b> Dosyalar türüne göre ayrılır, boyutları gelir.</td>
-<td width="50%"><img src="docs/video.png" alt="Video ekleme penceresi: kalite, altyazı, kategori"><br><b>Video.</b> Kalite, altyazı ve klasör tek pencerede.</td>
+<td width="50%" valign="top"><img src="docs/toplu.png" alt="Toplu ekleme penceresi: her bağlantının türü ve boyutu"><br><b>Toplu ekleme.</b> Dosyalar türüne göre ayrılır, boyutları gelir.</td>
+<td width="50%" valign="top"><img src="docs/video.png" alt="Video ekleme penceresi: kalite, altyazı, kategori"><br><b>Video.</b> Kalite, altyazı ve klasör tek pencerede.</td>
 </tr>
 </table>
 
@@ -63,7 +62,7 @@ Dosya, video ve torrent indirir. Tarayıcıdaki videonun üstüne indirme düğm
 
 Videonun üzerine gelince düğme çıkar, kaliteyi seçersin. Tarayıcıda başlattığın indirmeleri de Lu Downloader devralır.
 
-<div align="center"><img src="docs/eklenti.jpg" width="760" alt="Videonun üstünde Videoyu indir düğmesi ve açılan kalite menüsü"></div>
+<div align="center"><img src="docs/eklenti.jpg" width="760" alt="Videonun üstünde Videoyu indir düğmesi ve açılan kalite menüsü"><br><br></div>
 
 1. Uygulamada **Ayarlar > Tarayıcı > Yolu kopyala**.
 2. Tarayıcıda `chrome://extensions` sayfasını aç, **Geliştirici modu**nu aç.
