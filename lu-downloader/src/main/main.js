@@ -359,6 +359,7 @@ function take(list) {
 // ── Arayüzün çağırabildiği işlemler ──────────────────────
 const item = (id) => { const it = m.items.get(id); if (!it) throw Object.assign(new Error(), { code: 'notfound' }); return it; };
 const each = (ids, f) => { for (const id of [].concat(ids)) f(id); };
+const browse = (u) => { if (!/^https?:\/\//i.test(u)) throw Object.assign(new Error(), { code: 'url' }); return shell.openExternal(u); };
 const choose = async (kind, o) => { try { return await dialog[kind](win, o); } finally { leave(); } }; // Windows'un dosya penceresi çalışma klasörünü seçilen yere çevirir
 const api = {
   meta: () => meta(),
@@ -377,7 +378,7 @@ const api = {
   remove: (ids, files) => m.remove(ids, files), clearCompleted: () => m.clearCompleted(), move: (ids, d) => m.move(ids, d),
   update: async (ids, p) => { await Promise.all([].concat(ids).map((i) => m.update(i, p))); }, rename: (id, n) => m.rename(id, n),
   checkRenewal: (id, url, headers) => m.checkRenewal(id, url, withTicket({ url, headers }).headers), renew: (id, o) => m.renew(id, withTicket(o)), renewing: (id) => { renewing = id || null; },
-  openPage: (id) => { const u = item(id).headers.Referer || ''; if (!/^https?:\/\//i.test(u)) throw Object.assign(new Error(), { code: 'url' }); return shell.openExternal(u); },
+  openPage: (id) => browse(item(id).headers.Referer || ''), openLink: (u) => browse(String(u)),
   setSettings: async (p) => {
     const port = m.settings.bridgePort; const s = m.setSettings(p);
     if ('startWithSystem' in p) atLogin(true);

@@ -64,8 +64,8 @@ details summary{cursor:pointer;color:var(--mid)}details[open]>*:not(summary){mar
 .dropz{position:fixed;inset:48px 8px 8px;border:2px dashed var(--red);border-radius:14px;background:#0d0b0be6;display:grid;place-items:center;font-size:20px;font-weight:600;z-index:10;pointer-events:none}
 .count{text-align:center;justify-items:center}.count b{font-size:60px;font-weight:600;line-height:1.1;letter-spacing:-.03em}
 .mini{display:flex;align-items:center;gap:8px;padding:0 8px 0 14px;-webkit-app-region:drag;border:1px solid var(--line)}.mini>*{flex:none}.mini div{flex:1;display:grid;margin-left:3px}.mini b{font-weight:600;white-space:nowrap}.mini span{color:var(--dim);font-size:11.5px;line-height:1.1}.mini button{-webkit-app-region:no-drag;width:20px;height:24px;color:var(--dim)}.mini button:hover{color:var(--ink)}
-@media(max-width:1000px){.cols,.row{grid-template-columns:34px minmax(110px,1fr) 118px 92px 68px}.c-eta{display:none}.det{grid-template-columns:minmax(0,1fr)}.det .gr{display:none}}
-@media(max-width:860px){:root{--side:196px}.nav{gap:10px}.cols,.row{gap:10px;grid-template-columns:34px minmax(110px,1fr) 112px 84px 66px}.stat:has([data-a=quota]) :is([data-a=watch],[data-a=ext]) span{display:none}}
+@media(max-width:1000px){.cols,.row{grid-template-columns:34px minmax(110px,1fr) 118px 92px 68px}.c-eta{display:none}.det{grid-template-columns:minmax(0,1fr)}.det .gr{display:none}.stat:has([data-a=quota]) :is([data-a=watch],[data-a=ext]) span{display:none}}
+@media(max-width:860px){:root{--side:196px}.nav{gap:10px}.cols,.row{gap:10px;grid-template-columns:34px minmax(110px,1fr) 112px 84px 66px}}
 @media(prefers-reduced-motion:reduce){*,:before,:after{transition:none!important}}
 /* Windows karşıtlık temaları arka plan renklerini siler: yalnızca renkle anlatılan seçim, anahtar, odak ve grafik sistem renkleriyle çizilir. */
 @media(forced-colors:active){.nav.on{border:2px solid Highlight;padding:0 8px}.row.sel,.menu button:focus{outline:2px solid Highlight;outline-offset:-2px}.btn,.search{border:1px solid ButtonText}.days input:checked+span{forced-color-adjust:none;background:Highlight;color:HighlightText}

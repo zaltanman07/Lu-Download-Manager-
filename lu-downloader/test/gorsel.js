@@ -1,7 +1,7 @@
 'use strict';
-// Görsel denetim: her ekranı üç pencere boyutunda ve iki dilde açar; taşma, kesik yazı,
+// Görsel denetim: her ekranı altı pencere boyutunda ve iki dilde açar; taşma, kesik yazı,
 // üst üste binen düğme, pencere dışına çıkan öğe ve düşük kontrast arar.
-// Çalıştır: xvfb-run -a node test/gorsel.js tr|en [ekran görüntüsü klasörü]   (OLCEK=1.5: Windows'taki %150 ekran ölçeği, SEC='ayar|menu': yalnızca bu ekranlar)
+// Çalıştır: xvfb-run -a node test/gorsel.js tr|en [ekran görüntüsü klasörü]   (OLCEK=1.5: Windows'taki %150 ekran ölçeği, SEC='ayar|menu': yalnızca bu ekranlar, BOYUT='861x540 900x600': yalnızca bu boyutlar)
 const { _electron } = require('playwright'); const fs = require('fs'); const os = require('os'); const path = require('path');
 const lang = process.argv[2] || 'tr', out = process.argv[3], scale = Number(process.env.OLCEK) || 1, port = 17948 + (lang === 'tr' ? 0 : 1) + Math.round(scale * 40);
 
@@ -70,7 +70,7 @@ if (out) fs.mkdirSync(out, { recursive: true });
   items.push(base(3002, { name: 'supercalifragilistic_'.repeat(9) + '.iso', status: 'error', downloaded: 1e6, error: { code: 'http', status: 403, message: 'HTTP 403' } }));
   items.push(base(3003, { name: '日本語ファイル名 🎬 видео.mp4', status: 'error', error: { code: 'login', message: 'x' } }), base(3004, { name: '<img src=x onerror=alert(1)>.pdf', status: 'paused', size: -1, downloaded: 0 }));
   // Yarım kalmışı bulunan dosya: ekleme penceresi kaldığı yerden sürdürmeyi önerir.
-  const half = 'yarim-kalan-' + 'cok-uzun-adli-'.repeat(8) + 'arsiv.zip', srv = require('http').createServer((q, r) => { r.writeHead(206, { 'Content-Type': 'application/zip', 'Content-Range': 'bytes 0-0/12000000', 'Content-Length': 1 }); r.end('x'); }); await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const half = 'yarim-kalan-' + 'cok-uzun-adli-'.repeat(8) + 'arsiv.zip', srv = require('http').createServer((q, r) => { if (q.url.startsWith('/sayfa')) { r.writeHead(200, { 'Content-Type': 'text/html' }); return r.end('<!doctype html><title>Sayfa</title>'); } r.writeHead(206, { 'Content-Type': 'application/zip', 'Content-Range': 'bytes 0-0/12000000', 'Content-Length': 1 }); r.end('x'); }); await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   items.push(base(3005, { name: half, url: 'https://ornek.com/eski/' + half, status: 'paused', category: 'archives', size: 12e6, downloaded: 5e6, segments: [{ s: 0, e: 12e6 - 1, p: 5e6 }], headers: { Referer: 'https://ornek.com/sayfa' } }));
   const days = {}; for (let i = 0; i < 14; i++) { const d = new Date(now - i * 864e5); days[`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`] = i % 5 === 3 ? 0 : (i * 7 % 11 + 1) * G; }
   fs.writeFileSync(path.join(data, 'state.json'), JSON.stringify({ settings: { language: lang, bridgePort: port, clipboardWatch: false, phoneOn: true, phonePort: port + 2 }, items, stats: { days, total: 1.2e12, count: 3000, cats: { video: { n: 9, b: 8e11 }, archives: { n: 5, b: 3e11 }, other: { n: 1, b: 2e6 } } },
@@ -85,6 +85,7 @@ if (out) fs.mkdirSync(out, { recursive: true });
     'yenile-baska': async () => { await w.click('[data-v=waiting]'); await w.locator('.row:has-text("yarim-kalan")').click({ button: 'right' }); await w.locator('.menu button').filter({ hasText: /Yeni bağlantıyla|new link/ }).click(); await w.waitForTimeout(80); await w.evaluate(() => { document.querySelector('[name=url]').value = 'https://ornek.com/' + 'uzun/'.repeat(60); document.querySelector('.note').textContent = T('Dosya, indirme başlarken karşılaştırılır. Başka çıkarsa inen kısım korunur'); for (const k of ['.sep', '.fresh']) document.querySelector(k).hidden = false; document.querySelector('.modal .go').hidden = true; }); },
     'yenile-uygun': async () => { await w.click('[data-v=waiting]'); await w.locator('.row:has-text("yarim-kalan")').click({ button: 'right' }); await w.locator('.menu button').filter({ hasText: /Yeni bağlantıyla|new link/ }).click(); await w.waitForTimeout(80); await w.evaluate(() => { const g = document.querySelector('.modal .go'); g.disabled = false; }); },
     'ekle-iniyor': async () => { await w.click('.bar [data-a=add]'); await w.fill('[name=links]', `http://127.0.0.1:${srv.address().port}/yeni-dosya.zip`); await w.waitForSelector('.st:has-text("MB")'); await w.evaluate(() => { document.querySelector('.modal .st').textContent = `${fmtSize(48.2e9)} · ${T('parçalı indirme')} · ${fmtPct(100)} ${T('indi')}`; }); },
+    'ekle-sayfa': async () => { await w.click('.bar [data-a=add]'); await w.fill('[name=links]', `http://127.0.0.1:${srv.address().port}/sayfa/cok-uzun-adli-bir-dosyanin-indirme-sayfasi-2026-12-24`); await w.waitForSelector('.info .btn:nth-of-type(2)'); },
     'ekle-yarim': async () => { await w.click('.bar [data-a=add]'); await w.fill('[name=links]', `http://127.0.0.1:${srv.address().port}/${half}`); await w.waitForSelector('.half'); },
     'tarayici-araci': () => w.click('[data-a=grab]'), 'istatistik': () => w.click('[data-a=stats]'), 'kuyruk': () => w.click('[data-a=newq]'), 'palet': () => w.keyboard.press('Control+k'), 'menu': () => w.locator('.row').nth(1).click({ button: 'right' }), 'ozellik': async () => { await w.click('[data-v=waiting]'); await w.locator('.row').first().dblclick(); }, 'sil': async () => { await w.click('[data-v=waiting]'); await w.locator('.row:has-text("yarim-kalan")').click(); await w.keyboard.press('Delete'); await w.waitForSelector('.modal .go'); }, 'sil-uzun': async () => { await w.click('[data-v=failed]'); await w.locator('.row:has-text("supercali")').click(); await w.keyboard.press('Delete'); }, 'menu-kategori': async () => { await w.locator('.row').nth(8).click({ button: 'right' }); await w.locator('.menu button').filter({ hasText: /Kategoriye taşı|Move to category/ }).click(); }, 'digermenu': () => w.click('[data-a=more]'), 'menu-sagda': () => w.locator('.row').nth(3).click({ button: 'right', position: { x: innerW - 330, y: 30 } }), 'birak': () => w.evaluate(() => dispatchEvent(new DragEvent('dragover', { cancelable: true }))), 'bitince': () => w.click('.stat [data-a=done]') };
   // Video incelemesinin yanıtı ana süreçte sahtelenir: uzun başlık, çok kalite, çok dil.
@@ -102,9 +103,9 @@ if (out) fs.mkdirSync(out, { recursive: true });
     await w.evaluate(() => { window.realCall ||= lu.call; lu.call = async (m, ...a) => (m === 'phoneWall' ? (await window.realCall('phoneInfo')).map((x) => x.ip) : window.realCall(m, ...a)); });
     try { await ag('192.168.1.24', '192.168.178.124'); await telefon(); await w.waitForSelector('.qr .fw'); } finally { await w.evaluate(() => { lu.call = window.realCall; }); }
   };
-  // Yüksek ölçekte sanal ekran küçülür; yalnızca sığan boyutlar denenir.
+  // Yüksek ölçekte sanal ekran küçülür; yalnızca sığan boyutlar denenir. 861 ve 1001: stil dosyasındaki sınırların hemen üstü, geniş düzenin en dar hali.
   let innerW = 0; const area = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().workAreaSize);
-  for (const [W, H] of [[760, 480], [860, 540], [1180, 760], [1720, 1000]].filter(([a, b]) => a <= area.width && b <= area.height)) {
+  for (const [W, H] of (process.env.BOYUT || '760x480 860x540 861x540 1001x620 1180x760 1720x1000').split(' ').map((x) => x.split('x').map(Number)).filter(([a, b]) => a <= area.width && b <= area.height)) {
     await app.evaluate(({ BrowserWindow }, s) => BrowserWindow.getAllWindows()[0].setContentSize(...s), [W, H]); await w.waitForFunction((x) => Math.abs(innerWidth - x) < 3, W); innerW = W;
     for (const [name, open] of Object.entries(S1)) {
       if (process.env.SEC && !new RegExp(process.env.SEC).test(name)) continue;

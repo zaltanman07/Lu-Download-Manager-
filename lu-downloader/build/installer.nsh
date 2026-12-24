@@ -7,6 +7,7 @@
 
 ; electron-builder ile NSIS'in Türkçe kurulum metinlerinin bir kısmı eksik (İngilizce çıkıyor), bir kısmı yanlış yazılmış. Doğruları burada verilir.
 !macro customHeader
+  ManifestDPIAware true ; yoksa Windows %125 ve üstü ekran ölçeğinde pencereyi resim gibi büyütür, yazılar bulanık çıkar
   !pragma warning disable 6030 ; aynı metnin ikinci kez verilmesi: son verilen geçerlidir
   LangString chooseInstallationOptions ${LANG_TURKISH} "Kurulum Seçenekleri"
   LangString chooseUninstallationOptions ${LANG_TURKISH} "Kaldırma Seçenekleri"

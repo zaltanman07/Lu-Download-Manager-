@@ -72,7 +72,11 @@ function addDialog({ links = [], headers = {}, name = '', kind } = {}) {
       const b = document.createElement('button'); b.className = 'btn'; b.textContent = T('İçeriğe bak'); $('.info', res).append(b);
       b.onclick = async () => { b.disabled = true; const z = await call('zipList', one.url, from(one.url)); if (!z) { b.disabled = false; return; } if (my !== seq) return; b.remove(); $('.info', res).insertAdjacentHTML('afterend', `<div class="tbl zip" tabindex="0">${z.files.map((f) => `<div><span title="${esc(f.name)}">${esc(f.name)}</span><span class="sub">${fmtSize(f.size)}</span></div>`).join('')}</div>`); };
     }
-    if (/html/.test(p.type || '')) { const b = document.createElement('button'); b.className = 'btn'; b.textContent = T('Sayfadaki videoyu indir'); b.onclick = () => { forced = 'media'; parse(); }; $('.info', res).append(b); }
+    if (/html/.test(p.type || '')) {
+      st.textContent = info.st = T('Dosya değil, web sayfası. İndirme düğmesi sayfanın içindeyse tarayıcıda aç.');
+      const add = (t, run) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.textContent = T(t); b.onclick = run; $('.info', res).append(b); };
+      add('Tarayıcıda aç', () => { call('openLink', one.url); d.close(); }); add('Sayfadaki videoyu indir', () => { forced = 'media'; parse(); });
+    }
   }
 
   async function video(url, my) {
