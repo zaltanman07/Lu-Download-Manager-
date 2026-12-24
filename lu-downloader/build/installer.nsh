@@ -6,8 +6,34 @@
 !define LU_RUN "Software\Microsoft\Windows\CurrentVersion"
 
 ; electron-builder ile NSIS'in Türkçe kurulum metinlerinin bir kısmı eksik (İngilizce çıkıyor), bir kısmı yanlış yazılmış. Doğruları burada verilir.
+; Kenar resmi (installerSidebar.bmp) ekran ölçeğine göre çizilmişiyle değişir: Windows'un kendi büyüttüğünde logonun kenarları tırtıklı kalıyordu
+!ifdef BUILD_UNINSTALLER
+  !define LU_KENAR un.luKenar
+  !define MUI_CUSTOMFUNCTION_UNGUIINIT un.luKenar
+!else
+  !define LU_KENAR luKenar
+  !define MUI_CUSTOMFUNCTION_GUIINIT luKenar
+!endif
+!macro luKenarIslevi ad
+  Function ${ad}
+    System::Call 'user32::GetDC(p 0) p .r1'
+    System::Call 'gdi32::GetDeviceCaps(p r1, i 88) i .r0' ; ekranın yatay nokta sıklığı: 96 = %100
+    System::Call 'user32::ReleaseDC(p 0, p r1)'
+    ${If} $0 > 180
+      File "/oname=$PLUGINSDIR\modern-wizard.bmp" "${BUILD_RESOURCES_DIR}\kenar-200.bmp"
+    ${ElseIf} $0 > 156
+      File "/oname=$PLUGINSDIR\modern-wizard.bmp" "${BUILD_RESOURCES_DIR}\kenar-175.bmp"
+    ${ElseIf} $0 > 132
+      File "/oname=$PLUGINSDIR\modern-wizard.bmp" "${BUILD_RESOURCES_DIR}\kenar-150.bmp"
+    ${ElseIf} $0 > 108
+      File "/oname=$PLUGINSDIR\modern-wizard.bmp" "${BUILD_RESOURCES_DIR}\kenar-125.bmp"
+    ${EndIf}
+  FunctionEnd
+!macroend
+
 !macro customHeader
   ManifestDPIAware true ; yoksa Windows %125 ve üstü ekran ölçeğinde pencereyi resim gibi büyütür, yazılar bulanık çıkar
+  !insertmacro luKenarIslevi ${LU_KENAR}
   !pragma warning disable 6030 ; aynı metnin ikinci kez verilmesi: son verilen geçerlidir
   LangString chooseInstallationOptions ${LANG_TURKISH} "Kurulum Seçenekleri"
   LangString chooseUninstallationOptions ${LANG_TURKISH} "Kaldırma Seçenekleri"

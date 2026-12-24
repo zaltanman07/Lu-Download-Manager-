@@ -3,6 +3,7 @@ const http = require('http');
 const https = require('https');
 const dns = require('dns');
 const net = require('net');
+const os = require('os');
 const tls = require('tls');
 const path = require('path');
 const zlib = require('zlib');
@@ -23,9 +24,30 @@ const PAGE_MS = 2500; // sayfayı yarıda bırakıp susan sunucu en çok bu kada
  * Bir siteye son bağlanılabilen adres öne alınır: çalışmayan IPv6 adresi her bağlantıda yeniden beklenmesin.
  */
 const reachable = new Map(), names = new Map(), NAME_MS = 30000;
+/**
+ * Node adresleri sırayla dener: yanıt vermeyeni TRY_MS sonra bırakır, yalnızca sonuncuyu bekler. Sonuncu, bu bilgisayarda çalışmayan bir IPv6 adresiyse
+ * yavaş bağlanan site "ulaşılamadı" sayılırdı. O yüzden İnternet'e açık IPv6'sı olmayan bilgisayarda IPv6 adresleri denenmez, olup da ulaşamayanda sona kalır.
+ */
+const TRY_MS = 2500, SIX_MS = 600000, six = { at: -Infinity, own: true, lost: -Infinity };
+function ownSix() {
+  if (steady() - six.at < 10000) return six.own;
+  let own = true; try { own = Object.values(os.networkInterfaces()).flat().some((a) => !a.internal && net.isIPv6(a.address) && /^[23]/.test(a.address) && !/^(2001:0?:|2002:)/.test(a.address)); } catch {} // 2001:0, 2002: eski tüneller
+  Object.assign(six, { at: steady(), own }); return own;
+}
+function arrange(list, good) {
+  const four = list.filter((a) => a.family === 4), late = steady() - six.lost < SIX_MS;
+  if (four.length && four.length < list.length && !ownSix()) list = four;
+  const rank = (a) => (a.address === good ? 2 : late && a.family === 4 ? 1 : 0);
+  return [...list].sort((a, b) => rank(b) - rank(a));
+}
+/** Bağlanılan adres hatırlanır; önce IPv6 denenip IPv4'e kalındıysa sonraki sitelerde IPv4'ten başlanır. */
+function reached(host, s) {
+  if (reachable.size > 500) reachable.clear();
+  reachable.set(host, s.remoteAddress); if (net.isIPv4(s.remoteAddress) && (s.autoSelectFamilyAttemptedAddresses || []).some((a) => a.split(':').length > 2)) six.lost = steady();
+}
 function lookup(host, opts, cb) {
   const key = `${host}|${opts.family || 0}|${opts.hints || 0}`, hit = opts.all && names.get(key), good = reachable.get(host);
-  const give = (list) => cb(null, good ? [...list].sort((a, b) => (b.address === good) - (a.address === good)) : list);
+  const give = (list) => cb(null, arrange(list, good));
   if (hit && steady() - hit.at < NAME_MS) return process.nextTick(give, hit.list);
   dns.lookup(host, opts, (e, list, family) => {
     if (e || !Array.isArray(list)) return cb(e, list, family);
@@ -43,7 +65,7 @@ function agentFor(protocol, proxy) {
   let a = agentCache.get(key);
   if (!a) {
     const opts = { keepAlive: true, keepAliveMsecs: 5000, maxSockets: Infinity, maxFreeSockets: 32, scheduling: 'lifo' };
-    if (!proxy) a = new (protocol === 'https:' ? https : http).Agent({ ...opts, lookup, autoSelectFamilyAttemptTimeout: 1000 });
+    if (!proxy) a = new (protocol === 'https:' ? https : http).Agent({ ...opts, lookup, autoSelectFamilyAttemptTimeout: TRY_MS });
     else if (/^socks/i.test(proxy)) a = new SocksProxyAgent(proxy, opts);
     else a = protocol === 'https:' ? new HttpsProxyAgent(proxy, opts) : new HttpProxyAgent(proxy, opts);
     agentCache.set(key, a);
@@ -127,7 +149,7 @@ function once(url, o) {
     arm(20000);
     req.on('socket', (s) => {
       if (!s.connecting) return arm(req.reusedSocket ? Math.min(timeout, STALE_MS) : timeout);
-      s.once('connect', () => { arm(timeout); if (!proxy) { if (reachable.size > 500) reachable.clear(); reachable.set(u.hostname, s.remoteAddress); } });
+      s.once('connect', () => { arm(timeout); if (!proxy) reached(u.hostname, s); });
     });
     req.on('response', (res) => { answered = true; clearTimeout(timer); res.on('error', () => {}); resolve(res); });
     req.on('error', (e) => {

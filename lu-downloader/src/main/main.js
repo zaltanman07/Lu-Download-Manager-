@@ -116,7 +116,7 @@ function createWindow() {
   const visible = ['x', 'y', 'width', 'height'].every((k) => Number.isInteger(saved[k])) && screen.getAllDisplays().some((d) => saved.x < d.bounds.x + d.bounds.width - 80 && saved.x + saved.width > d.bounds.x + 80 && saved.y >= d.bounds.y - 10 && saved.y < d.bounds.y + d.bounds.height - 60);
   win = new BrowserWindow({
     width: Math.min(1180, area.width), height: Math.min(760, area.height), ...(visible ? { x: saved.x, y: saved.y, width: saved.width, height: saved.height } : {}), minWidth: 760, minHeight: 480, show: false, backgroundColor: '#0d0b0b', accentColor: EDGE, title: 'Lu Downloader', ...(process.platform === 'win32' && app.isPackaged ? {} : { icon: path.join(__dirname, 'icon.png') }), // Windows'ta programın kendi simgesi kullanılır: içinde her ölçek için ayrı boy var
-    titleBarStyle: 'hidden', ...(process.platform !== 'darwin' ? { titleBarOverlay: { ...CORNER[0], height: 44 } } : { trafficLightPosition: { x: 14, y: 15 } }),
+    titleBarStyle: 'hidden', ...(process.platform !== 'darwin' ? { titleBarOverlay: { ...CORNER[0], height: 43 } } : { trafficLightPosition: { x: 14, y: 15 } }),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
   });
   win.setMenu(null);
