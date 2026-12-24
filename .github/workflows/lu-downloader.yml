@@ -1,0 +1,140 @@
+name: Lu Downloader
+on:
+  push:
+    paths: ['lu-downloader/**', '.github/workflows/lu-downloader.yml', '!lu-downloader/test/idm.js', '!lu-downloader/README.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: lu-downloader
+    shell: bash
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    concurrency: { group: lu-windows, cancel-in-progress: true }
+    outputs: { yeni: '${{ steps.surum.outputs.yeni }}' }
+    env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
+      - run: npm ci
+      - run: node node_modules/electron/install.js
+      - run: npm i --no-save --no-package-lock playwright@1.63.0 && npx playwright install chromium
+      - run: npm test
+      # Sonraki denemeler birbirini beklemez: biri kalsa da hepsi çalışır, iş yine başarısız sayılır
+      - id: derle
+        if: ${{ !cancelled() }}
+        run: |
+          npx electron-builder --win --publish never
+          echo "LU_EXE=$(cygpath -m "$PWD")/dist/win-unpacked/Lu Downloader.exe" >> "$GITHUB_ENV"
+      # Paketlenmiş uygulamanın kendisi sınanır. Pano ve pencere odağı ortak olduğu için sırayla.
+      - name: Uçtan uca
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        run: k=0; for p in arayuz eklenti; do echo "== $p"; node test/e2e.js $p ekran || k=1; done; exit $k
+      - name: Arayüz ayrıntıları
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        run: k=0; for p in liste ayar pencere kotu yenile goz; do echo "== $p"; node test/ayrinti.js $p || k=1; done; exit $k
+      - name: Rastgele kullanım
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        run: k=0; for s in 1 2 3; do node test/maymun.js $RANDOM 30 $([ $s = 2 ] && echo en || echo tr) || k=1; done; exit $k
+      - name: Tarayıcı eklentisi
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        run: k=0; for p in yakala video yayin dugme menu telefon; do echo "== $p"; node test/eklenti.js $p ekran || k=1; done; exit $k
+      - name: Eklenti, kurulu Chrome ve Edge'de
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        run: k=0; for b in chrome msedge; do for p in yakala video dugme; do echo "== $b $p"; LU_TARAYICI=$b node test/eklenti.js $p || k=1; done; done; exit $k
+      - name: Görsel denetim
+        if: ${{ !cancelled() }}
+        run: node test/gorsel.js tr ekran & a=$!; node test/gorsel.js en ekran; b=$?; wait $a && exit $b
+      - name: Kurulum, kaldırma, magnet, taşınabilir sürüm
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        run: node test/kurulum.js dist/Lu-Downloader-Kurulum-*.exe dist/Lu-Downloader-Tasinabilir-*.exe ekran
+      # Bu makinenin hesabı hep yönetici; evdeki hesap çoğu kez değil
+      - name: Yönetici olmayan hesapta kurulum, arayüz, indirme
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        shell: pwsh
+        run: ./test/kullanici.ps1 (Get-Item dist/Lu-Downloader-Kurulum-*.exe).FullName (Get-Item dist/Lu-Downloader-Tasinabilir-*.exe).FullName (Get-Item 'dist/win-unpacked/Lu Downloader.exe').FullName
+      # Açıkken yeniden tıklama, art arda tıklama, kapanırken tıklama, iki klasördeki kopya, öldürülenin artığı, yazılamayan yer.
+      # PowerShell: Git'in bash'i yedekleme yetkisini açıyor, ondan başlayan program yasaklı klasöre de yazabiliyor
+      - name: Taşınabilir sürümün açılışı
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        shell: pwsh
+        run: node test/tasinabilir.js (Get-Item dist/Lu-Downloader-Tasinabilir-*.exe).FullName
+      # Eski sürümün sihirbazını fareyle gezer (makine İngilizce olduğundan yalnızca Türkçe derlenir); sonra eskiyi kurup uygulamanın önce GitHub'daki, sonra buradaki yeni sürüme kendi kendine geçtiğini doğrular
+      - name: Kurulum sihirbazı ve kendi kendine güncelleme
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          npx electron-builder --win nsis --publish never -c.extraMetadata.version=0.0.1 -c.directories.output=dist-eski -c.nsis.installerLanguages=tr_TR
+          k=0; node test/sihirbaz.js dist-eski/Lu-Downloader-Kurulum-*.exe ekran || k=1
+          node test/guncelleme.js dist-eski/Lu-Downloader-Kurulum-*.exe dist "$(node -p "require('./package.json').version")" || k=1; exit $k
+      - name: Herkes için kurulum, başka Windows kullanıcısında açıkken
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        timeout-minutes: 8
+        run: node test/herkes.js dist/Lu-Downloader-Kurulum-*.exe
+      - name: YouTube'un imza kodu
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        timeout-minutes: 5
+        run: node test/youtube.js
+      # Bu makinenin İnternet seçeneklerini değiştirip geri alır, ağa çıkan denemelerden sonra
+      - name: Sistemin proxy ayarı
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        run: node test/proxy.js
+      # En sonda: Windows'un güvenlik duvarı sorusunu gerçekten açtırıyor, soru başka denemenin penceresini örtmesin
+      - name: Güvenlik duvarı telefonu engelleyince
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: node test/duvar.js
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: ekran-goruntuleri, path: lu-downloader/ekran, if-no-files-found: ignore, retention-days: 3 }
+      - id: surum
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          v=$(node -p "require('./package.json').version")
+          if gh release view "v$v" >/dev/null 2>&1; then echo "v$v zaten yayında"; echo "yeni=false" >> "$GITHUB_OUTPUT"; else echo "yeni=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/upload-artifact@v4
+        if: ${{ steps.surum.outputs.yeni == 'true' }}
+        with: { name: surum, path: "lu-downloader/dist/*.exe\nlu-downloader/dist/*.blockmap\nlu-downloader/dist/latest.yml", retention-days: 1, compression-level: 0 }
+  # Arızalı sunucular, yarım kalan indirmeler, torrent, FTP, sertifikalar, gerçek yt-dlp ve FFmpeg ile video ve altyazı, inerken çekilen disk
+  motor:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    concurrency: { group: lu-motor, cancel-in-progress: true }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
+      - run: npm ci --omit=dev
+      - run: pip install -q pyftpdlib pyOpenSSL
+      - run: k=0; for x in dosya dayanma sunucu torrent sertifika video altyazi disk; do echo "== $x"; node test/motor/$x.js || k=1; done; exit $k
+  # Program her dosya işleminde öldürülür, elektriği kesilir; yeniden açılınca kayıp, bozuk, sahipsiz dosya var mı?
+  kapanma:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    concurrency: { group: lu-kapanma, cancel-in-progress: true }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
+      - run: npm ci --omit=dev
+      - run: node test/motor/kapanma.js
+  # package.json'daki sürüm henüz yayınlanmadıysa yayınlar; uygulama güncellemeyi buradan alır
+  yayin:
+    needs: [windows, motor, kapanma]
+    if: ${{ needs.windows.outputs.yeni == 'true' }}
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    defaults: { run: { working-directory: . } }
+    env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: surum, path: surum }
+      - run: |
+          v=$(sed -n 's/^version: //p' surum/latest.yml)
+          if gh release view "v$v" >/dev/null 2>&1; then echo "v$v zaten yayında"; exit 0; fi
+          # 403 verirse: tur sürerken iş akışı dosyaları değişmiştir. GitHub, buradaki dosyaların aynısı bir dalda durmuyorsa yayını reddediyor; dosya geri konup yalnız bu iş yeniden çalıştırılır.
+          gh release create "v$v" surum/* --target "$GITHUB_SHA" --title "Lu Downloader $v" --notes "Lu Downloader $v"

@@ -1,0 +1,52 @@
+{
+  "manifest_version": 3,
+  "name": "Lu Downloader",
+  "version": "1.0.0",
+  "description": "Tarayıcıdaki indirmeleri ve videoları Lu Downloader'a gönderir.",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "downloads",
+    "contextMenus",
+    "cookies",
+    "webRequest",
+    "storage",
+    "scripting",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "dil.js",
+        "content.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle",
+      "match_about_blank": true,
+      "match_origin_as_fallback": true
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icon16.png",
+      "32": "icon32.png",
+      "48": "icon48.png"
+    }
+  },
+  "icons": {
+    "16": "icon16.png",
+    "32": "icon32.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  }
+}
