@@ -5,7 +5,7 @@
   "description": "Hızlı, çok bağlantılı indirme yöneticisi",
   "main": "src/main/main.js",
   "author": "Lu Downloader",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "private": true,
   "scripts": {
     "start": "electron .",

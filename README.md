@@ -10,6 +10,7 @@ Dosya, video ve torrent indirir. Tarayıcıdaki videonun üstüne indirme düğm
 [![Son sürüm](https://img.shields.io/github/v/release/zaltanman07/Lu-Download-Manager-?label=son%20s%C3%BCr%C3%BCm&color=e8212e)](https://github.com/zaltanman07/Lu-Download-Manager-/releases/latest)
 ![Windows 10 ve 11](https://img.shields.io/badge/Windows-10%20%7C%2011-1d1a1a)
 ![Diller: Türkçe, İngilizce](https://img.shields.io/badge/dil-T%C3%BCrk%C3%A7e%20%7C%20English-1d1a1a)
+[![Lisans: MIT](https://img.shields.io/badge/lisans-MIT-1d1a1a)](LICENSE)
 
 ### [⬇ Windows için indir](https://github.com/zaltanman07/Lu-Download-Manager-/releases/latest)
 
@@ -104,6 +105,10 @@ npm start
 Electron ve düz JavaScript. Motor `lu-downloader/src/core` klasöründe, arayüzden bağımsız. Testlerin ne sınadığı ve sürümün nasıl çıktığı [ayrıntılı belgede](lu-downloader/README.md#geliştirme).
 
 Hata mı buldun? [Issue aç](https://github.com/zaltanman07/Lu-Download-Manager-/issues/new); sürümü, Windows sürümünü ve bağlantının sitesini yazman yeter.
+
+## Lisans
+
+[MIT](LICENSE): kodu kullanabilir, değiştirebilir ve dağıtabilirsin; telif satırını koruman yeter. Kullanılan kütüphaneler ve Geist yazı tipi kendi lisanslarındadır.
 
 ## English
 
