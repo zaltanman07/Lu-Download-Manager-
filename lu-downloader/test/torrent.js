@@ -16,8 +16,16 @@ async function dene(ad, url) {
   const f = (x) => (typeof x === 'number' ? (Number.isFinite(x) ? x.toFixed(1) : '-') : x);
   console.log(`${ad.padEnd(24)} ilk eş ${f(o.ilkEş)} sn, künye ${f(o.künye)} sn, ilk veri ${f(o.veri)} sn, arama bitti ${f(o.arama)} sn, ${f(o.MB)} MB (${f(o.hız)} MB/sn), en çok ${o.eş} eş; bulunan: DHT ${o.kaynak.dht}, izleyici ${o.kaynak.tracker}, yerel ağ ${o.kaynak.lsd}; ${o.düğüm} düğüm, ${o.durum} ${o.hata || ''}`); return o;
 }
+/** DHT'nin herkesçe bilinen ilk düğümleri; ilk üçüne kütüphane sorar. */
+async function yokla() {
+  const s = require('k-rpc-socket')({ timeout: 3000 }), id = require('crypto').randomBytes(20);
+  for (const [host, port] of [['router.bittorrent.com', 6881], ['router.utorrent.com', 6881], ['dht.transmissionbt.com', 6881], ['dht.libtorrent.org', 25401], ['dht.aelitis.com', 6881]]) {
+    const t0 = performance.now(), y = await new Promise((r) => s.query({ host, port }, { q: 'find_node', a: { id, target: id } }, (e, x) => r(e ? e.code || e.message : `yanıt verdi, ${(((x.r || {}).nodes || []).length / 26) | 0} düğüm`))); console.log(`${host}:${port} ${y} (${Math.round(performance.now() - t0)} ms)`);
+  }
+  s.destroy();
+}
 (async () => {
-  const al = async (u) => { const r = await fetch(u, { signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return r; };
+  await yokla(); const al = async (u) => { const r = await fetch(u, { signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return r; };
   const ad = /href="(debian-[\d.]+-amd64-netinst\.iso\.torrent)"/.exec(await (await al(at)).text())[1], t = readTorrent(Buffer.from(await (await al(at + ad)).arrayBuffer())); console.log(t.name, t.infoHash);
   const yalin = `magnet:?xt=urn:btih:${t.infoHash}`, l = [];
   for (const [n, u] of [['yalnızca DHT', yalin], ['izleyicili bağlantı', yalin + t.announce.map((a) => '&tr=' + encodeURIComponent(a)).join('')], ['.torrent dosyası', at + ad], ['yalnızca DHT, yeniden', yalin]]) l.push(await dene(n, u));

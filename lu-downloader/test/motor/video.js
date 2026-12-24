@@ -182,4 +182,9 @@ t('V32 canlı yayının kaydı biterken program kapanıyor ya da elektrik kesili
   const tam = await kayit([0]); assert.deepEqual(tam.items, [['Maç.mp4', 'completed', []]]); assert.ok(tam.ek[1] > 80, `${tam.ek[1]} kare`);
   await uc(cevre([[BITTI, 0, 'p', 'e'], [KONUR, 0, 'e'], [KONUR, 1, 'p', 'e', 'pe', 'ep'], [KONUR, 2, 'pe', 'ee'], [KONUR, 3, 'e', 'pp'], [KONUR, 6, 'p', 'e']]), async (yer, kes) => { const x = await kayit(yer, kes); assert.deepEqual([x.items, x.ek[0], x.yeniden], [tam.items, 1, tam.yeniden], x.yer); assert.ok(x.ek[1] > 80, `${x.yer}: ${x.ek[1]} kare kaldı`); });
 }, 150000);
+t('V37 FFmpeg engelliyken video bitti sayılmıyor, engel kalkınca inenler yeniden inmeden birleşiyor', async (c) => {
+  const s = await yayin(c), m = mgr(c), { ffdir, ffmpeg, ffprobe } = m.tools, d = tmp('lu-engel-'); c(() => fs.rmSync(d, { recursive: true, force: true })); for (const f of ['ffmpeg', 'ffprobe']) fs.writeFileSync(path.join(d, f + (WIN ? '.exe' : '')), 'x', { mode: 0o755 });
+  Object.assign(m.tools, { ffdir: d, ffmpeg: path.join(d, path.basename(ffmpeg)), ffprobe: path.join(d, path.basename(ffprobe)) }); const id = m.add({ url: s.url + '/ana.m3u8', media: { quality: '360' } }), it = await bitti(m, id); assert.deepEqual([it.status, it.error && it.error.code], ['error', 'toolrun'], JSON.stringify(it.error));
+  Object.assign(m.tools, { ffdir, ffmpeg, ffprobe }); s.hits.length = 0; m.start(id); await until(() => it.status !== 'error'); ok(await bitti(m, id)); const b = bak(it.path); assert.equal(b.h, 360); assert.ok(b.tur.includes('audio')); assert.deepEqual(s.hits.filter((u) => /\.(ts|m4s|aac|mp4)/.test(u)), [], 'inen parçalar yeniden istendi');
+}, 60000);
 hazirla({ uzun: true }).then(() => go(4));

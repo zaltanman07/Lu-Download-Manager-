@@ -5,6 +5,7 @@ const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
+const { execFile } = require('child_process');
 const { pipeline } = require('stream/promises');
 const { Transform } = require('stream');
 const { request, readBody } = require('./http');
@@ -108,8 +109,11 @@ class Tools {
     if ((await sha256(this.ytdlp).catch(() => '')) === sha) { await fs.promises.utimes(this.ytdlp, now, now).catch(() => {}); return false; }
     const to = path.join(this.dir, `yt-dlp-${sha.slice(0, 8)}${this.exe}`);
     await this.fetch(this.base + file, to, sha, 'yt-dlp', false);
+    if (fs.existsSync(this.ytdlp) && !(await this.works(to))) { await fs.promises.rm(to, { force: true }).catch(() => {}); throw new LuError('toolrun', 'yt-dlp', { fatal: true }); } // eskisiyle sürer
     this.ytdlp = to; return true;
   }
+  /** Program bu bilgisayarda çalışıyor mu? Antivirüs, özellikle yeni çıkmış olanı, engelleyebiliyor ya da siliyor. */
+  works(file, arg = '--version') { return new Promise((ok) => { try { execFile(file, [arg], { windowsHide: true, timeout: 60000, maxBuffer: 1e7 }, (e) => ok(!e)); } catch { ok(false); } }); }
 
   async fetch(url, dest, sha, label, gz) {
     const { res } = await request(url, { proxy: this.proxy });
@@ -123,7 +127,7 @@ class Tools {
     try {
       await pipeline([res, meter, ...(gz ? [zlib.createGunzip()] : []), fs.createWriteStream(tmp, { mode: 0o755 })]);
       if (hash.digest('hex') !== sha) throw new LuError('checksum', label, { fatal: true });
-      await moveFile(tmp, dest); // Windows'ta virüs tarayıcı yeni programı birkaç saniye tutabilir
+      await moveFile(tmp, dest).catch((e) => { throw new LuError('toolrun', e.message, { fatal: true }); }); // Windows'ta virüs tarayıcı yeni programı birkaç saniye tutabilir; bitmiyorsa engelliyordur
     } finally {
       clearTimeout(stall); await fs.promises.rm(tmp, { force: true });
       this.onProgress({ label, done: true });

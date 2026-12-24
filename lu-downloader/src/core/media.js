@@ -34,8 +34,12 @@ function launch(ctx, args, more, rate) {
   let cwd; try { fs.mkdirSync(tmp); Object.assign(env, { TMP: tmp, TEMP: tmp, TMPDIR: tmp, LU_HIZ: path.join(tmp, 'hiz') }); cwd = tmp; } catch {}
   if (rate) pace(rate);
   const clean = () => fs.rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }, () => {});
-  return Object.assign(spawn(ctx.tools.ytdlp, args, { env, cwd, windowsHide: true, detached: process.platform !== 'win32' }).on('close', clean).on('error', clean), { pace });
+  try { return Object.assign(spawn(ctx.tools.ytdlp, args, { env, cwd, windowsHide: true, detached: process.platform !== 'win32' }).on('close', clean).on('error', clean), { pace }); }
+  catch (e) { clean(); throw barred(e); } // antivirüsün engellediği program için Windows'ta olay gelmez, spawn'ın kendisi fırlatır
 }
+/** Araç yerinde ama başlatılamıyor. */
+const barred = (e) => new LuError('toolrun', e.message, { fatal: true });
+const roomy = () => { try { const s = fs.statfsSync(os.tmpdir()); return s.bavail * s.bsize > 2e8; } catch { return true; } };
 
 function killTree(child) {
   if (!child || child.exitCode !== null || child.signalCode) return;
@@ -59,6 +63,8 @@ function explainLine(line) {
   // İndirme sürerken gelen hata: 404 eksik parçadır; 403 çoğu kez süresi dolan adrestir ve yeniden başlayınca yenilenir.
   if (/got error: .*giving up after/i.test(msg)) return [404, 410].includes(status) ? fatal('fragment') : new LuError('network', msg);
   if (msg === 'LUDIFFERS') return fatal('differs');
+  if (/^\[PYI-\d+:ERROR\]/.test(msg)) return fatal(roomy() ? 'toolrun' : 'tempfull'); // yt-dlp kendini geçici klasöre açamamış
+  if (/\bff(mpeg|probe) (is |could )?not (be )?(found|installed)|\[WinError (225|1260|4551)\]/i.test(msg)) return fatal('toolrun'); // FFmpeg'i başlatamamış: virüs, ilke, uygulama denetimi
   if (/\bdrm\b/i.test(msg)) return fatal('drm');
   if (/no space left|not enough space/i.test(msg)) return fatal('space');
   if (/cookie(s)? database|dpapi|decrypt.*cookie|cookie.*decrypt/i.test(msg)) return fatal('cookies');
@@ -130,7 +136,7 @@ async function look(ctx, { url, headers, jar }) {
     const t = setTimeout(() => { killTree(c); reject(new LuError('timeout')); }, 90000);
     c.stdout.setEncoding('utf8').on('data', (d) => { o += d; });
     c.stderr.setEncoding('utf8').on('data', (d) => { e = (e + d).slice(-64000); });
-    c.on('error', (x) => { clearTimeout(t); reject(new LuError('tools', x.message)); });
+    c.on('error', (x) => { clearTimeout(t); reject(barred(x)); });
     c.on('close', (code) => { clearTimeout(t); code === 0 ? resolve(o) : reject(explain(e)); });
   }));
   let j; try { j = JSON.parse(out); } catch { throw new LuError('novideo'); }
@@ -228,7 +234,7 @@ class MediaTask {
   }
   ffmpeg(args) {
     return new Promise((ok) => {
-      const c = (this.child = spawn(this.ctx.tools.ffmpeg, args, { windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'ignore'] }));
+      let c; try { c = this.child = spawn(this.ctx.tools.ffmpeg, args, { windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return ok(false); }
       c.on('error', () => ok(false)); c.on('close', (code) => ok(code === 0 && !this.stopped));
     });
   }
@@ -311,7 +317,7 @@ class MediaTask {
     if (it.onair) { file = await this.wrap(); if (this.stopped) throw new LuError('aborted'); if (!file) { delete it.onair; this.over = false; } } // uygulama kayıt sürerken kapanmış: baştan başlamak eldekini silerdi
     const go = (more) => withSession(ctx, it, it.url, (session) => this.once([...args, ...more, ...session, '--', it.url], (t) => { title = t; }, env));
     file ||= await lively(ctx, () => go(want).catch((e) => { if (want.length && /subtitle/i.test(e.message) && !this.stopped) return go([]); throw e; })).catch(async (e) => { await this.checkpoint().catch(() => {}); throw e; });
-    if (!fs.existsSync(file)) throw new LuError('media', 'dosya bulunamadı', { fatal: true });
+    if (!fs.existsSync(file)) throw (await ctx.tools.works(ctx.tools.ffmpeg, '-version')) ? new LuError('media', 'dosya bulunamadı', { fatal: true }) : barred(new Error('ffmpeg')); // FFmpeg yoksa yt-dlp sesi görüntüyle birleştirmeden, hata da vermeden biter
     let extras = langs.length && !it.onair ? await this.subtitles(work, file, langs) : [];
     if (extras.length && subsMode !== 'file' && await this.embed(file, extras) && subsMode === 'embed') extras = [];
     if (this.stopped) throw new LuError('aborted');
@@ -403,10 +409,10 @@ class MediaTask {
     };
     return new Promise((resolve, reject) => {
       if (this.stopped) { clearInterval(watch); return reject(new LuError('aborted')); }
-      const c = (this.child = launch(ctx, args, env, this.rate));
+      let c; try { c = this.child = launch(ctx, args, env, this.rate); } catch (e) { clearInterval(watch); return reject(e); }
       c.stdout.setEncoding('utf8').on('data', (d) => { buf += d; const ls = buf.split(/\r?\n/); buf = ls.pop(); ls.forEach(line); });
       c.stderr.setEncoding('utf8').on('data', (d) => { err = (err + d).slice(-8000); });
-      c.on('error', (x) => { clearInterval(watch); reject(new LuError('tools', x.message)); });
+      c.on('error', (x) => { clearInterval(watch); reject(barred(x)); });
       c.on('close', (code) => {
         clearInterval(watch); if (buf) line(buf); this.tail = err.slice(-1500);
         it.phase = null;

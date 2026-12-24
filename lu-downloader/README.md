@@ -6,7 +6,7 @@ Siyah-kırmızı, sade ve hızlı indirme yöneticisi. Windows öncelikli; Linux
 
 [Son sürüm](https://github.com/zaltanman07/Lu-Download-Manager-/releases/latest) sayfasından `Lu-Downloader-Kurulum-….exe` dosyasını indirip çalıştır. Kurmadan denemek için `Lu-Downloader-Tasinabilir-….exe` yeter; listesini ve ayarlarını yanındaki klasörde tutar (oraya yazılamıyorsa bilgisayarın kendi ayar klasöründe). Her açılışta kendini geçici klasöre açtığı için kurulu sürümden birkaç saniye geç gelir.
 
-Kurulum dosyası imzasız olduğundan Windows "bilgisayarınızı korudu" diyebilir: **Ek bilgi > Yine de çalıştır**. Kaldırınca indirdiğin dosyalar, indirme listesi ve ayarlar kalır.
+Kurulum dosyası imzasız olduğundan Windows "bilgisayarınızı korudu" diyebilir: **Ek bilgi > Yine de çalıştır**. Windows 11'de *Akıllı Uygulama Denetimi* açıksa imzasız programlar hiç çalışmaz, tek programa izin de verilemez: *Windows Güvenliği > Uygulama ve tarayıcı denetimi*'nden kapatman gerekir (bazı güncel sürümlerde sonradan geri açılamayabiliyor). Kaldırınca indirdiğin dosyalar, indirme listesi ve ayarlar kalır.
 
 ## Özellikler
 
@@ -34,7 +34,7 @@ IDM'in ya da başka bir indirme yöneticisinin eklentisi de açıksa ikisi çak�
 ## Bilinen sınırlar
 
 - **Tarayıcı:** Eklenti Chromium tarayıcılarında çalışır (Chrome, Edge, Brave, Opera), Firefox'ta yok. Sayfanın kendi içinde ürettiği (`blob:`) ve form göndererek başlayan indirmeler tarayıcıda kalır; ayarladığın boyuttan küçük dosyalar da öyle. Site, oynatıcının yerine çıplak video öğesini tam ekran yapıyorsa o sırada düğme çıkamaz.
-- **Video:** DRM korumalı video inmez. YouTube otomatik çeviri altyazısını bazen vermez, o altyazı atlanır. Canlı yayın kaydı ve kesit indirme yavaşlatılamaz; harcadığı, öteki indirmelerin payından düşülür.
+- **Video:** DRM korumalı video inmez. YouTube otomatik çeviri altyazısını bazen vermez, o altyazı atlanır. Canlı yayın kaydı ve kesit indirme yavaşlatılamaz; harcadığı, öteki indirmelerin payından düşülür. Video araçları ilk kullanımda iner; uygulama antivirüsün engellediğini söylerse `%APPDATA%\Lu Downloader\araclar` klasörüne izin ver.
 - **Duraklatıp sürdürme:** Elektrik kesilirse son 15 saniyede inen kısım yeniden iner. Çökmeden hemen önceki bir saniyede eklenen bağlantı listede olmayabilir.
 - **Dosyalar:** Yalnızca ZIP kendiliğinden açılır. Açılan klasör, indirme silinse ya da başka kategoriye taşınsa da yerinde kalır. "Yeniden indir" eski dosyayı silmez, yenisini "(2)" diye kaydeder.
 - **Ağ:** FTP tek bağlantıyla iner. Yalnızca v2 olan torrentler desteklenmez; torrent eşlerine yalnızca TCP ile bağlanılır, inen torrent paylaşılmaz. Sertifikası gerçekten geçersiz siteden dosya inmez; böyle bir indirmeyi Alt'a basıp tıklayarak tarayıcıya bırakabilirsin. Telefon sayfası yerel ağda şifresiz (HTTP) çalışır.
@@ -61,7 +61,8 @@ npm run dist:win     # Windows kurulum dosyası (dist/)
 | `test/duvar.js`, `test/proxy.js` | Windows güvenlik duvarı telefonu engelleyince uygulamanın bunu görmesi ve izin verdirmesi; sistemin proxy ayarı ve PAC betiği (Windows'ta yalnızca GitHub makinesinde) |
 | `test/uzun.js` | Uzun kullanım: dakikalarca aralıksız indirip silince bellek, açık dosya ya da arkada kalan program birikiyor mu |
 | `test/youtube.js` | YouTube'un imza kodunu yt-dlp'ye uygulamanın kendi Node'uyla çözdürür (site bu makinelere videoyu vermediğinden yalnızca bu adım) |
+| `test/torrent.js` | Torrent gerçek ağda: Debian'ın kurulum görüntüsü yalnızca DHT ile, izleyiciyle ve `.torrent` dosyasından |
 
-`test/uzun.js` dışındakiler her gönderimde GitHub'ın Windows makinesinde de çalışır. Motor denemeleri Python'da `pyftpdlib` ve `pyOpenSSL`, ondan sonrakiler Playwright ister (`npm i --no-save playwright && npx playwright install chromium`).
+`test/uzun.js` ve `test/torrent.js` dışındakiler her gönderimde GitHub'ın Windows makinesinde de çalışır. Motor denemeleri Python'da `pyftpdlib` ve `pyOpenSSL`, ondan sonrakiler Playwright ister (`npm i --no-save playwright && npx playwright install chromium`).
 
 `src/core` motor (Electron'dan bağımsız), `src/main` ana süreç, `src/renderer` arayüz, `extension` tarayıcı eklentisi.

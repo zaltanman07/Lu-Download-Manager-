@@ -135,6 +135,19 @@ test('güvenlik duvarının engellediği bağlantı dosya izni hatası sayılmı
   P.createConnection = function (...a) { if (!engel) return asil.apply(this, a); const k = new net.Socket(); process.nextTick(() => k.destroy(hata('EACCES', 'connect'))); return k; };
   try { const it = m.items.get(m.add({ url: s.url + '/a.zip' })); await until(() => it.retryAt || ['error', 'completed'].includes(it.status)); assert.deepEqual([it.status, (it.error || {}).code], ['queued', 'blocked']); engel = false; it.retryAt = 0; m.pump(); await settle(m, it.id); assert.equal(it.status, 'completed'); } finally { P.createConnection = asil; await m.close(); s.close(); }
 });
+test('yt-dlp geçici klasöre açılamıyor ya da FFmpeg’i başlatamıyor: dolu disk ve engel ayrı ayrı söyleniyor', () => {
+  const { explain } = require('../src/core/media'), asil = fs.statfsSync, pyi = '[PYI-18667:ERROR] Failed to extract cryptography/hazmat/bindings/_rust.abi3.so: decompression resulted in return code -1!\n[PYI-18667:ERROR] Failed to extract entry: cryptography/hazmat/bindings/_rust.abi3.so.'; // gerçek çıktı
+  try { for (const [bos, ne] of [[5e6, 'tempfull'], [5e10, 'toolrun']]) { fs.statfsSync = () => ({ bavail: bos / 4096, bsize: 4096 }); assert.equal(explain(pyi).code, ne); } } finally { fs.statfsSync = asil; }
+  for (const x of ['Postprocessing: ffprobe and ffmpeg not found. Please install or provide the path using --ffmpeg-location', 'You have requested downloading the video partially, but ffmpeg is not installed. Aborting', 'm3u8 download detected but ffmpeg could not be found. Please install', '[WinError 225] Operation did not complete successfully because the file contains a virus or potentially unwanted software']) assert.equal(explain('ERROR: ' + x).code, 'toolrun', x);
+});
+test('başlatılamayan video aracı: silinmiş, bozulmuş ya da yasaklanmış; neden doğru, geride zamanlayıcı ve klasör kalmıyor', async () => {
+  const m = manager(), WIN = process.platform === 'win32', dir = path.join(m.root, 'arac'), exe = path.join(dir, 'yt-dlp' + (WIN ? '.exe' : '')), url = 'http://127.0.0.1:9/izle'; fs.mkdirSync(dir); m.tools.ensure = async () => {}; Object.assign(m.tools, { ytdlp: exe, ffmpeg: exe, ffprobe: exe }); // denetimle başlatma arasında silinmiş olabilir
+  const dene = async (ne) => { await assert.rejects(m.inspectMedia({ url, headers: {} }), { code: 'toolrun' }, ne); const it = m.items.get(m.add({ url, kind: 'media' })); await until(() => it.status === 'error'); assert.equal(it.error.code, 'toolrun', ne); await m.remove([it.id]); };
+  try {
+    await dene('silinmiş'); if (WIN) fs.writeFileSync(exe, 'x'); else fs.symlinkSync(exe, exe); await dene('bozulmuş'); /* spawn olay vermez, kendisi fırlatır */ const sayac = () => process.getActiveResourcesInfo().filter((x) => x === 'Timeout').length, once = sayac(); for (let i = 0; i < 6; i++) await dene('bozulmuş'); assert.ok(sayac() < once + 4, `${once} → ${sayac()} zamanlayıcı`);
+    if (WIN) require('child_process').execFileSync('icacls', [exe, '/deny', '*S-1-1-0:(X)']); else { fs.rmSync(exe); fs.writeFileSync(exe, 'x', { mode: 0o644 }); } await dene('yasak'); await until(() => !fs.readdirSync(os.tmpdir()).some((f) => f.startsWith(`lu-yt-${process.pid}-`)));
+  } finally { await m.close(); }
+});
 test('telefon sunucusu: anahtar, ağ ve ad denetimi', async () => {
   const { Phone, lanAddresses, isPrivate } = require('../src/core/phone'); const got = [];
   assert.ok(isPrivate('::ffff:192.168.1.5') && isPrivate('172.20.1.1') && !isPrivate('172.32.0.1') && !isPrivate('8.8.8.8') && !isPrivate('192.168.1.5.kotu.com'));
