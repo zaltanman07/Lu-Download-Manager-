@@ -1,70 +1,117 @@
-name: Geçici deneme 12 (Defender açıkken)
+name: Geçici deneme 13 (Türkçe biçim, dil paketsiz)
 on:
   push:
-    paths: ['.github/workflows/lu-gecici.yml']
+    paths:
+    - .github/workflows/lu-gecici.yml
 permissions:
   contents: read
 defaults:
-  run: { shell: bash, working-directory: lu-downloader }
+  run:
+    working-directory: lu-downloader
+    shell: bash
 jobs:
-  defender:
-    name: defender
+  turkce:
     runs-on: windows-latest
-    timeout-minutes: 70
-    env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
+    timeout-minutes: 60
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm, cache-dependency-path: lu-downloader/package-lock.json }
-      - run: npm ci && node node_modules/electron/install.js
-      - run: npm i --no-save --no-package-lock playwright@1.63.0 && npx playwright install chromium
-      - run: pip install -q pyftpdlib pyOpenSSL
-      - name: Defender'ı aç
-        id: ac
-        shell: powershell
-        run: ./test/defender.ps1 ac
-      - if: ${{ steps.ac.outcome == 'success' }}
-        run: |
-          npx electron-builder --win nsis --publish never -c.extraMetadata.version=0.0.1 -c.directories.output=dist-eski -c.nsis.installerLanguages=tr_TR
-      - name: Yayınlanan dosyaları indir ve tara
-        if: ${{ !cancelled() && steps.ac.outcome == 'success' }}
-        shell: powershell
-        run: |
-          $B = 'https://github.com/zaltanman07/Lu-Download-Manager-/releases/download/v1.3.7'; New-Item dist -ItemType Directory -Force | Out-Null
-          foreach ($f in 'latest.yml', 'Lu-Downloader-Kurulum-1.3.7.exe', 'Lu-Downloader-Kurulum-1.3.7.exe.blockmap', 'Lu-Downloader-Tasinabilir-1.3.7.exe') { $ProgressPreference = 'SilentlyContinue'; Invoke-WebRequest "$B/$f" -OutFile "dist/$f" -UseBasicParsing; if ($f -like '*.exe') { Set-Content "dist/$f" -Stream Zone.Identifier "[ZoneTransfer]`r`nZoneId=3`r`nHostUrl=$B/$f" } }
-          ./test/defender.ps1 tara dist/*.exe
-      - name: Kurulum
-        if: ${{ !cancelled() && steps.ac.outcome == 'success' }}
-        run: node test/kurulum.js dist/Lu-Downloader-Kurulum-*.exe dist/Lu-Downloader-Tasinabilir-*.exe ekran
-      - name: Taşınabilir
-        if: ${{ !cancelled() && steps.ac.outcome == 'success' }}
-        shell: pwsh
-        run: node test/tasinabilir.js (Get-Item dist/Lu-Downloader-Tasinabilir-*.exe).FullName
-      - name: Güncelleme
-        if: ${{ !cancelled() && steps.ac.outcome == 'success' }}
-        env: { GH_TOKEN: '${{ github.token }}' }
-        run: node test/guncelleme.js dist-eski/Lu-Downloader-Kurulum-*.exe dist "$(node -p "require('./package.json').version")"
-      - name: Kurulu uygulamada uçtan uca ve eklenti
-        if: ${{ !cancelled() && steps.ac.outcome == 'success' }}
-        run: |
-          MSYS_NO_PATHCONV=1 ./dist/Lu-Downloader-Kurulum-1.3.7.exe /S '/D=C:\LuKurulu'; export LU_EXE='C:/LuKurulu/Lu Downloader.exe'; ls -la "$LU_EXE"
-          k=0; for p in arayuz eklenti; do echo "== $p"; node test/e2e.js $p ekran || k=1; done; for p in yakala video yayin telefon; do echo "== $p"; node test/eklenti.js $p ekran || k=1; done; exit $k
-      - name: Motor, yt-dlp ve FFmpeg ile
-        if: ${{ !cancelled() && steps.ac.outcome == 'success' }}
-        run: k=0; for x in dosya dayanma sunucu torrent video altyazi disk; do echo "== $x"; node test/motor/$x.js || k=1; done; exit $k
-      - name: YouTube'un imza kodu
-        if: ${{ !cancelled() && steps.ac.outcome == 'success' }}
-        timeout-minutes: 5
-        run: node test/youtube.js
-      - name: Kurulu klasörü ve video araçlarını tara
-        if: ${{ !cancelled() && steps.ac.outcome == 'success' }}
-        shell: powershell
-        run: |
-          $a = @(Get-ChildItem "$env:TEMP","$env:APPDATA" -Recurse -Include yt-dlp.exe,ffmpeg.exe,ffprobe.exe -EA 0 | Select-Object -First 4 -Expand FullName); ./test/defender.ps1 tara C:\LuKurulu @a
-      - name: Defender bir şey yakaladı mı
-        if: ${{ !cancelled() && steps.ac.outcome == 'success' }}
-        shell: powershell
-        run: ./test/defender.ps1 bul
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && steps.ac.outcome == 'success' }}
-        with: { name: defender-ekran, path: lu-downloader/ekran, if-no-files-found: ignore, retention-days: 1 }
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: npm
+        cache-dependency-path: lu-downloader/package-lock.json
+    - name: Windows'u Türkçeye çevir
+      shell: powershell
+      run: ./test/turkce.ps1 -Hizli
+    - run: npm ci
+    - run: node node_modules/electron/install.js
+    - run: npm i --no-save --no-package-lock playwright@1.63.0 && npx playwright install chromium
+    - run: npm test
+    - id: derle
+      if: ${{ !cancelled() }}
+      run: |
+        npx electron-builder --win --publish never
+        echo "LU_EXE=$(cygpath -m "$PWD")/dist/win-unpacked/Lu Downloader.exe" >> "$GITHUB_ENV"
+    - name: Uçtan uca
+      if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+      run: k=0; for p in arayuz eklenti; do echo "== $p"; node test/e2e.js $p ekran || k=1; done; exit $k
+    - name: Arayüz ayrıntıları
+      if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+      run: k=0; for p in liste ayar pencere kotu yenile goz; do echo "== $p"; node test/ayrinti.js $p || k=1; done; exit $k
+    - name: Rastgele kullanım
+      if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+      run: k=0; for s in 1 2 3; do node test/maymun.js $RANDOM 30 $([ $s = 2 ] && echo en || echo tr) || k=1; done; exit $k
+    - name: Tarayıcı eklentisi
+      if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+      run: k=0; for p in yakala video yayin dugme menu telefon; do echo "== $p"; node test/eklenti.js $p ekran || k=1; done; exit $k
+    - name: Eklenti, kurulu Chrome ve Edge'de
+      if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+      run: k=0; for b in chrome msedge; do for p in yakala video dugme; do echo "== $b $p"; LU_TARAYICI=$b node test/eklenti.js $p || k=1; done; done; exit $k
+    - name: Görsel denetim
+      if: ${{ !cancelled() }}
+      run: node test/gorsel.js tr ekran & a=$!; node test/gorsel.js en ekran; b=$?; wait $a && exit $b
+    - name: Kurulum, kaldırma, magnet, taşınabilir sürüm
+      if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+      run: node test/kurulum.js dist/Lu-Downloader-Kurulum-*.exe dist/Lu-Downloader-Tasinabilir-*.exe ekran
+    - name: Yönetici olmayan hesapta kurulum, arayüz, indirme
+      if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+      shell: pwsh
+      run: ./test/kullanici.ps1 (Get-Item dist/Lu-Downloader-Kurulum-*.exe).FullName (Get-Item dist/Lu-Downloader-Tasinabilir-*.exe).FullName (Get-Item 'dist/win-unpacked/Lu Downloader.exe').FullName
+    - name: Taşınabilir sürümün açılışı
+      if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+      shell: pwsh
+      run: node test/tasinabilir.js (Get-Item dist/Lu-Downloader-Tasinabilir-*.exe).FullName
+    - name: Kurulum sihirbazı ve kendi kendine güncelleme
+      if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        npx electron-builder --win nsis --publish never -c.extraMetadata.version=0.0.1 -c.directories.output=dist-eski -c.nsis.installerLanguages=tr_TR
+        k=0; node test/sihirbaz.js dist/Lu-Downloader-Kurulum-*.exe ekran || k=1
+        node test/guncelleme.js dist-eski/Lu-Downloader-Kurulum-*.exe dist "$(node -p "require('./package.json').version")" || k=1; exit $k
+    - name: Herkes için kurulum, başka Windows kullanıcısında açıkken
+      if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+      timeout-minutes: 8
+      run: node test/herkes.js dist/Lu-Downloader-Kurulum-*.exe
+    - name: YouTube'un imza kodu
+      if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+      timeout-minutes: 5
+      run: node test/youtube.js
+    - name: Sistemin proxy ayarı
+      if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+      run: node test/proxy.js
+    - name: Güvenlik duvarı telefonu engelleyince
+      if: ${{ !cancelled() }}
+      shell: pwsh
+      run: node test/duvar.js
+    - name: Oturum açılınca başlama
+      if: ${{ !cancelled() }}
+      timeout-minutes: 10
+      run: node test/acilis.js dist/Lu-Downloader-Kurulum-*.exe ekran
+    - uses: actions/upload-artifact@v4
+      if: ${{ !cancelled() }}
+      with:
+        name: turkceh-ekran
+        path: lu-downloader/ekran
+        if-no-files-found: ignore
+        retention-days: 1
+    name: turkceh
+  motor:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: npm
+        cache-dependency-path: lu-downloader/package-lock.json
+    - name: Windows'u Türkçeye çevir
+      shell: powershell
+      run: ./test/turkce.ps1 -Hizli
+    - run: npm ci --omit=dev
+    - run: pip install -q pyftpdlib pyOpenSSL
+    - run: k=0; for x in dosya dayanma sunucu torrent sertifika video altyazi disk; do echo "== $x"; node test/motor/$x.js || k=1; done; exit $k
+    name: turkceh-motor
