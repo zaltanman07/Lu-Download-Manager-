@@ -1,4 +1,4 @@
-name: Geçici deneme 7 (gerçek ağda kalabalık torrent, işlemci profili)
+name: Geçici deneme 8 (Windows 11 ARM'da kalabalık torrent)
 on:
   push:
     paths: ['.github/workflows/lu-gecici.yml']
@@ -7,26 +7,13 @@ permissions:
 defaults:
   run: { shell: bash, working-directory: lu-downloader }
 jobs:
-  gercek:
-    name: gercek
-    runs-on: windows-latest
-    timeout-minutes: 15
+  arm:
+    name: arm
+    runs-on: windows-11-arm
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: npm ci --omit=dev
-      - run: node test/torrent.js 15
-      - run: node --cpu-prof --cpu-prof-interval 1000 --cpu-prof-dir=prof test/torrent.js 12
-      - uses: actions/upload-artifact@v4
-        with: { name: prof, path: lu-downloader/prof, retention-days: 1 }
-  torrent:
-    name: torrent-x64
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - run: npm ci --omit=dev
-      - run: k=0; for i in 1 2; do SEC='^T' node test/motor/torrent.js || k=1; done; exit $k
+      - run: k=0; for i in 1 2 3; do SEC='^T(22|26|27) ' node test/motor/torrent.js || k=1; done; node test/torrent.js 12 || k=1; exit $k
