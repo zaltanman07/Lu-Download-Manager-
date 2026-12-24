@@ -9,6 +9,7 @@
 !include "common.nsh"
 
 CRCCheck off
+ManifestDPIAware true ; uyarı penceresi yüksek ekran ölçeğinde bulanık çıkmasın
 WindowIcon Off
 AutoCloseWindow True
 RequestExecutionLevel ${REQUEST_EXECUTION_LEVEL}
