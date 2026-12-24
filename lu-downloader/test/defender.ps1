@@ -2,12 +2,13 @@
 # ac: gercek zamanli koruma, davranis ve betik denetimi, istenmeyen uygulama engeli. tara: verilen dosyalari tarar. bul: simdiye kadar yakalananlari yazar.
 param([string]$Is = 'ac', [Parameter(ValueFromRemainingArguments)][string[]]$Yol)
 if (-not $env:GITHUB_ACTIONS) { 'yalnizca GitHub makinesinde'; exit 1 }
-$ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = 'Continue'; $kod = 0
+$ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = $global:ErrorActionPreference = 'Continue'; $kod = 0 # genel deger: Defender'in komutlari kendi kapsamlarindan bakiyor
 if ($Is -eq 'ac') {
   Set-Service WinDefend -StartupType Automatic -EA 0; Start-Service WinDefend -EA 0
   foreach ($x in @((Get-MpPreference).ExclusionPath)) { if ($x) { Remove-MpPreference -ExclusionPath $x } }
   Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -DisableArchiveScanning $false -DisableBlockAtFirstSeen $false -MAPSReporting Advanced -SubmitSamplesConsent NeverSend -PUAProtection Enabled -ScanAvgCPULoadFactor 50
-  Update-MpSignature; Start-Sleep 5
+  foreach ($n in 1..6) { try { Update-MpSignature -EA Stop; break } catch { "imza guncellemesi ($n): $_"; Start-Sleep 15 } } # hizmet yeni surumune gecerken yanit vermiyor
+  foreach ($n in 1..12) { Start-Sleep 5; try { if ((Get-MpComputerStatus -EA Stop).RealTimeProtectionEnabled) { break } } catch {}; Set-MpPreference -DisableRealtimeMonitoring $false -EA 0 }
   $s = Get-MpComputerStatus; $p = Get-MpPreference
   "koruma: gercek zamanli=$($s.RealTimeProtectionEnabled) dosya=$($s.OnAccessProtectionEnabled) indirilen=$($s.IoavProtectionEnabled) davranis=$($s.BehaviorMonitorEnabled) imza=$($s.AntivirusSignatureVersion) ($($s.AntivirusSignatureLastUpdated)) bulut=$($p.MAPSReporting) istenmeyen=$($p.PUAProtection) muaf='$($p.ExclusionPath)'"
   if (-not ($s.RealTimeProtectionEnabled -and $s.OnAccessProtectionEnabled) -or $p.ExclusionPath) { $kod = 1 }
