@@ -67,6 +67,7 @@ function explainLine(line) {
   if (/unsupported url|no video formats|no video could|no media found/i.test(msg)) return fatal('novideo');
   if (/sign in|log ?in\b|logged in|--cookies|private video|members-only|not a bot|registered users/i.test(msg)) return fatal('login');
   if (status === 407 || /proxy authentication|\b407 proxy/i.test(msg)) return fatal('proxyAuth');
+  if (/(winerror|error number -?) ?10013\b/i.test(msg)) return new LuError('blocked', msg); // güvenlik duvarı
   if (/unable to connect to proxy|socks\w*connection.*(errno 111|winerror 10061)/i.test(msg)) return new LuError('proxyDown', msg);
   if (status >= 400 && status < 500 && status !== 408 && status !== 429) return fatal('http', { status });
   if (status || /timed? ?out|connection|getaddrinfo|name or service|name resolution|resolve host|unreachable|incompleteread|unable to connect|disconnected|\bEOF\b/i.test(msg)) return new LuError('network', msg);

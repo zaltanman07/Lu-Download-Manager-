@@ -125,7 +125,15 @@ test('proxy sorunu sitenin sorunu gibi gösterilmiyor', async () => {
   const { explain } = require('../src/core/media'), kod = (s) => explain('ERROR: [generic] film: Unable to download webpage: ' + s).code; // yt-dlp'nin gerçek çıktıları
   assert.equal(kod(`('Unable to connect to proxy', NewConnectionError("HTTPSConnection(host='127.0.0.1', port=9): Failed to establish a new connection: [Errno 111] Connection refused")) (caused by ProxyError(...))`), 'proxyDown');
   for (const x of ['[Errno 111] Connection refused', '[WinError 10061] No connection could be made']) assert.equal(kod(`SocksHTTPSConnection(host='ornek.test', port=443): Failed to establish a new connection: ${x} (caused by TransportError(...))`), 'proxyDown');
+  assert.equal(kod(`HTTPSConnection(host='ornek.test', port=443): Failed to establish a new connection: [WinError 10013] An attempt was made to access a socket in a way forbidden by its access permissions`), 'blocked');
   assert.equal(kod(`HTTPSConnection(host='ornek.test', port=443): Failed to establish a new connection: [Errno 111] Connection refused`), 'network'); for (const x of ['HTTP Error 407: Proxy Authentication Required', "('Unable to connect to proxy', OSError('Tunnel connection failed: 407 Proxy Authentication Required'))"]) assert.equal(kod(x), 'proxyAuth');
+});
+test('güvenlik duvarının engellediği bağlantı dosya izni hatası sayılmıyor, izin verilince indirme sürüyor', async () => {
+  const net = require('net'), { normalize } = require('../src/core/http-task'), hata = (ad, syscall) => Object.assign(new Error(`${syscall} ${ad} 1.2.3.4:443`), { code: ad, syscall }), dosya = Object.assign(new Error("EACCES: permission denied, open 'x'"), { code: 'EACCES', syscall: 'open' });
+  assert.deepEqual([hata('EACCES', 'connect'), Object.assign(new AggregateError([hata('EACCES', 'connect'), hata('ENETUNREACH', 'connect')]), { code: 'EACCES' }), hata('EACCES', 'getaddrinfo'), dosya].map((e) => normalize(e).code), ['blocked', 'blocked', 'blocked', 'disk']);
+  const P = http.Agent.prototype, asil = P.createConnection, s = await server({}), m = manager({ retries: 0 }); let engel = true;
+  P.createConnection = function (...a) { if (!engel) return asil.apply(this, a); const k = new net.Socket(); process.nextTick(() => k.destroy(hata('EACCES', 'connect'))); return k; };
+  try { const it = m.items.get(m.add({ url: s.url + '/a.zip' })); await until(() => it.retryAt || ['error', 'completed'].includes(it.status)); assert.deepEqual([it.status, (it.error || {}).code], ['queued', 'blocked']); engel = false; it.retryAt = 0; m.pump(); await settle(m, it.id); assert.equal(it.status, 'completed'); } finally { P.createConnection = asil; await m.close(); s.close(); }
 });
 test('telefon sunucusu: anahtar, ağ ve ad denetimi', async () => {
   const { Phone, lanAddresses, isPrivate } = require('../src/core/phone'); const got = [];

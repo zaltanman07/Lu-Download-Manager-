@@ -33,5 +33,9 @@ let gecti = 0, sorun = 0; const t = async (ad, f) => { try { console.log(`✓ ${
   await t('ağ "Genel" iken yalnız özel ağa izin varsa engel görülüyor, düğme onu da açıyor', async () => { sil(); ps('New-NetFirewallRule -DisplayName "ozel ag" -Direction Inbound -Program $env:LU_P -Action Allow -Profile Private | Out-Null'); await bekle(p, true); await dis('000'); await p.allow(); await bekle(p, false); await dis('200'); return kurallar().join(' '); });
   if (tam) { p.close(); sil(); sorun += await baska('izin'); p = await telefon(); }
   await t('güvenlik duvarı kapalıysa engel denmiyor', async () => { sil(); ps('New-NetFirewallRule -DisplayName engel -Direction Inbound -Program $env:LU_P -Action Block | Out-Null'); await bekle(p, true); ps('Set-NetFirewallProfile -All -Enabled False'); try { await bekle(p, false); } finally { ps('Set-NetFirewallProfile -All -Enabled True'); } });
+  await t('uygulamanın internete çıkışı engelliyken doğru neden söyleniyor, izin verilince indirme sürüyor', async () => {
+    const { manager, until, settle } = require('./helpers'), m = manager({ retries: 0 }); ps('New-NetFirewallRule -DisplayName cikis -Direction Outbound -Program $env:LU_P -Action Block | Out-Null'); await sleep(1500);
+    try { const it = m.items.get(m.add({ url: 'http://www.msftconnecttest.com/connecttest.txt' })); await until(() => it.retryAt || ['error', 'completed'].includes(it.status), 60000); const e = it.error || {}; assert.deepEqual([it.status, e.code], ['queued', 'blocked'], JSON.stringify(e)); sil(); await sleep(1500); it.retryAt = 0; m.pump(); await settle(m, it.id); assert.equal(it.status, 'completed', JSON.stringify(it.error)); return e.message; } finally { sil(); await m.close(); }
+  });
   p.close(); sil(); console.log(`güvenlik duvarı: ${gecti} deneme geçti, ${sorun} sorun`); process.exit(sorun ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

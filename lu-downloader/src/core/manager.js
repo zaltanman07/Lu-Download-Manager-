@@ -36,7 +36,7 @@ const hostKey = (u) => { try { return new URL(u).host; } catch { return ''; } };
 const sameHost = (a, b) => hostKey(a) === hostKey(b) && !(/^https:/i.test(a) && /^http:/i.test(b)); // şifreli bağlantıdan şifresize geçiş de başka site sayılır
 const cleanHeaders = (h) => Object.fromEntries(['Referer', 'Cookie', 'User-Agent', 'Authorization'].map((k) => [k, h && h[k]]).filter(([, v]) => typeof v === 'string' && v && !/[\x00-\x08\x0a-\x1f\x7f]/.test(v)));
 const ACTIVE = new Set(['downloading', 'verifying']);
-const NET = ['network', 'dns', 'timeout', 'proxyDown']; // sunucuya hiç ulaşılamadı
+const NET = ['network', 'dns', 'timeout', 'proxyDown', 'blocked']; // sunucuya hiç ulaşılamadı
 const TASKS = { http: HttpTask, ftp: FtpTask, media: MediaTask, torrent: TorrentTask };
 const int = (v, lo, hi, d) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
 const hhmm = (s) => { const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(s || ''); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };

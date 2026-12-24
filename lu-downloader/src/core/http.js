@@ -54,6 +54,7 @@ function agentFor(protocol, proxy) {
 function explainProxy(e, proxy) {
   if (!proxy || e instanceof LuError) return e;
   if (/authentication/i.test(e.message)) return new LuError('proxyAuth', e.message, { fatal: true });
+  if (['EACCES', 'EPERM'].includes(e.code)) return e; // proxy'nin değil, güvenlik duvarının işi
   return e.syscall === 'connect' || e.code === 'ENOTFOUND' || /proxy connection/i.test(e.message) ? new LuError('proxyDown', e.message) : e;
 }
 
