@@ -1,4 +1,4 @@
-name: Geçici uzun kullanım denemesi 3
+name: Geçici uzun kullanım denemesi 4
 on:
   push:
     paths: ['.github/workflows/lu-gecici.yml']
@@ -12,8 +12,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { is: uzun-x64, os: windows-latest, node: x64, dakika: 14 }
-          - { is: uzun-arm, os: windows-11-arm, node: arm64, dakika: 12 }
+          - { is: uzun-x64, os: windows-latest, node: x64, dakika: 15 }
+          - { is: torrent-x64, os: windows-latest, node: x64, dakika: 9, sec: torrent }
     name: ${{ matrix.is }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 55
@@ -40,5 +40,6 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, architecture: '${{ matrix.node }}' }
       - name: Uzun kullanım
-        timeout-minutes: 40
+        timeout-minutes: 30
+        env: { SEC: '${{ matrix.sec }}' }
         run: node test/uzun.js ${{ matrix.dakika }}
