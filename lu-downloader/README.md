@@ -57,7 +57,7 @@ npm run dist:win     # Windows kurulum dosyası (dist/)
 | `npm run test:maymun` | Rastgele binlerce tıklama, yazı ve tuş; sonunda uygulama toparlanıyor mu |
 | `npm run test:eklenti` | Gerçek Chromium + eklenti + HLS video |
 | `npm run test:gorsel` | 4 pencere boyutu, 2 dil, 352 ekranda taşma/örtüşme/kontrast |
-| `test/kurulum.js`, `test/sihirbaz.js`, `test/guncelleme.js`, `test/tasinabilir.js`, `test/kullanici.ps1`, `test/acilis.js` | Windows'ta kurulum, sihirbazın her sayfası, kaldırma, kendi kendine güncelleme, taşınabilir sürümün açılışı, yönetici olmayan hesap, oturum açılınca başlama. Önce `test/olcek.ps1 150` ya da `test/turkce.ps1` çalışırsa hepsi o ekran ölçeğinde, Türkçe Windows'ta sınanır |
+| `test/kurulum.js`, `test/sihirbaz.js`, `test/guncelleme.js`, `test/tasinabilir.js`, `test/kullanici.ps1`, `test/acilis.js` | Windows'ta kurulum, sihirbazın her sayfası, kaldırma, kendi kendine güncelleme, taşınabilir sürümün açılışı, yönetici olmayan hesap, oturum açılınca başlama. Önce `test/olcek.ps1 150`, `test/turkce.ps1` ya da `test/defender.ps1` çalışırsa hepsi o ekran ölçeğinde, Türkçe Windows'ta, Windows Defender açıkken sınanır |
 | `test/herkes.js` | "Herkes için" kurulum: başka bir Windows kullanıcısında uygulama açıkken üzerine kurma, güncelleme, kaldırma (yalnızca GitHub makinesinde) |
 | `test/duvar.js`, `test/proxy.js` | Windows güvenlik duvarı telefonu engelleyince uygulamanın bunu görmesi ve izin verdirmesi; sistemin proxy ayarı ve PAC betiği (Windows'ta yalnızca GitHub makinesinde) |
 | `test/uzun.js` | Uzun kullanım: dakikalarca aralıksız indirip silince bellek, açık dosya ya da arkada kalan program birikiyor mu |
