@@ -65,6 +65,6 @@ npm run dist:win     # Windows kurulum dosyası (dist/)
 | `test/torrent.js` | Torrent gerçek ağda: Debian'ın kurulum görüntüsü yalnızca DHT ile, izleyiciyle ve `.torrent` dosyasından |
 | `test/siteler.js` | Gerçek sitelerden kopyalanıp elle yapıştırılan bağlantılar (VLC, Google Drive, Dropbox, 7-Zip, Steam…): dosyanın adı ve boyutu geliyor mu |
 
-`test/uzun.js`, `test/torrent.js` ve `test/siteler.js` dışındakiler her gönderimde GitHub'ın Windows makinesinde de çalışır. Motor denemeleri Python'da `pyftpdlib` ve `pyOpenSSL`, ondan sonrakiler Playwright ister (`npm i --no-save playwright && npx playwright install chromium`).
+`test/uzun.js`, `test/torrent.js`, `test/siteler.js` ve `test/acilis.js` dışındakiler her gönderimde GitHub'ın Windows makinesinde de çalışır; ölçek, Türkçe Windows ve Defender turları elle başlatılır. Motor denemeleri Python'da `pyftpdlib` ve `pyOpenSSL`, ondan sonrakiler Playwright ister (`npm i --no-save playwright && npx playwright install chromium`).
 
 `src/core` motor (Electron'dan bağımsız), `src/main` ana süreç, `src/renderer` arayüz, `extension` tarayıcı eklentisi.
