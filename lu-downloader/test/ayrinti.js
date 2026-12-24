@@ -1,7 +1,7 @@
 'use strict';
 // Arayüzdeki her düğme, menü, pencere ve kısayol gerçek uygulamada denenir.
 // Çalıştır: xvfb-run -a node test/ayrinti.js liste|ayar|pencere|kotu|yenile|goz [ekran görüntüsü klasörü]
-const { _electron, chromium } = require('playwright'); const assert = require('assert'); const fs = require('fs'); const os = require('os'); const path = require('path'); const { spawn, execFileSync } = require('child_process');
+const { _electron, chromium } = require('playwright'); const assert = require('assert'); const fs = require('fs'); const os = require('os'); const path = require('path'); const { spawn, spawnSync } = require('child_process');
 const { server, sha, DATA, zipOf } = require('./helpers');
 const part = process.argv[2], port = { liste: 17961, ayar: 17964, pencere: 17967, kotu: 17970, yenile: 17973, goz: 17976 }[part];
 let bad = 0, good = 0;
@@ -105,7 +105,7 @@ const parts = {
       s.route = (q, r) => { if (!/evde/.test(q.url)) return false; r.destroy(); return true; }; await call('setSettings', { retries: 0 });
       const kur = (probe) => u.app.evaluate(({ app }, x) => { const { Manager } = process.mainModule.require(app.getAppPath() + '/src/core/manager'), asil = globalThis.asilLater || Manager.prototype.later; globalThis.asilLater = asil; globalThis.asilProbe ||= Manager.PROBE; Manager.PROBE = x || globalThis.asilProbe; Manager.LOOK = x ? 300 : 10000; Manager.prototype.later = x ? function (it) { it.autoRetry += 3; asil.call(this, it); this.look(); } : asil; return Manager.PROBE; }, probe);
       await kur(['http://127.0.0.1:9/']); await u.add(s.url + '/evde.zip'); await wait(async () => /İnternet yok, gelince kendiliğinden sürer/.test(await row('evde.zip').innerText())); eq((await u.meta()).offline, true);
-      await wait(() => u.app.evaluate(() => globalThis.uyku.size), 4000); await new Promise((r) => setTimeout(r, 2500)); eq(await u.app.evaluate(() => globalThis.uyku.size), 1); if (process.platform === 'win32') console.log('  ' + execFileSync('powercfg', ['/requests'], { encoding: 'utf8' }).split(/\r?\n/).filter((x) => /PROCESS/.test(x)).join(' | '));
+      await wait(() => u.app.evaluate(() => globalThis.uyku.size), 4000); await new Promise((r) => setTimeout(r, 2500)); eq(await u.app.evaluate(() => globalThis.uyku.size), 1); if (process.platform === 'win32') { const r = spawnSync('powercfg', ['/requests'], { encoding: 'utf8', timeout: 20000 }); console.log('  powercfg /requests:', String(r.stdout || r.stderr || r.error).split(/\r?\n/).filter((x) => x.trim() && !/^(None|Yok)\.?$/i.test(x.trim())).join(' | ')); } // Windows'un kendi kaydı, bilgi için
       s.route = null; await kur([s.url + '/var']); await wait(async () => (await named('evde')).status === 'completed', 6000); eq((await u.meta()).offline, false); await wait(async () => !(await u.app.evaluate(() => globalThis.uyku.size)), 6000); eq((await kur()).map((x) => new URL(x).host), ['www.msftconnecttest.com', 'github.com']); await call('setSettings', { retries: 10 });
     });
     await t(u, 'zip kendiliğinden açılıyor', async () => { await call('setSettings', { extractZip: true }); const d = s.data; s.data = zipOf('iç/a.txt', 'ok'); await u.add(s.url + '/paket.zip'); const i = await wait(async () => { const x = await named('paket'); return x && x.status === 'completed' && x.extracted && x; }); eq(fs.readFileSync(path.join(i.extracted, 'iç/a.txt'), 'utf8'), 'ok'); s.data = d; await call('setSettings', { extractZip: false }); });
