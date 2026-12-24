@@ -1,0 +1,91 @@
+name: Geçici deneme 8 (kurulum yüksek ekran ölçeğinde, gerçek siteler)
+on:
+  push:
+    paths: ['.github/workflows/lu-gecici.yml']
+permissions:
+  contents: read
+defaults:
+  run: { shell: bash, working-directory: lu-downloader }
+jobs:
+  olcek:
+    name: olcek${{ matrix.yuzde }}
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy: { fail-fast: false, matrix: { yuzde: [125, 150] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npx electron-builder --win nsis --publish never -c.directories.output=dist-eski -c.nsis.installerLanguages=tr_TR -c.compression=store
+      - shell: powershell
+        run: test/olcek.ps1 ${{ matrix.yuzde }}
+      - run: OLCEK=sistem node test/gorsel.js ${{ matrix.yuzde == 125 && 'en' || 'tr' }} ekran/uygulama
+      - if: ${{ !cancelled() }}
+        run: node test/sihirbaz.js dist-eski/Lu-Downloader-Kurulum-*.exe ekran
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: 'sihirbaz-${{ matrix.yuzde }}', path: lu-downloader/ekran, retention-days: 1 }
+  siteler:
+    name: siteler-${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, ubuntu-latest] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --omit=dev
+      - run: node test/siteler.js indir
+  bitis:
+    name: bitis
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --omit=dev
+      - run: |
+          cat > "$RUNNER_TEMP/bitis.js" <<'SON'
+          'use strict';
+          // Kısa indirmenin süresi nereye gidiyor? node bitis.js DEPO [yerel|gercek] [tur]
+          const path = require('path'), fs = require('fs'), http = require('http'), crypto = require('crypto'), { fork } = require('child_process');
+          if (process.argv[2] === 'sunucu') { // ayrı süreç: ölçülen süreci yavaşlatmasın. Her bağlantı en çok HIZ bayt/sn
+            const D = crypto.randomBytes(90e6), hiz = 60e6;
+            const s = http.createServer((q, r) => {
+              const size = Number(/^\/(\d+)/.exec(q.url)[1]), m = /bytes=(\d+)-(\d*)/.exec(q.headers.range || ''), a = m ? Number(m[1]) : 0, b = m && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+              r.writeHead(m ? 206 : 200, { 'Content-Type': 'application/zip', ETag: '"a"', 'Content-Length': b - a + 1, ...(m ? { 'Content-Range': `bytes ${a}-${b}/${size}` } : {}) });
+              let p = a, son = Date.now(); const t = setInterval(() => { if (r.destroyed) return clearInterval(t); const now = Date.now(); if (r.writableNeedDrain) { son = now; return; } const n = Math.min(b + 1, p + Math.floor((hiz * (now - son)) / 1000)); son = now; if (n > p) r.write(D.subarray(p, n)); p = n; if (p > b) { clearInterval(t); r.end(); } }, 5);
+            }).listen(0, '127.0.0.1', () => process.send(s.address().port)); return;
+          }
+          const repo = path.resolve(process.argv[2]), nerede = process.argv[3] || 'yerel', tur = Number(process.argv[4]) || 12;
+          const { sparse } = require(repo + '/src/core/util'), { manager } = require(repo + '/test/helpers');
+          let T0 = 0, iz = {}; const ms = () => performance.now() - T0, ekle = (k, v) => { iz[k] = (iz[k] || 0) + v; };
+          const sar = (o, k, ad) => { const f = o[k].bind(o); o[k] = async (...a) => { const t = performance.now(); try { return await f(...a); } finally { ekle(ad, performance.now() - t); } }; };
+          const ac = fs.promises.open.bind(fs.promises); fs.promises.open = async (f, ...a) => { const t = performance.now(), h = await ac(f, ...a); ekle('aç', performance.now() - t); if (/lupart/.test(String(f))) { iz.acik = ms(); const c = h.close.bind(h); h.close = async () => { const t1 = performance.now(); iz.kapatBas ??= ms(); await c(); ekle('kapat', performance.now() - t1); iz.kapandi = ms(); }; } return h; };
+          sar(fs.promises, 'rename', 'adlandır'); sar(fs.promises, 'stat', 'stat'); const kos = sparse.run; sparse.run = async (f, on) => { const t = performance.now(); try { return await kos(f, on); } finally { if (on) { ekle('işaret', performance.now() - t); iz.isaretBitti = ms(); } } };
+          const med = (l) => { const s = [...l].sort((a, b) => a - b); return s.length ? (s[(s.length - 1) >> 1] + s[s.length >> 1]) / 2 : NaN; };
+          async function bir(url, isaret) {
+            sparse.on = isaret && process.platform === 'win32'; iz = {}; const m = manager(); T0 = performance.now(); const id = m.add({ url, name: 'a.zip' }), it = m.items.get(id);
+            let kasik = 0, once = performance.now(); const nabiz = setInterval(() => { const n = performance.now(); kasik = Math.max(kasik, n - once - 5); once = n; }, 5);
+            await new Promise((ok, no) => { const bak = setInterval(() => { if (it.size > 0 && it.downloaded > 0) iz.ilk ??= ms(); if (it.size > 0 && it.downloaded >= it.size) iz.sonBayt ??= ms(); if (it.status === 'completed') { clearInterval(bak); ok(); } if (it.status === 'error') { clearInterval(bak); no(new Error(JSON.stringify(it.error))); } }, 1); m.on('done', () => { iz.bitti ??= ms(); }); });
+            iz.toplam = iz.bitti ?? ms(); clearInterval(nabiz); iz.kasik = kasik; const r = iz; await m.close(); fs.rmSync(m.root, { recursive: true, force: true, maxRetries: 5 }); return r;
+          }
+          const K = ['toplam', 'ilk', 'işaret', 'isaretBitti', 'sonBayt', 'kapat', 'kapandi', 'adlandır', 'kasik'];
+          (async () => {
+            let taban = '', srv; if (nerede === 'yerel') { srv = fork(__filename, ['sunucu']); const port = await new Promise((r) => srv.once('message', r)); taban = `http://127.0.0.1:${port}/`; }
+            const hedef = nerede === 'yerel' ? [[taban + '33000000', '33 MB'], [taban + '82000000', '82 MB']] : [['https://dl.google.com/go/go1.23.4.windows-amd64.zip', 'dl.google'], ['https://nodejs.org/dist/v22.12.0/node-v22.12.0-win-x64.zip', 'nodejs']];
+            for (const mesgul of nerede === 'yerel' ? [false, true] : [false]) for (const [url, ad] of hedef) {
+              const S = { 'işaretli': [], 'işaretsiz': [] }; await bir(url, true);
+              for (let i = 0; i < tur; i++) for (const v of i % 2 ? ['işaretsiz', 'işaretli'] : ['işaretli', 'işaretsiz']) {
+                const cop = path.join(require('os').tmpdir(), 'cop-' + i + v.length); if (mesgul) fs.writeFileSync(cop, Buffer.alloc(200e6, i + 1)); // az önce yazılmış, diske daha inmemiş 200 MB
+                S[v].push(await bir(url, v === 'işaretli')); if (mesgul) fs.rmSync(cop, { force: true });
+              }
+              for (const v in S) { console.log(`${ad}${mesgul ? ', disk meşgul' : ''}, ${v}: ` + K.map((k) => { const l = S[v].map((r) => r[k]).filter((x) => x !== undefined); return l.length ? `${k} ${med(l).toFixed(0)} (${Math.max(...l).toFixed(0)})` : ''; }).filter(Boolean).join(' · ')); for (const r of S[v].filter((r) => r.toplam > 1.6 * med(S[v].map((x) => x.toplam)))) console.log('   yavaş: ' + Object.entries(r).map(([k, x]) => `${k} ${x.toFixed(0)}`).join(' ')); }
+            }
+            if (srv) srv.kill(); process.exit(0);
+          })().catch((e) => { console.error(e); process.exit(1); });
+          SON
+      - run: node "$RUNNER_TEMP/bitis.js" . yerel 10
+      - run: node "$RUNNER_TEMP/bitis.js" . gercek 10
