@@ -12,7 +12,7 @@ const { HttpsProxyAgent } = require('https-proxy-agent');
 const { SocksProxyAgent } = require('socks-proxy-agent');
 const { LuError, sanitizeName, steady } = require('./util');
 const certs = require('./certs');
-const { FILE_EXTS } = require('./categories'); const { EXT_BY_TYPE, extension, withExt } = require('./filetype');
+const { FILE_HOSTS } = require('./links'); const { FILE_EXTS } = require('./categories'); const { EXT_BY_TYPE, extension, withExt } = require('./filetype');
 
 const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
@@ -213,14 +213,53 @@ class Jar {
 /** Aynı site mi? Aynı adresin http'den https'e yükselmesi de aynı site sayılır. */
 const sameSite = (a, b) => a.hostname === b.hostname && (a.protocol === b.protocol ? a.port === b.port : a.protocol === 'http:' && b.protocol === 'https:' && !a.port && !b.port);
 
+/** Akışın başını (en az min bayt, bitiyorsa hepsini) tüketmeden okur: okunan yerine konur. */
+function peek(res, min = 1) {
+  if (res.readableEnded) return Promise.resolve(Buffer.alloc(0));
+  return new Promise((resolve, reject) => {
+    const got = []; let n = 0;
+    const end = (f, v) => { res.off('readable', on); res.off('end', on); res.off('close', on); res.off('error', no); f(v); };
+    const on = () => {
+      for (let c; n < min && (c = res.read()) !== null; n += c.length) got.push(c);
+      if (n < min && !res.complete && !res.readableEnded && !res.destroyed) return;
+      const b = Buffer.concat(got); if (n && !res.destroyed) res.unshift(b); end(resolve, b);
+    };
+    const no = (e) => end(reject, e);
+    res.on('readable', on); res.on('end', on); res.on('close', on); res.on('error', no);
+  });
+}
+
 /**
- * Yönlendirmeleri izleyen GET. Çerez ve kimlik bilgisi yalnızca ait olduğu
+ * "İndirmen birkaç saniye içinde başlayacak" sayfasının tarayıcıyı gönderdiği dosya. Bazı siteler (VLC, SourceForge) dosyanın adresini isteyen
+ * tarayıcıya önce bunu verir: <meta http-equiv="refresh" content="5;URL='https://…/vlc-3.0.21-win64.exe'">. Başka sayfaya gönderiyorsa null.
+ */
+async function forwarded(res, base) {
+  const h = res.headers, whole = /^bytes 0-(\d+)\/(\d+)$/i.exec(h['content-range'] || '');
+  if (!isPage((h['content-type'] || '').split(';')[0].trim().toLowerCase()) || parseDisposition(h['content-disposition']) || h['content-length'] === '0') return null;
+  if (res.statusCode !== 200 && !(res.statusCode === 206 && whole && Number(whole[1]) + 1 === Number(whole[2]))) return null;
+  const html = (await peek(res, 65536)).toString().replace(/<!--[\s\S]*?(?:-->|$)/g, ''), rules = [h.refresh || ''], meta = /<meta\b/gi;
+  for (let m, end; (m = meta.exec(html)) && (end = html.indexOf('>', m.index)) > 0; meta.lastIndex = end) {
+    const tag = html.slice(m.index, Math.min(end, m.index + 4096)), v = /\brefresh\b/i.test(tag) && /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)'|(\S+))/i.exec(tag);
+    if (v) rules.push((v[1] ?? v[2] ?? v[3]).replace(/&(?:amp|#0*38|#x0*26);/gi, '&').replace(/&(?:quot|apos|#0*39|#0*34);/gi, "'"));
+  }
+  for (const r of rules) {
+    const [, q, rest = ''] = /^[\s\d.]*[;,\s]\s*(?:url\s*=\s*)?(["']?)(.*)$/is.exec(r) || [];
+    try {
+      const to = new URL((q ? rest.split(q)[0] : rest).trim(), base); to.hash = '';
+      if (rest && /^https?:$/.test(to.protocol) && to.href.length <= 65536 && (FILE_EXTS.has(extension(nameFromUrl(to))) || nameFromQuery(to))) return to.href;
+    } catch {}
+  }
+  return null;
+}
+
+/**
+ * Yönlendirmeleri izleyen GET. through: dosya beklenirken gelen "indirmen başlıyor" sayfasının gösterdiği dosyaya da geçilir. Çerez ve kimlik bilgisi yalnızca ait olduğu
  * siteye gönderilir; başka siteye yönlendirilince düşürülür.
  */
 async function request(url, opts = {}) {
   const { headers = {}, auth, authFor, userAgent, maxRedirects = 20 } = opts;
   const start = new URL(url), jar = new Jar();
-  let current = url;
+  let current = url, pages = 0;
   for (let hop = 0; hop <= maxRedirects; hop++) {
     const u = new URL(current);
     if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new LuError('scheme', u.protocol, { fatal: true });
@@ -265,6 +304,8 @@ async function request(url, opts = {}) {
       if (current.length > 65536) throw new LuError('redirect', null, { fatal: true });
       continue;
     }
+    const file = opts.through && pages < 2 && await forwarded(res, current);
+    if (file && file !== current) { pages++; jar.take(res, u); res.destroy(); current = file; continue; }
     return { res, url: current, cookie: h.Cookie }; // cookie: bu adrese doğrudan yapılacak isteklerde aynen (opts.cookie) kullanılabilir
   }
   throw new LuError('redirect', null, { fatal: true });
@@ -338,6 +379,8 @@ function encodings(h, name, type) {
   return list.reverse();
 }
 const isPage = (type) => /^(text\/html|application\/xhtml\+xml)$/.test(type || '');
+/** Dosya yerine gelen sayfa ne diyor? Google Drive kota dolunca dosyayı birkaç saat, en çok bir gün vermez. */
+const pageCode = (url, html) => (FILE_HOSTS.test(new URL(url).hostname) && /<title>[^<]{0,80}quota/i.test(html) ? 'drivequota' : 'webpage');
 
 function parseHead(res, finalUrl, originalUrl) {
   const h = res.headers;
@@ -379,8 +422,10 @@ async function probe(url, opts = {}) {
   const { res } = r;
   try {
     if (refusal(res)) throw httpError(res);
-    return { ...parseHead(res, r.url, url), finalUrl: r.url };
+    const head = parseHead(res, r.url, url), odd = isPage(head.type) && !head.attachment && FILE_HOSTS.test(new URL(r.url).hostname);
+    if (odd) throw new LuError(pageCode(r.url, String(await peek(res, 1024))), null, { fatal: true });
+    return { ...head, finalUrl: r.url };
   } finally { res.destroy(); }
 }
 
-module.exports = { parsePac, answers, request, readBody, probe, parseHead, parseDisposition, refusal, httpError, pickName, decompress, isPage, DEFAULT_UA };
+module.exports = { parsePac, answers, request, readBody, peek, probe, parseHead, parseDisposition, refusal, httpError, pickName, decompress, isPage, pageCode, DEFAULT_UA };

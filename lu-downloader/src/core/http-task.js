@@ -1,7 +1,8 @@
 'use strict';
 const fs = require('fs');
-const { request, readBody, parseHead, refusal, httpError, decompress, isPage } = require('./http');
+const { request, readBody, peek, parseHead, refusal, httpError, decompress, isPage, pageCode } = require('./http');
 const { FILE_EXTS, extOf } = require('./categories');
+const { FILE_HOSTS } = require('./links');
 const { LuError, sleep, sparse, markWeb, steady, partSize, lost } = require('./util');
 
 const MIN_SPLIT = 128 * 1024; // bundan küçük parça bölünmez
@@ -28,6 +29,8 @@ const TEXT_EXTS = new Set(['txt', 'csv', 'md', 'srt', 'ass', 'rtf']);
 const copy = (segs) => segs.map((g) => ({ ...g }));
 /** Dosya yerine hata yazısı mı geldi? Süresi dolan bağlantı 200 ile web sayfası, JSON, XML ya da düz yazı verebilir. */
 const apology = (it, head) => !head.partial && head.status < 400 && head.type !== it.type && (isPage(head.type) || (!head.attachment && /^(text\/(plain|xml)|application\/(problem\+)?(json|xml))$/.test(head.type))) && !isPage(it.type);
+/** Dosya yerine gelen sayfanın hatası; yanıt burada kapanır. */
+const sorry = async (res, it) => { const start = await peek(res).catch(() => ''); res.destroy(); return new LuError(pageCode(it.url, String(start)), null, { fatal: true }); };
 
 /**
  * Tek bir HTTP indirmesi. Dosya önce tek bağlantıyla başlar (ayrı bir yoklama
@@ -175,13 +178,14 @@ class HttpTask {
   async refusePage(res, head) {
     const it = this.item, json = head.type === 'application/json';
     if (!(isPage(head.type) || json) || head.attachment) return;
-    const wanted = [it.name, new URL(it.url).pathname].map(extOf).find((e) => FILE_EXTS.has(e));
+    const at = new URL(it.url), wanted = [it.name, at.pathname].map(extOf).find((e) => FILE_EXTS.has(e)) || (FILE_HOSTS.test(at.hostname) && 'bin');
     const video = it.orVideo && !json && !wanted; // telefondan gönderilen sayfa: istenen, içindeki videodur
     if (!video && (!wanted || (json && TEXT_EXTS.has(wanted)))) return;
     // Türü yanlış bildirilen gerçek dosyayı elememek için içeriğin başına bak.
-    if (!head.encoded && !(json ? /^\s*[{[]/ : PAGE_START).test((await peek(res)).toString('latin1').replace(/^\u00ef\u00bb\u00bf/, ''))) return;
+    const start = (await peek(res)).toString('latin1').replace(/^\u00ef\u00bb\u00bf/, '');
+    if (!head.encoded && !(json ? /^\s*[{[]/ : PAGE_START).test(start)) return;
     res.destroy();
-    throw new LuError(video ? 'page' : 'webpage', null, { fatal: true });
+    throw new LuError(video ? 'page' : pageCode(it.url, start), null, { fatal: true });
   }
 
   /** "Baştan sona" isteğine dosyanın bütünüyle (200) yanıt veren sunucu, bir bölümü istenince yalnızca onu veriyor mu? */
@@ -227,7 +231,7 @@ class HttpTask {
             if (this.validator) { this.loose = true; res.destroy(); continue; } // denetim başlığı olmadan bir daha sor
             skip = seg.p; this.flat = true;
           }
-          else if (apology(it, head)) { res.destroy(); throw new LuError('webpage', null, { fatal: true }); }
+          else if (apology(it, head)) throw await sorry(res, it);
           else { res.destroy(); await this.afresh(); continue; }
         } else if (seg && !all && !this.sure && !this.like(head)) { this.doubt = true; res.destroy(); continue; } // If-Range'i yok sayan sunucu değişmiş dosyayı da 206 ile verir: içeriğe bak
         if (!seg) {
@@ -585,10 +589,9 @@ class HttpTask {
       if (this.running === 1) { this.flat = true; w.skip = from; w.end = it.size - 1; w.res = res; return; }
       res.destroy(); throw new LuError('norange', null, { refused: true });
     }
-    res.destroy();
     // Fazla bağlantıya hata yerine web sayfasıyla yanıt veren siteler de var.
-    const page = apology(it, head);
-    throw new LuError(page ? 'webpage' : 'changed', null, { fatal: true, refused: page });
+    if (apology(it, head)) throw Object.assign(await sorry(res, it), { refused: true });
+    res.destroy(); throw new LuError('changed', null, { fatal: true, refused: false });
   }
 
   async work(w) {
@@ -738,7 +741,7 @@ async function compare(it, url, opts) {
     if (res.statusCode === 416) return { size: Number((/\/(\d+)/.exec(res.headers['content-range'] || '') || [0, -1])[1]), differ: 'size', flat: false };
     if (refusal(res)) throw httpError(res);
     const head = parseHead(res, at, url), out = { name: head.name, size: head.size, differ: '', flat: !head.partial };
-    if (apology(it, head)) throw new LuError('webpage', null, { fatal: true });
+    if (apology(it, head)) throw await sorry(res, it);
     if (it.size > 0 && head.size !== it.size) return { ...out, differ: 'size' };
     if (out.flat) s = await sample(it, true);
     if (!s) return out;
@@ -747,16 +750,6 @@ async function compare(it, url, opts) {
     if (body.length < s.data.length) throw new LuError('incomplete');
     return { ...out, differ: body.subarray(0, s.data.length).equals(s.data) ? '' : 'content' };
   } finally { res.destroy(); }
-}
-
-/** Akışın başındaki veriyi tüketmeden okur. */
-function peek(res) {
-  return new Promise((resolve, reject) => {
-    const end = (f, v) => { res.off('readable', on); res.off('end', on); res.off('close', on); res.off('error', no); f(v); };
-    const on = () => { const c = res.read(); if (c === null && !res.readableEnded && !res.destroyed) return; if (c) res.unshift(c); end(resolve, c || Buffer.alloc(0)); };
-    const no = (e) => end(reject, e);
-    res.on('readable', on); res.on('end', on); res.on('close', on); res.on('error', no);
-  });
 }
 
 /** Bağlantının son birkaç saniyedeki hızı (bayt/sn). */

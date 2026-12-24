@@ -15,7 +15,7 @@ const { probe, request, parsePac, answers, isPage } = require('./http');
 const { listZip } = require('./zipview');
 const { unzip } = require('./archive');
 const { grab } = require('./grabber');
-const { extractLinks, expandPattern, kindOf, magnetName, cleanUrl, exactUrl } = require('./links');
+const { extractLinks, expandPattern, kindOf, magnetName, cleanUrl, exactUrl, SOLO_HOSTS } = require('./links');
 const { DEFAULT_CATEGORIES, addExts, categorize, extOf } = require('./categories');
 const { vague, withExt, sniff } = require('./filetype');
 const { LuError, Limiter, steady, sanitizeName, Names, markWeb, flush, lost, unplugged, space, BIG, holdsBig, moveFile, exists, writeJsonAtomic, writeJsonSafe, readJson, sparse } = require('./util');
@@ -33,6 +33,7 @@ const DEFAULT_SETTINGS = {
   phoneOn: false, phonePort: 17846,
 };
 const hostKey = (u) => { try { return new URL(u).host; } catch { return ''; } };
+const solo = (i) => SOLO_HOSTS.test(hostKey(i.url));
 const sameHost = (a, b) => hostKey(a) === hostKey(b) && !(/^https:/i.test(a) && /^http:/i.test(b)); // şifreli bağlantıdan şifresize geçiş de başka site sayılır
 const cleanHeaders = (h) => Object.fromEntries(['Referer', 'Cookie', 'User-Agent', 'Authorization'].map((k) => [k, h && h[k]]).filter(([, v]) => typeof v === 'string' && v && !/[\x00-\x08\x0a-\x1f\x7f]/.test(v)));
 const ACTIVE = new Set(['downloading', 'verifying']);
@@ -591,10 +592,11 @@ class Manager extends EventEmitter {
 
   httpOptions(it = {}) {
     const h = it.headers || {};
-    return { headers: h, proxy: this.proxy, userAgent: h['User-Agent'] || this.settings.userAgent, authFor: (x) => this.authFor(x) };
+    return { headers: h, proxy: this.proxy, userAgent: h['User-Agent'] || this.settings.userAgent, authFor: (x) => this.authFor(x), through: true };
   }
 
-  async probe(url, headers = {}, as) {
+  async probe(raw, headers = {}, as) {
+    const url = exactUrl(String(raw)) || raw;
     const kind = as === 'http' && /^https?:/i.test(url) ? as : kindOf(url);
     if (kind !== 'http') return { kind, name: '', size: -1 };
     try {
@@ -624,8 +626,8 @@ class Manager extends EventEmitter {
     const own = it.id ? this.itemLimiters.get(it.id) : new Limiter();
     own.setRate((it.limitKB || 0) * 1024);
     return {
-      connections: (i) => i.connections || this.settings.connections,
-      auto: (i) => this.settings.autoConnections && !i.connections,
+      connections: (i) => i.connections || (solo(i) ? 1 : this.settings.connections),
+      auto: (i) => this.settings.autoConnections && !i.connections && !solo(i),
       learned: (i) => { const h = this.hostConns[hostKey(i.url)]; return h && ago(h.at) < 3 * 864e5 ? h : null; },
       learn: (i, n, cap = false) => {
         if (n) this.hostConns[hostKey(i.url)] = { n, at: Date.now(), ...(cap ? { cap } : {}) }; else delete this.hostConns[hostKey(i.url)];

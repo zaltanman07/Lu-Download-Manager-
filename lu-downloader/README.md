@@ -11,7 +11,8 @@ Kurulum dosyası imzasız olduğundan Windows "bilgisayarınızı korudu" diyebi
 ## Özellikler
 
 - **Hızlı indirme:** Dosya başına 32'ye kadar bağlantı. Biten bağlantı kalan en büyük parçayı böler, boşta beklemez. Ayna sunucular birlikte kullanılabilir.
-- **Beklemeden başlama:** Ekleme penceresi açıkken dosya arkada inmeye başlar; onaylayınca kaldığı yerden sürer, vazgeçince silinir.
+- **Beklemeden başlama:** Ekleme penceresi açıkken dosya arkada inmeye başlar; onaylayınca kaldığı yerden sürer, vazgeçince silinir. VLC gibi sitelerin "indirmen birkaç saniye içinde başlayacak" sayfası da beklenmez.
+- **Paylaşım bağlantıları:** Google Drive ve Dropbox bağlantısı yapıştırılınca sayfası değil, dosyanın kendisi iner. Drive'da dosyanın indirme kotası dolmuşsa bunu söyler.
 - **Kaldığı yerden devam:** Kopma, kapanma ve elektrik kesintisi sonrası sürer. İnternet giderse indirmeler vazgeçmeden bekler, gelince kendileri sürer (bir indirme üst üste bağlanamayınca Windows'un kendi yoklama adresine ve GitHub'a bakılır). Bağlantının süresi dolduysa yenisi yapıştırılır, inen kısım korunur. Başka bir dosyaysa parçalar karıştırılmaz.
 - **Toplu indirme:** Panodaki metin ve biçimli içerikteki bütün bağlantılar, `foto[01-20].jpg` kalıpları, liste içe aktarma (TXT, IDM EF2, HTML), sürükle-bırak.
 - **Video ve ses:** yt-dlp + FFmpeg ile kalite seçimi, MP3/M4A, oynatma listesi, kesit indirme, HLS/DASH, canlı yayın kaydı. Altyazılar videoyla birlikte kendiliğinden iner (iki dile kadar, ayrı dosya ya da videonun içinde). Siteler değiştikçe yt-dlp kendini günceller. Üyelik isteyen videoda oturumu tarayıcı eklentisi gönderir; Firefox'unki doğrudan okunur (Windows'ta Chrome ve Edge bunu engelliyor). DRM korumalı içerik indirilemez.
@@ -62,7 +63,8 @@ npm run dist:win     # Windows kurulum dosyası (dist/)
 | `test/uzun.js` | Uzun kullanım: dakikalarca aralıksız indirip silince bellek, açık dosya ya da arkada kalan program birikiyor mu |
 | `test/youtube.js` | YouTube'un imza kodunu yt-dlp'ye uygulamanın kendi Node'uyla çözdürür (site bu makinelere videoyu vermediğinden yalnızca bu adım) |
 | `test/torrent.js` | Torrent gerçek ağda: Debian'ın kurulum görüntüsü yalnızca DHT ile, izleyiciyle ve `.torrent` dosyasından |
+| `test/siteler.js` | Gerçek sitelerden kopyalanıp elle yapıştırılan bağlantılar (VLC, Google Drive, Dropbox, 7-Zip, Steam…): dosyanın adı ve boyutu geliyor mu |
 
-`test/uzun.js` ve `test/torrent.js` dışındakiler her gönderimde GitHub'ın Windows makinesinde de çalışır. Motor denemeleri Python'da `pyftpdlib` ve `pyOpenSSL`, ondan sonrakiler Playwright ister (`npm i --no-save playwright && npx playwright install chromium`).
+`test/uzun.js`, `test/torrent.js` ve `test/siteler.js` dışındakiler her gönderimde GitHub'ın Windows makinesinde de çalışır. Motor denemeleri Python'da `pyftpdlib` ve `pyOpenSSL`, ondan sonrakiler Playwright ister (`npm i --no-save playwright && npx playwright install chromium`).
 
 `src/core` motor (Electron'dan bağımsız), `src/main` ana süreç, `src/renderer` arayüz, `extension` tarayıcı eklentisi.

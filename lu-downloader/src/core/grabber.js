@@ -80,7 +80,7 @@ async function grab({ url, depth = 0, maxPages = 60 }, httpOptions, onProgress =
       while (i < batch.length && !(signal && signal.aborted)) {
         const page = batch[i++];
         try {
-          const { res, url: final } = await request(page, { ...httpOptions, signal, headers: { ...httpOptions.headers, Accept: 'text/html,*/*' }, timeout: 15000 });
+          const { res, url: final } = await request(page, { ...httpOptions, through: false, signal, headers: { ...httpOptions.headers, Accept: 'text/html,*/*' }, timeout: 15000 });
           if (res.statusCode >= 400 || final.length > 8192) { res.destroy(); throw new LuError('http', `HTTP ${res.statusCode}`, { status: res.statusCode, fatal: true }); }
           if (page === start.href) hosts.add(bare(new URL(final).host));
           if (!/html|xml/.test(res.headers['content-type'] || 'html')) { files.add(final); res.destroy(); continue; }

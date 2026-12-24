@@ -27,11 +27,25 @@ function cleanUrl(raw) {
   }
   return exactUrl(s);
 }
+/** Yalnızca dosya veren adresler: buradan web sayfası gelirse istenen o değildir. */
+const FILE_HOSTS = /(^|\.)(drive\.usercontent\.google|dropboxusercontent)\.com$/i;
+/** Google Drive dosya başına indirme kotası tutar; kota gelen değil istenen baytla dolabilir, çok bağlantı ise parçaları bölüşürken gelenden fazlasını ister. Tarayıcı gibi tek bağlantı kullanılır (ölçülen: 113 MB/sn). */
+const SOLO_HOSTS = /(^|\.)drive(\.usercontent)?\.google\.com$/i;
+/** Paylaşım sayfası yerine dosyanın kendisi: Google Drive'ın "görüntüle" bağlantısı ("virüs taraması uyarısı" sayfası da atlanır) ve Dropbox'ınki. */
+function shared(u) {
+  const q = u.searchParams;
+  if (u.hostname === 'drive.google.com') {
+    const id = (/^\/(?:a\/[^/]+\/)?file\/(?:u\/\d+\/)?d\/([\w-]{10,})/.exec(u.pathname) || [])[1] || (/^\/(?:u\/\d+\/)?(?:open|uc)$/.test(u.pathname) && /^[\w-]{10,}$/.test(q.get('id') || '') && q.get('id')), key = q.get('resourcekey');
+    if (id) return `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t${key ? '&resourcekey=' + encodeURIComponent(key) : ''}`;
+  }
+  if (/^(www\.)?dropbox\.com$/.test(u.hostname) && /^\/(s|scl)\//.test(u.pathname) && q.get('dl') !== '1' && !q.has('raw')) q.set('dl', '1');
+  return u.href;
+}
 /** Tek başına verilen adres: sonundaki işaretlere dokunulmaz, yalnızca geçerliliği denetlenir. */
 function exactUrl(s) {
   if (s.length > MAX_URL) return null;
   if (/^magnet:/i.test(s)) return /xt=urn:bt(ih|mh):/i.test(s) ? s : null;
-  try { return new URL(s).href; } catch { return null; }
+  try { return shared(new URL(s)); } catch { return null; }
 }
 
 /** Metin ve (varsa) panodaki HTML içinden bütün bağlantıları çıkarır. */
@@ -107,4 +121,4 @@ function withScheme(line) {
   return !m ? line : (m[2] || /^(localhost|[\d.]+)$/i.test(m[1]) ? 'http://' : 'https://') + line;
 }
 
-module.exports = { readEf2, exactUrl, withScheme, extractLinks, patternIn, expandPattern, kindOf, magnetName, cleanUrl, MEDIA_HOSTS };
+module.exports = { readEf2, exactUrl, withScheme, extractLinks, patternIn, expandPattern, kindOf, magnetName, cleanUrl, MEDIA_HOSTS, FILE_HOSTS, SOLO_HOSTS };
