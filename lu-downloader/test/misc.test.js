@@ -60,7 +60,7 @@ test('site tarama: başka ada yönlenen site, sürüm numaralı sayfa, en büyü
 });
 test('torrent iki istemci arasında iner', { timeout: 40000 }, async () => {
   const WebTorrent = require('webtorrent'); const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'seed-')); fs.writeFileSync(path.join(dir, 'veri.bin'), DATA);
-  const seed = new WebTorrent({ dht: false, tracker: false, lsd: false }); const t = await new Promise((r) => seed.seed(path.join(dir, 'veri.bin'), { announce: [] }, r));
+  const seed = new WebTorrent({ dht: false, tracker: false, lsd: false, utp: false }); const t = await new Promise((r) => seed.seed(path.join(dir, 'veri.bin'), { announce: [] }, r));
   const s = await server({ route: (q, r) => { r.end(t.torrentFile); return true; } }); const m = manager();
   const id = m.add({ url: s.url + '/v.torrent' }); assert.equal(m.items.get(id).category, 'torrents');
   await until(() => m.torrentClient && m.torrentClient.torrents[0] && m.torrentClient.torrents[0].infoHash); m.torrentClient.torrents[0].addPeer('127.0.0.1:' + seed.torrentPort);

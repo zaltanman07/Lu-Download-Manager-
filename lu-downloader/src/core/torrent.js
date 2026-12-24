@@ -15,7 +15,7 @@ function rest() { clearTimeout(idle); idle = setTimeout(() => { if (client && !c
 function getClient() {
   clearTimeout(idle);
   if (!client || client.destroyed) {
-    const WebTorrent = require('webtorrent'); if (!webSeeds.on) { webSeeds.on = true; webSeeds(require('webtorrent/lib/webconn').prototype); neighbours(require('bittorrent-lsd').prototype); }
+    const WebTorrent = require('webtorrent'); if (!webSeeds.on) { webSeeds.on = true; webSeeds(require('webtorrent/lib/webconn').prototype); brisk(require('webtorrent/lib/torrent').prototype); neighbours(require('bittorrent-lsd').prototype); }
     require('./certs').trustSystem(); // https izleyicilerinin reddi buraya ulaşmaz
     // utp: kütüphane kopan eşe UTP ile dönüyor, onun UTP'si de saniyede 3-4 MB'ı geçemiyor (TCP 170). maxTables: aranan her torrentin adres tablosu
     // 64 KB tutar, silinenlerinki de kalır; kütüphane 1000 tanesini saklıyordu.
@@ -68,6 +68,30 @@ function webSeeds(P) {
       if (this.destroyed) return;
       if (e.code === 'checksum' || k > 3 || t.wires.length > 1) return done(e); // başka eş varsa parçayı o alsın
     }
+  };
+}
+
+/**
+ * Eşlere parça dağıtımı. Kütüphane gelen her 16 KB'de bütün eşler için bütün parçaları baştan tarıyordu: kalabalık ve hızlı torrentte istenecek parça
+ * azalınca uygulama 18 saniye donuyor, 6 saniyelik indirme 36 saniye sürüyordu. Burada parçalar bir kez süzülür, eşler yalnızca boş yeri kalanlara ve
+ * yavaş eşten alınabilecek olanlara bakar. Parça gönderen eşe hemen yenisi sorulur; bütün eşler, tur ne kadar sürdüyse onun beş katı arayla dolaşılır.
+ */
+function brisk(P) {
+  const { _update: all, _updateWire: one, _onWire: join } = P, state = (t) => (t.brisk ||= { list: [], fed: new Set(), at: -1e9, gap: 0, timer: null });
+  const only = (t, f) => { const own = t._selections; t._selections = t.brisk.list; try { f(); } finally { t._selections = own; } };
+  const sift = (t) => {
+    const slow = new Set(t.wires.filter((w) => w.downloadSpeed() < 49152)), list = [];
+    for (const { from, to, offset, priority } of t._selections) for (let i = from + offset, last = null; i <= to; i++) {
+      const p = t.pieces[i], held = t._reservations[i]; if (!p || p._flushed) continue;
+      if (p._reservations < p._chunks || (p._cancellations && p._cancellations.length) || (held && held.some((w) => slow.has(w)))) { if (last && last.to === i - 1) last.to = i; else list.push(last = { from: i, to: i, offset: 0, priority }); }
+    }
+    return list;
+  };
+  const round = (t) => { const b = t.brisk, from = performance.now(); b.timer = null; if (t.destroyed) return; b.list = sift(t); only(t, () => all.call(t)); b.at = performance.now(); b.gap = Math.max(15, 5 * (b.at - from)); };
+  P._onWire = function (w, addr) { const b = state(this); w.on('piece', () => b.fed.add(w)); return join.call(this, w, addr); };
+  P._update = function () {
+    if (this.destroyed) return; const b = state(this); if (b.fed.size) { only(this, () => { for (const w of b.fed) one.call(this, w); }); b.fed.clear(); }
+    if (b.timer) return; const left = b.at + b.gap - performance.now(); if (left > 0) b.timer = setTimeout(round, left, this); else round(this);
   };
 }
 

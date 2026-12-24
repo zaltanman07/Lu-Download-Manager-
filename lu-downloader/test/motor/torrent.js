@@ -1,6 +1,6 @@
 'use strict';
 // Torrent ve şifreli FTP
-const { t, need, go, until, fs, tmp, cert, mgr, settle, sha, DATA, manager } = require('./ortak'); const { baskaDisk } = require('../helpers'); const os = require('os'); const net = require('net'); const assert = require('assert'); const path = require('path'); const crypto = require('crypto'); const { spawn, spawnSync, execFile } = require('child_process');
+const { t, need, go, until, fs, tmp, cert, mgr, settle, sha, DATA, manager } = require('./ortak'); const { baskaDisk } = require('../helpers'); const os = require('os'); const net = require('net'); const assert = require('assert'); const path = require('path'); const crypto = require('crypto'); const { spawn, spawnSync, execFile, fork } = require('child_process');
 const { yap, es, dhtAgi, duyuran, bagla, yaz, WebTorrent, bencode } = require('./esler'); const Wire = require('bittorrent-protocol'); const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const agac = (m) => fs.readdirSync(m.settings.baseDir, { recursive: true }).filter((f) => !fs.statSync(path.join(m.settings.baseDir, f)).isDirectory()).map((f) => f.split(path.sep).join('/')).sort();
 const B = (n, c) => crypto.randomBytes(n);
@@ -60,7 +60,7 @@ t('T21 internet yokken başlayan torrent ağ gelince iniyor, yanıt veren izleyi
 t('T22 tek eşi bir süre yok olan torrent o dönünce hemen sürüyor, bağlantı TCP', async (c) => {
   const { TorrentTask } = require('../../src/core/torrent'), was = TorrentTask.SEEK; TorrentTask.SEEK = 250; c(() => { TorrentTask.SEEK = was; }); const tor = yap('dönen.bin', [{ d: B(8e6) }]), s = await es(c, tor, { uploadLimit: 1.5e6, utp: true }), m = mgr(c), id = await m.addTorrentFile(yaz(tor, c)); await bagla(m, tor.hash, s.addr); const it = m.items.get(id), T = m.torrentClient.torrents[0];
   await until(() => it.downloaded > 1e6, 15000); await new Promise((r) => s.c.destroy(r)); await until(() => !T.numPeers); await sleep(7000); const at = it.downloaded; await es(c, tor, { uploadLimit: 2.5e6, utp: true, torrentPort: Number(s.addr.split(':')[1]) }); // kütüphanenin kendi denemeleri 1, 6 ve 21. saniyede
-  await until(() => it.downloaded > at, 4000); assert.deepEqual(T.wires.map((w) => w.type), ['tcpOutgoing']); await settle(m, id); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.ok(fs.readFileSync(it.path).equals(tor.all)); });
+  await until(() => it.downloaded > at, 4000); assert.deepEqual(T.wires.map((w) => w.type), ['tcpOutgoing'], JSON.stringify(T.wires.map((w) => [w.type, w.remoteAddress, w.remotePort, w.peerId, w.downloaded]))); await settle(m, id); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.ok(fs.readFileSync(it.path).equals(tor.all)); });
 t('T23 açılan bağlantı noktasının UDP eşi başka programdayken de torrent başlıyor', async (c) => {
   await require('../../src/core/torrent').shutdownTorrents(); const u = require('dgram').createSocket('udp4'), listen = net.Server.prototype.listen; await new Promise((r) => u.bind(0, r)); c(() => u.close());
   const tor = yap('kapı.bin', [{ d: B(2e6) }]), s = await es(c, tor), m = mgr(c); net.Server.prototype.listen = function (p, ...x) { return listen.call(this, p || u.address().port, ...x); }; c(() => { net.Server.prototype.listen = listen; });
@@ -96,6 +96,12 @@ t('T12 inerken silinen klasör tamamlandı sayılmıyor, yeniden iniyor; denetle
   const WIN = process.platform === 'win32'; if (WIN) { m.pause(x.id); await until(() => !m.tasks.size); } fs.rmSync(x.path, { recursive: true, force: true }); if (WIN) m.resume(x.id); const say = setInterval(() => { const T = m.torrentClient.torrents.find((q) => q.infoHash === tor.hash); if (T && !T.numPeers) T.addPeer(s.addr); }, 300); c(() => clearInterval(say));
   await until(() => x.status === 'completed' || x.status === 'error', 45000); assert.equal(x.status, 'completed'); clearInterval(say); assert.deepEqual(agac(m), ['Torrent/albüm/1.bin', 'Torrent/albüm/2.bin']); assert.ok(fs.readFileSync(path.join(x.path, '1.bin')).equals(F[0].d) && fs.readFileSync(path.join(x.path, '2.bin')).equals(F[1].d));
   await until(() => m.torrentClient.destroyed, 45000);
+}, 90000);
+t('T27 kalabalık ve hızlı torrentte uygulama donmuyor, sona yaklaşınca yavaşlamıyor', async (c) => {
+  const { parca } = require('./suru'), N = 1500, LEN = 65536, P = parca(LEN), sha1 = (b) => crypto.createHash('sha1').update(b).digest(), info = { name: 'sürü.bin', 'piece length': LEN, pieces: Buffer.concat(Array(N).fill(sha1(P))), length: N * LEN }, hash = sha1(bencode.encode(info)).toString('hex');
+  const hizlar = Array.from({ length: 90 }, (_, i) => (i < 60 ? 500 + ((i * 37) % 700) : i < 80 ? 60 + i : 8 + (i % 10))), k = fork(path.join(__dirname, 'suru.js'), [N, LEN, hash, hizlar.join()]); c(() => k.kill()); const portlar = await new Promise((r) => k.once('message', r));
+  const m = mgr(c), it = m.items.get(await m.addTorrentFile(yaz({ buf: bencode.encode({ info }) }, c))), T = () => m.torrentClient && m.torrentClient.torrents.find((x) => x.infoHash === hash && x.ready); await until(T); let son = performance.now(), en = 0; const t0 = son, olc = setInterval(() => { const n = performance.now(); en = Math.max(en, n - son - 20); son = n; }, 20); c(() => clearInterval(olc));
+  for (const p of portlar) T().addPeer('127.0.0.1:' + p); await until(() => it.status === 'completed' || it.status === 'error', 80000); console.log(`        ${((performance.now() - t0) / 1000).toFixed(1)} sn, en uzun donma ${Math.round(en)} ms`); assert.equal(it.status, 'completed', JSON.stringify(it.error)); assert.ok(en < 1500, `${Math.round(en)} ms dondu`); assert.ok(performance.now() - t0 < 25000);
 }, 90000);
 // Şifreli FTP: pip install pyftpdlib pyOpenSSL
 const PY = ['python3', 'python'].find((p) => spawnSync(p, ['-c', 'import pyftpdlib, OpenSSL']).status === 0), ftp = need(PY, 'pyftpdlib kurulu değil');
