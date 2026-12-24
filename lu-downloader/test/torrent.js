@@ -1,6 +1,6 @@
 'use strict';
 // Torrent gerçek ağda, elle koşulur: node test/torrent.js [saniye]   Debian'ın kurulum görüntüsü üç yoldan başlatılır; künye ne zaman geliyor, veri kaç hızla akıyor.
-// ARAMA=48 gibi verilirse DHT'ye aynı anda o kadar soru gider (kütüphaneninki 16).
+// ARAMA=48 gibi verilirse DHT'ye aynı anda o kadar soru gider (kütüphaneninki 16); SIFRE=1 ise eşlere önce şifreli bağlanılır.
 const assert = require('assert'), { manager } = require('./helpers'), { shutdownTorrents, readTorrent } = require('../src/core/torrent');
 const sure = (Number(process.argv[2]) || 20) * 1000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), at = 'https://cdimage.debian.org/debian-cd/current/amd64/bt-cd/';
 async function dene(ad, url) {
@@ -25,7 +25,7 @@ async function yokla() {
   s.destroy();
 }
 (async () => {
-  await yokla(); const al = async (u) => { const r = await fetch(u, { signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return r; };
+  if (process.env.SIFRE) require('webtorrent/lib/peer').enableSecure(); await yokla(); const al = async (u) => { const r = await fetch(u, { signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return r; };
   const ad = /href="(debian-[\d.]+-amd64-netinst\.iso\.torrent)"/.exec(await (await al(at)).text())[1], t = readTorrent(Buffer.from(await (await al(at + ad)).arrayBuffer())); console.log(t.name, t.infoHash);
   const yalin = `magnet:?xt=urn:btih:${t.infoHash}`, l = [];
   for (const [n, u] of [['yalnızca DHT', yalin], ['izleyicili bağlantı', yalin + t.announce.map((a) => '&tr=' + encodeURIComponent(a)).join('')], ['.torrent dosyası', at + ad], ['yalnızca DHT, yeniden', yalin]]) l.push(await dene(n, u));
