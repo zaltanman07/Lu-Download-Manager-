@@ -1,0 +1,50 @@
+name: Geçici deneme 5 (gerçek ağda torrent, engellenen araç)
+on:
+  push:
+    paths: ['.github/workflows/lu-gecici.yml']
+permissions:
+  contents: read
+defaults:
+  run: { shell: bash, working-directory: lu-downloader }
+jobs:
+  gercek:
+    name: gercek
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --omit=dev
+      - run: k=0; node test/torrent.js 15 || k=1; ARAMA=48 node test/torrent.js 5 || k=1; SIFRE=1 node test/torrent.js 15 || k=1; exit $k
+  engel:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    name: engel-${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --omit=dev
+      - run: k=0; node --test test/misc.test.js test/araclar.test.js || k=1; SEC='^V(1 |5 |26|38|39)' node test/motor/video.js || k=1; SEC='^T' node test/motor/torrent.js || k=1; exit $k
+  uzun:
+    name: uzun-torrent
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: node node_modules/electron/install.js
+      - run: npm i --no-save --no-package-lock playwright@1.63.0
+      - run: |
+          npx electron-builder --win dir --x64 --publish never
+          echo "LU_EXE=$(cygpath -m "$PWD")/dist/win-unpacked/Lu Downloader.exe" >> "$GITHUB_ENV"
+      - run: node test/uzun.js 7
+        env: { SEC: '^torrent' }
